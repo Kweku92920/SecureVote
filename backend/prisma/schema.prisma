@@ -1,0 +1,107 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model Voter {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  name           String
+  phone          String   @unique
+  secretCode     String   @unique
+  status         String   @default("Pending")
+  hasVoted       Boolean  @default(false)
+  accessRevoked  Boolean  @default(false)
+  votes          Vote[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([status])
+}
+
+model Election {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  title        String
+  description  String
+  startTime    DateTime?
+  endTime      DateTime?
+  status       String   @default("draft")
+  maxVotes     Int      @default(1)
+  allowWriteIn Boolean  @default(false)
+  candidates   Json
+  candidateRows Candidate[]
+  votes        Vote[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([status])
+}
+
+model Candidate {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  electionId String   @db.ObjectId
+  election   Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  name       String
+  position   String
+  photoUrl   String
+  party      String   @default("Independent")
+  color      String   @default("bg-emerald-600")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([electionId])
+  @@index([position])
+  @@index([electionId, position])
+}
+
+model Vote {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  voterId       String   @db.ObjectId
+  electionId    String   @db.ObjectId
+  candidateId   String
+  candidateName String
+  position      String   @default("General")
+  voter         Voter    @relation(fields: [voterId], references: [id], onDelete: Cascade)
+  election      Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now())
+
+  @@unique([voterId, electionId, position])
+  @@index([electionId])
+  @@index([electionId, position])
+  @@index([voterId])
+}
+
+model Admin {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  username  String   @unique
+  password  String
+  role      String   @default("Admin")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  event     String
+  details   String
+  createdAt DateTime @default(now())
+
+  @@index([event])
+  @@index([createdAt])
+}
+
+model Setting {
+  id                   String   @id @default(auto()) @map("_id") @db.ObjectId
+  singleton            String   @unique @default("system")
+  darkMode             Boolean  @default(false)
+  language             String   @default("English")
+  auditLogging         Boolean  @default(true)
+  ipRestriction        Boolean  @default(false)
+  voteConfirmation     Boolean  @default(true)
+  ballotSessionMinutes Int      @default(15)
+  updatedAt            DateTime @updatedAt
+}
