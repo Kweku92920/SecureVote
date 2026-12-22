@@ -597,6 +597,12 @@ app.use((error, _req, res, _next) => {
   res.status(500).json({ message: "Server error. Please try again." });
 });
 
-app.listen(port, "0.0.0.0", () => {
-  console.log(`SecureVote server running on http://0.0.0.0:${port}`);
-});
+// Vercel imports the Express app as a serverless function. Keep the listener
+// for local development, but do not open a second listener in that runtime.
+export { app };
+
+if (process.env.VERCEL !== "1") {
+  app.listen(port, "0.0.0.0", () => {
+    console.log(`SecureVote server running on http://0.0.0.0:${port}`);
+  });
+}

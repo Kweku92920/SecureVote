@@ -2,7 +2,24 @@ const API_URL = import.meta.env.VITE_API_URL || "/api";
 
 const parseResponse = async (response) => {
   const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
+  let data = null;
+
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // Vercel/proxy errors can be plain text or HTML instead of JSON.
+      // Keep the user-facing error useful and avoid leaking the parser error.
+      const contentType = response.headers.get("content-type") || "";
+      if (!response.ok) {
+        const message = contentType.includes("text/html")
+          ? "The API endpoint was not found. Check the Vercel API deployment configuration."
+          : text.trim().slice(0, 200);
+        throw new Error(message || "Request failed. Please try again.");
+      }
+      throw new Error("The server returned an invalid response. Please try again.");
+    }
+  }
 
   if (!response.ok) {
     throw new Error(data?.message || "Request failed. Please try again.");
