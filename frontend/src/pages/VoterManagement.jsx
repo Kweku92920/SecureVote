@@ -1,16 +1,35 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { toast } from 'react-toastify';
-import VoterRow from '../components/VoterRow';
-import AddVoterModal from '../components/AddVoterModal';
-import ImportCsvModal from '../components/ImportCsvModal';
-import { api } from '../lib/api';
-import { useConfirm } from '../context/ConfirmContext';
-import { useLanguage } from '../context/LanguageContext';
+import React, { useEffect, useMemo, useState } from "react";
+import { toast } from "react-toastify";
+import {
+  UserPlus,
+  Upload,
+  Search,
+  Trash2,
+  ArrowUpDown,
+  Users,
+  ChevronLeft,
+  ChevronRight,
+  UserCheck,
+  Clock,
+} from "lucide-react";
+import VoterRow from "../components/VoterRow";
+import AddVoterModal from "../components/AddVoterModal";
+import ImportCsvModal from "../components/ImportCsvModal";
+import StatCard from "../components/StatCard";
+import { api } from "../lib/api";
+import { useConfirm } from "../context/ConfirmContext";
+import { useLanguage } from "../context/LanguageContext";
+import { Button, Card, EmptyState, Input, PageHeader, Skeleton } from "../components/ui";
+
+const pageSize = 15;
 
 const VoterManagement = () => {
   const { t } = useLanguage();
-  const [filterType, setFilterType] = useState('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [filterType, setFilterType] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("name");
+  const [sortDir, setSortDir] = useState("asc");
+  const [page, setPage] = useState(1);
   const [isAddVoterOpen, setIsAddVoterOpen] = useState(false);
   const [isImportCsvOpen, setIsImportCsvOpen] = useState(false);
   const [voters, setVoters] = useState([]);
@@ -21,7 +40,7 @@ const VoterManagement = () => {
   const loadVoters = async () => {
     try {
       setIsLoading(true);
-      setVoters(await api.get('/voters'));
+      setVoters(await api.get("/voters"));
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -35,9 +54,9 @@ const VoterManagement = () => {
 
   const handleAddVoter = async (newVoter) => {
     try {
-      const voter = await api.post('/voters', newVoter);
+      const voter = await api.post("/voters", newVoter);
       setVoters((prev) => [voter, ...prev]);
-      toast.success('Voter created with a secret code.');
+      toast.success("Voter created with a one-time access code.");
     } catch (error) {
       toast.error(error.message);
     }
@@ -45,8 +64,11 @@ const VoterManagement = () => {
 
   const handleBulkImport = async (importedVoters) => {
     try {
-      const created = await api.post('/voters/import', { voters: importedVoters });
-      setVoters((prev) => [...created, ...prev.filter((oldVoter) => !created.some((newVoter) => newVoter.id === oldVoter.id))]);
+      const created = await api.post("/voters/import", { voters: importedVoters });
+      setVoters((prev) => [
+        ...created,
+        ...prev.filter((oldVoter) => !created.some((newVoter) => newVoter.id === oldVoter.id)),
+      ]);
       toast.success(`${created.length} voter records imported.`);
     } catch (error) {
       toast.error(error.message);
@@ -56,8 +78,8 @@ const VoterManagement = () => {
   const handleRegenerate = async (voterId) => {
     try {
       const updated = await api.patch(`/voters/${voterId}/regenerate`, {});
-      setVoters((prev) => prev.map((voter) => voter.id === updated.id ? updated : voter));
-      toast.success('Secret code regenerated.');
+      setVoters((prev) => prev.map((voter) => (voter.id === updated.id ? updated : voter)));
+      toast.success("Access code regenerated.");
     } catch (error) {
       toast.error(error.message);
     }
@@ -65,29 +87,52 @@ const VoterManagement = () => {
 
   const handleDelete = async (voterId) => {
     const shouldDelete = await confirm({
-      title: 'Delete voter?',
-      message: 'This will permanently delete the voter record and their access code. Do you want to continue?',
-      confirmText: 'Delete Voter',
-      cancelText: 'Keep Voter',
+      title: "Delete voter?",
+      message: "This will permanently delete the voter record and their access code.",
+      confirmText: "Delete voter",
+      cancelText: "Keep voter",
     });
     if (!shouldDelete) return;
     try {
       await api.delete(`/voters/${voterId}`);
       setVoters((prev) => prev.filter((voter) => voter.id !== voterId));
       setSelectedVoters((prev) => prev.filter((id) => id !== voterId));
-      toast.success('Voter deleted.');
+      toast.success("Voter deleted.");
     } catch (error) {
       toast.error(error.message);
     }
   };
 
+  const toggleSort = (field) => {
+    if (sortBy === field) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else {
+      setSortBy(field);
+      setSortDir("asc");
+    }
+  };
+
   const processedVoters = useMemo(() => {
-    return voters.filter((voter) => {
-      const matchesSearch = voter.name.toLowerCase().includes(searchQuery.toLowerCase()) || voter.phone.includes(searchQuery);
-      const matchesTab = filterType === 'all' || voter.status.toLowerCase() === filterType.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = voters.filter((voter) => {
+      const matchesSearch =
+        !q ||
+        voter.name.toLowerCase().includes(q) ||
+        String(voter.phone || "").includes(q) ||
+        String(voter.secretCode || "").toLowerCase().includes(q);
+      const matchesTab =
+        filterType === "all" || voter.status.toLowerCase() === filterType.toLowerCase();
       return matchesSearch && matchesTab;
     });
-  }, [voters, searchQuery, filterType]);
+    return [...filtered].sort((a, b) => {
+      const av = String(a[sortBy] || "").toLowerCase();
+      const bv = String(b[sortBy] || "").toLowerCase();
+      return sortDir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
+    });
+  }, [voters, searchQuery, filterType, sortBy, sortDir]);
+
+  const totalPages = Math.max(Math.ceil(processedVoters.length / pageSize), 1);
+  const safePage = Math.min(page, totalPages);
+  const paginatedVoters = processedVoters.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const toggleVoterSelection = (voterId) => {
     setSelectedVoters((current) =>
@@ -96,11 +141,11 @@ const VoterManagement = () => {
   };
 
   const toggleAllProcessed = () => {
-    const processedIds = processedVoters.map((voter) => voter.id);
-    const allSelected = processedIds.length > 0 && processedIds.every((id) => selectedVoters.includes(id));
+    const pageIds = paginatedVoters.map((voter) => voter.id);
+    const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedVoters.includes(id));
     setSelectedVoters((current) => {
-      if (allSelected) return current.filter((id) => !processedIds.includes(id));
-      return Array.from(new Set([...current, ...processedIds]));
+      if (allSelected) return current.filter((id) => !pageIds.includes(id));
+      return Array.from(new Set([...current, ...pageIds]));
     });
   };
 
@@ -108,15 +153,15 @@ const VoterManagement = () => {
     const count = selectedVoters.length;
     if (!count) return;
     const shouldDelete = await confirm({
-      title: 'Delete selected voters?',
-      message: `This will permanently delete ${count} selected voter record${count === 1 ? '' : 's'}. Do you want to continue?`,
-      confirmText: 'Delete Selected',
-      cancelText: 'Keep Voters',
+      title: "Delete selected voters?",
+      message: `This will permanently delete ${count} selected voter record${count === 1 ? "" : "s"}.`,
+      confirmText: "Delete selected",
+      cancelText: "Keep voters",
     });
     if (!shouldDelete) return;
 
     try {
-      const result = await api.post('/voters/bulk-delete', { ids: selectedVoters });
+      const result = await api.post("/voters/bulk-delete", { ids: selectedVoters });
       setVoters((prev) => prev.filter((voter) => !selectedVoters.includes(voter.id)));
       setSelectedVoters([]);
       toast.success(`${result.deleted} voter records deleted.`);
@@ -125,104 +170,232 @@ const VoterManagement = () => {
     }
   };
 
-  const metrics = useMemo(() => {
-    return {
+  const metrics = useMemo(
+    () => ({
       total: voters.length,
-      verified: voters.filter(v => v.status === 'Verified').length,
-      pending: voters.filter(v => v.status === 'Pending').length
-    };
-  }, [voters]);
+      verified: voters.filter((v) => v.status === "Verified").length,
+      pending: voters.filter((v) => v.status === "Pending").length,
+    }),
+    [voters]
+  );
 
   return (
-    <>
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 text-left">
-        <div>
-          <h2 className="text-2xl font-bold text-[#0f172a] tracking-tight">{t('voterManagement')}</h2>
-          <p className="text-[14px] font-medium text-[#64748b] mt-0.5">{t('manageVoterCredentials')}</p>
-        </div>
-        <div className="flex items-center flex-wrap gap-2.5">
-          <button onClick={() => setIsAddVoterOpen(true)} className="flex items-center gap-1.5 px-4 py-2.5 bg-[#16a34a] hover:bg-[#15803d] text-white rounded-xl font-bold text-[14px] shadow-sm transition-colors">
-            <svg className="w-4 h-4 stroke-[2.5]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-            </svg>
-            {t('addVoter')}
-          </button>
-          <button onClick={() => setIsImportCsvOpen(true)} className="flex items-center gap-1.5 px-4 py-2.5 bg-white border border-[#e2e8f0] text-[#334155] hover:bg-[#f8fafc] rounded-xl font-bold text-[14px] shadow-sm transition-colors">
-            <svg className="w-4 h-4 text-[#64748b]" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-            </svg>
-            {t('importCsv')}
-          </button>
-        </div>
+    <div className="space-y-6 text-left">
+      <PageHeader
+        title={t("voterManagement")}
+        description={t("manageVoterCredentials")}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setIsImportCsvOpen(true)}>
+              <Upload className="w-4 h-4" aria-hidden="true" />
+              {t("importCsv")}
+            </Button>
+            <Button onClick={() => setIsAddVoterOpen(true)}>
+              <UserPlus className="w-4 h-4" aria-hidden="true" />
+              {t("addVoter")}
+            </Button>
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <StatCard label={t("totalVoters")} value={metrics.total.toLocaleString()} tone="indigo" icon={Users} />
+        <StatCard label={t("verified")} value={metrics.verified.toLocaleString()} tone="success" icon={UserCheck} />
+        <StatCard
+          label={t("pending")}
+          value={metrics.pending.toLocaleString()}
+          tone={metrics.pending > 0 ? "warning" : "neutral"}
+          icon={Clock}
+        />
       </div>
 
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md text-left">
-          <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-            <svg className="w-4 h-4 text-[#94a3b8]" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
-          </span>
-          <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={t('searchVoters')} className="w-full pl-10 pr-4 py-2 bg-white border border-[#e2e8f0] rounded-xl text-[14px] placeholder-[#94a3b8] text-[#334155] focus:outline-none focus:border-[#16a34a] shadow-xs" />
+      {/* Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-xs">
+          <Search
+            className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <Input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPage(1);
+            }}
+            placeholder={t("searchVoters")}
+            className="pl-9 h-9"
+          />
         </div>
-        <div className="flex items-center gap-1">
-          {['all', 'verified', 'pending'].map((type) => (
-            <button key={type} onClick={() => setFilterType(type)} className={`px-4 py-1.5 rounded-lg text-[13px] font-bold transition-all capitalize ${filterType === type ? 'bg-white text-[#0f172a] shadow-xs border border-[#e2e8f0]' : 'text-[#64748b] hover:text-[#334155]'}`}>
+
+        <div
+          role="tablist"
+          aria-label="Filter voters by status"
+          className="inline-flex items-center gap-1.5 self-start sm:self-auto"
+        >
+          {["all", "verified", "pending"].map((type) => (
+            <button
+              key={type}
+              type="button"
+              role="tab"
+              aria-selected={filterType === type}
+              onClick={() => {
+                setFilterType(type);
+                setPage(1);
+              }}
+              className={`px-3.5 py-1.5 text-[12.5px] font-bold rounded-full capitalize transition-all border ${
+                filterType === type
+                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-transparent shadow-sm"
+                  : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border)] hover:border-indigo-300"
+              }`}
+            >
               {type}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-        <div className="bg-white border border-[#e2e8f0] rounded-2xl p-5 text-left shadow-xs"><p className="text-[28px] font-extrabold text-[#0f172a] leading-none mb-1.5">{metrics.total}</p><p className="text-[12px] font-bold text-[#64748b] uppercase tracking-wider">{t('totalVoters')}</p></div>
-        <div className="bg-white border border-[#e2e8f0] rounded-2xl p-5 text-left shadow-xs"><p className="text-[28px] font-extrabold text-[#16a34a] leading-none mb-1.5">{metrics.verified}</p><p className="text-[12px] font-bold text-[#64748b] uppercase tracking-wider">{t('verified')}</p></div>
-        <div className="bg-white border border-[#e2e8f0] rounded-2xl p-5 text-left shadow-xs"><p className="text-[28px] font-extrabold text-[#ea580c] leading-none mb-1.5">{metrics.pending}</p><p className="text-[12px] font-bold text-[#64748b] uppercase tracking-wider">{t('pending')}</p></div>
-      </div>
-
       {selectedVoters.length > 0 && (
-        <div className="flex items-center justify-between bg-[#f8fafc] border border-[#bbf7d0] rounded-2xl px-5 py-3 text-left">
-          <p className="text-[13px] font-bold text-[#334155]">{selectedVoters.length} {t('selectedVoters')}</p>
-          <button onClick={handleBulkDelete} className="px-4 py-2 bg-[#dc2626] hover:bg-[#b91c1c] text-white rounded-xl text-[13px] font-bold shadow-sm">
-            {t('deleteSelected')}
-          </button>
+        <div className="flex items-center justify-between gap-4 px-4 py-2.5 bg-[var(--sv-accent-soft)] border border-[var(--sv-accent-border)] rounded-[var(--sv-radius-md)]">
+          <p className="text-[13px] font-medium text-[var(--sv-text)] tabular-nums">
+            {selectedVoters.length} {t("selectedVoters")}
+          </p>
+          <Button variant="danger" size="sm" onClick={handleBulkDelete}>
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            {t("deleteSelected")}
+          </Button>
         </div>
       )}
 
-      <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-sm overflow-hidden">
-        <div className="overflow-x-auto w-full">
-          <table className="w-full border-collapse min-w-[700px]">
-            <thead>
-              <tr className="bg-[#f8fafc] border-b border-[#e2e8f0] text-left text-[12px] font-bold text-[#475569] uppercase tracking-wider">
-                <th className="py-3.5 pl-6 w-12"><input type="checkbox" checked={processedVoters.length > 0 && processedVoters.every((voter) => selectedVoters.includes(voter.id))} onChange={toggleAllProcessed} className="w-4 h-4 text-[#16a34a] border-[#e2e8f0] rounded-md accent-[#16a34a]" /></th>
-                <th className="py-3.5 px-4 font-bold">{t('name')}</th>
-                <th className="py-3.5 px-4 font-bold">{t('phone')}</th>
-                <th className="py-3.5 px-4 font-bold">{t('secretCode')}</th>
-                <th className="py-3.5 px-4 font-bold">{t('status')}</th>
-                <th className="py-3.5 px-4 pr-6 font-bold">{t('actions')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading ? (
-                <tr><td colSpan="6" className="py-8 text-center text-[#64748b] font-medium">Loading voters...</td></tr>
-              ) : processedVoters.map((voter) => (
-                <VoterRow
-                  key={voter.id}
-                  {...voter}
-                  selected={selectedVoters.includes(voter.id)}
-                  onSelect={() => toggleVoterSelection(voter.id)}
-                  onRegenerate={() => handleRegenerate(voter.id)}
-                  onDelete={() => handleDelete(voter.id)}
-                />
-              ))}
-            </tbody>
-          </table>
+      {isLoading ? (
+        <div className="space-y-3">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-12 w-full" />
+          ))}
         </div>
-      </div>
+      ) : processedVoters.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No voters found"
+          description={
+            searchQuery || filterType !== "all"
+              ? "Try adjusting your search or status filter."
+              : "Add voters manually or import a CSV roster to issue voting codes."
+          }
+          action={
+            <Button onClick={() => setIsAddVoterOpen(true)}>
+              <UserPlus className="w-4 h-4" aria-hidden="true" />
+              {t("addVoter")}
+            </Button>
+          }
+        />
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse min-w-[700px]">
+              <thead>
+                <tr className="bg-[var(--sv-surface-hover)] border-b border-[var(--sv-border)] text-left text-[12px] font-medium text-[var(--sv-text-muted)]">
+                  <th className="py-2.5 pl-5 w-11">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all voters on this page"
+                      checked={
+                        paginatedVoters.length > 0 &&
+                        paginatedVoters.every((voter) => selectedVoters.includes(voter.id))
+                      }
+                      onChange={toggleAllProcessed}
+                      className="w-4 h-4 rounded-[4px] border-[var(--sv-border-strong)] accent-[var(--sv-primary)] cursor-pointer"
+                    />
+                  </th>
+                  <th className="py-2.5 px-4 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("name")}
+                      className="inline-flex items-center gap-1 hover:text-[var(--sv-text)] transition-colors"
+                    >
+                      {t("name")}
+                      <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
+                    </button>
+                  </th>
+                  <th className="py-2.5 px-4 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("phone")}
+                      className="inline-flex items-center gap-1 hover:text-[var(--sv-text)] transition-colors"
+                    >
+                      {t("phone")}
+                      <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
+                    </button>
+                  </th>
+                  <th className="py-2.5 px-4 font-medium">{t("secretCode")}</th>
+                  <th className="py-2.5 px-4 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("status")}
+                      className="inline-flex items-center gap-1 hover:text-[var(--sv-text)] transition-colors"
+                    >
+                      {t("status")}
+                      <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
+                    </button>
+                  </th>
+                  <th className="py-2.5 px-4 pr-5 font-medium text-right">{t("actions")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedVoters.map((voter, idx) => (
+                  <VoterRow
+                    key={voter.id}
+                    {...voter}
+                    rowIndex={idx}
+                    selected={selectedVoters.includes(voter.id)}
+                    onSelect={() => toggleVoterSelection(voter.id)}
+                    onRegenerate={() => handleRegenerate(voter.id)}
+                    onDelete={() => handleDelete(voter.id)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
 
-      <AddVoterModal isOpen={isAddVoterOpen} onClose={() => setIsAddVoterOpen(false)} onAdd={handleAddVoter} />
-      <ImportCsvModal isOpen={isImportCsvOpen} onClose={() => setIsImportCsvOpen(false)} onImport={handleBulkImport} />
-    </>
+          <div className="px-5 py-3 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex items-center justify-between gap-3">
+            <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
+              Showing {paginatedVoters.length} of {processedVoters.length} · Page {safePage} of {totalPages}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(p - 1, 1))}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                Previous
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      <AddVoterModal
+        isOpen={isAddVoterOpen}
+        onClose={() => setIsAddVoterOpen(false)}
+        onAdd={handleAddVoter}
+      />
+      <ImportCsvModal
+        isOpen={isImportCsvOpen}
+        onClose={() => setIsImportCsvOpen(false)}
+        onImport={handleBulkImport}
+      />
+    </div>
   );
 };
 

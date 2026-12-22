@@ -1,4 +1,7 @@
 import "dotenv/config";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import cors from "cors";
 import compression from "compression";
 import express from "express";
@@ -18,9 +21,13 @@ import {
 } from "./candidateService.js";
 import { enqueueJob } from "./jobQueue.js";
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const frontendDist = path.resolve(__dirname, "../../frontend/dist");
+
 const app = express();
-const port = process.env.PORT || 4000;
-const allowedOrigin = process.env.CLIENT_URL || "http://localhost:5173";
+const port = Number(process.env.PORT || 3000);
+const allowedOrigin = process.env.CLIENT_URL || true;
 
 app.use(compression());
 app.use(cors({ origin: allowedOrigin, credentials: true }));
@@ -566,6 +573,16 @@ app.post("/api/settings/purge-logs", asyncHandler(async (_req, res) => {
   res.json({ deleted: result.count });
 }));
 
+if (fs.existsSync(frontendDist)) {
+  app.use(express.static(frontendDist));
+  app.use((req, res, next) => {
+    if (req.method === "GET" && !req.path.startsWith("/api")) {
+      return res.sendFile(path.join(frontendDist, "index.html"));
+    }
+    next();
+  });
+}
+
 app.use((error, _req, res, _next) => {
   if (error.code === "P2002") {
     return res.status(409).json({ message: "A record with these details already exists." });
@@ -580,6 +597,6 @@ app.use((error, _req, res, _next) => {
   res.status(500).json({ message: "Server error. Please try again." });
 });
 
-app.listen(port, () => {
-  console.log(`SecureVote API running on http://localhost:${port}`);
+app.listen(port, "0.0.0.0", () => {
+  console.log(`SecureVote server running on http://0.0.0.0:${port}`);
 });

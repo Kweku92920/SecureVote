@@ -3,14 +3,14 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
   "scripts": {
-    "dev": "concurrently \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
-    "build": "npm run build --prefix frontend",
-    "start": "npm run start --prefix backend",
-    "prisma:generate": "npm run prisma:generate --prefix backend",
-    "seed": "npm run seed --prefix backend"
-  },
-  "devDependencies": {
-    "concurrently": "^9.2.1"
+    "dev": "cd frontend && PATH=\"./node_modules/.bin:../node_modules/.bin:$PATH\" vite build && cd .. && node backend/src/server.js",
+    "build": "cd frontend && PATH=\"./node_modules/.bin:../node_modules/.bin:$PATH\" vite build",
+    "start": "node backend/src/server.js",
+    "lint": "cd frontend && PATH=\"./node_modules/.bin:../node_modules/.bin:$PATH\" eslint ."
   }
 }

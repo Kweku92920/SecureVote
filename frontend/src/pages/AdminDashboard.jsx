@@ -1,88 +1,361 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { toast } from 'react-toastify';
-import StatCard from '../components/StatCard';
-import { api } from '../lib/api';
+import React, { useCallback, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  ArrowRight,
+  Plus,
+  Users,
+  BarChart3,
+  FileText,
+  Vote,
+  TrendingUp,
+  Crown,
+  Zap,
+  Tv,
+} from "lucide-react";
+import StatCard from "../components/StatCard";
+import useLivePolling from "../hooks/useLivePolling";
+import { api, formatDateRange } from "../lib/api";
+import {
+  AnimatedNumber,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  LiveStatusPill,
+  PageHeader,
+  Skeleton,
+  TurnoutRing,
+  getAccentPalette,
+  statusToTone,
+} from "../components/ui";
 
 const AdminDashboard = () => {
   const navigate = useNavigate();
-  const [dashboard, setDashboard] = useState(null);
 
-  useEffect(() => {
-    api.get('/dashboard')
-      .then(setDashboard)
-      .catch((error) => toast.error(error.message));
+  const fetchDashboardBundle = useCallback(async () => {
+    const [dashboard, podium] = await Promise.all([
+      api.get("/dashboard"),
+      api.get("/results/podium"),
+    ]);
+    return { dashboard, podium };
   }, []);
 
-  const stats = useMemo(() => {
-    const values = dashboard?.stats || {};
-    return [
-      { title: 'Active Elections', value: values.activeElections ?? 0, label: 'Active Elections', iconBg: 'bg-[#f0fdf4]', iconColor: 'text-[#16a34a]', svgIcon: 'M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z' },
-      { title: 'Total Votes Cast', value: (values.totalVotes ?? 0).toLocaleString(), label: 'Total Votes Cast', iconBg: 'bg-[#f0fdf4]', iconColor: 'text-[#16a34a]', svgIcon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z' },
-      { title: 'Registered Voters', value: values.registeredVoters ?? 0, label: 'Registered Voters', iconBg: 'bg-[#eff6ff]', iconColor: 'text-[#2563eb]', svgIcon: 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z' },
-      { title: 'Fraud Alerts', value: values.fraudAlerts ?? 0, label: 'Fraud Alerts', iconBg: 'bg-[#fff7ed]', iconColor: 'text-[#ea580c]', svgIcon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' }
-    ];
-  }, [dashboard]);
+  const {
+    data: bundle,
+    loading,
+    isReconnecting,
+    isLive,
+    toggleLive,
+    lastUpdated,
+  } = useLivePolling(fetchDashboardBundle, { intervalMs: 6000, enabled: true });
 
-  const activeElections = (dashboard?.elections || []).filter((election) => election.status === 'active').slice(0, 4);
+  const dashboard = bundle?.dashboard;
+  const podiumResults = useMemo(() => bundle?.podium || [], [bundle?.podium]);
+  const stats = dashboard?.stats || {};
+  const activeElections = useMemo(
+    () => (dashboard?.elections || []).filter((election) => election.status === "active"),
+    [dashboard?.elections]
+  );
+
+  const turnoutPct = useMemo(() => {
+    const voters = Number(stats.registeredVoters || 0);
+    const votes = Number(stats.totalVotes || 0);
+    const activeCount = Math.max(activeElections.length, 1);
+    if (!voters) return 0;
+    return Number(Math.min((votes / (voters * activeCount)) * 100, 100).toFixed(1));
+  }, [stats.registeredVoters, stats.totalVotes, activeElections.length]);
+
+  const quickActions = [
+    {
+      label: "New election",
+      desc: "Schedule a poll and rules",
+      path: "/admin/elections",
+      icon: Plus,
+      color: "bg-indigo-100 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300",
+    },
+    {
+      label: "Add candidates",
+      desc: "Assign nominees & portraits",
+      path: "/admin/candidates",
+      icon: Users,
+      color: "bg-violet-100 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300",
+    },
+    {
+      label: "Manage voters",
+      desc: "Register, import CSV, or print cards",
+      path: "/admin/voters",
+      icon: Vote,
+      color: "bg-cyan-100 text-cyan-600 dark:bg-cyan-500/20 dark:text-cyan-300",
+    },
+    {
+      label: "Audit trail",
+      desc: "Logins and admin changes",
+      path: "/admin/audit-logs",
+      icon: FileText,
+      color: "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300",
+    },
+  ];
+
   return (
-    <>
-      <div className="text-left">
-        <h2 className="text-2xl font-bold text-[#0f172a] tracking-tight">Dashboard</h2>
-        <p className="text-[14px] font-medium text-[#64748b] mt-0.5">Overview of all election activities and system health.</p>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        {stats.map((stat, i) => <StatCard key={i} {...stat} />)}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white border border-[#e2e8f0] rounded-2xl p-6 text-left flex flex-col shadow-sm">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="text-[14px] font-bold text-[#0f172a]">Active Elections</h3>
-            <button onClick={() => navigate('/admin/elections')} className="text-[13px] font-bold text-[#16a34a] hover:underline">Manage Elections</button>
+    <div className="space-y-6 text-left">
+      <PageHeader
+        badge={
+          <LiveStatusPill
+            isLive={isLive}
+            isReconnecting={isReconnecting}
+            onToggle={toggleLive}
+            lastUpdated={lastUpdated}
+          />
+        }
+        title="Command Center"
+        description="Live overview of active polls, voter turnout, and election momentum."
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button variant="accent" onClick={() => navigate("/admin/results/live")}>
+              <Tv className="w-4 h-4" aria-hidden="true" />
+              Broadcast mode
+            </Button>
+            <Button onClick={() => navigate("/admin/elections")}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              New election
+            </Button>
           </div>
-          <div className="space-y-3">
-            {activeElections.length ? activeElections.map((election) => (
-              <div key={election.id} className="p-4 border border-[#e2e8f0] rounded-xl flex items-center justify-between hover:bg-[#f8fafc]/80 transition-colors">
-                <div>
-                  <h4 className="text-[14px] font-bold text-[#0f172a]">{election.title}</h4>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className="text-[10px] font-bold bg-[#ecfdf5] text-[#15803d] px-2 py-0.5 rounded-full uppercase tracking-wider">{election.status}</span>
-                    <span className="text-[12px] text-[#94a3b8] font-medium">{election.votes.toLocaleString()} votes</span>
-                  </div>
-                </div>
-              </div>
-            )) : <p className="text-[13px] font-medium text-[#64748b]">No active elections yet.</p>}
-          </div>
+        }
+      />
+
+      {loading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-32 w-full" />
+          ))}
         </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard
+            label="Total voters"
+            value={<AnimatedNumber value={stats.registeredVoters ?? 0} />}
+            tone="indigo"
+            icon={Users}
+            hint="Registered accounts"
+          />
+          <StatCard
+            label="Live votes cast"
+            value={<AnimatedNumber value={stats.totalVotes ?? 0} />}
+            tone="success"
+            icon={Zap}
+            hint="Updating automatically"
+          />
+          <StatCard
+            label="Turnout rate"
+            value={<AnimatedNumber value={turnoutPct} decimals={1} suffix="%" />}
+            tone="cyan"
+            icon={TrendingUp}
+            hint="Estimated participation"
+          />
+          <StatCard
+            label="Active elections"
+            value={stats.activeElections ?? 0}
+            tone={(stats.fraudAlerts ?? 0) > 0 ? "warning" : "violet"}
+            icon={Vote}
+            hint={
+              (stats.fraudAlerts ?? 0) > 0
+                ? `${stats.fraudAlerts} duplicate alerts`
+                : "No duplicate alerts"
+            }
+          />
+        </div>
+      )}
 
-        <div className="lg:col-span-5 bg-white border border-[#e2e8f0] rounded-2xl p-6 text-left flex flex-col justify-between shadow-sm">
+      {/* Embedded Live-Counting Preview + Turnout Gauge */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <Card className="lg:col-span-8 overflow-hidden flex flex-col">
+          <div className="px-5 py-4 border-b border-[var(--sv-border)] flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-[16px] font-bold text-[var(--sv-text)]">Live tally preview</h2>
+              <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5">
+                Current front-runners across contested positions
+              </p>
+            </div>
+            <Button variant="secondary" size="sm" onClick={() => navigate("/admin/results")}>
+              Full live board
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+
+          {loading ? (
+            <div className="p-5 space-y-3">
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} className="h-16 w-full" />
+              ))}
+            </div>
+          ) : podiumResults.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                icon={BarChart3}
+                title="No live contests yet"
+                description="Add candidates to an active election to monitor live counting right here."
+                className="border-0 shadow-none py-8"
+              />
+            </div>
+          ) : (
+            <div className="p-5 space-y-4">
+              {podiumResults.slice(0, 4).map((race, idx) => {
+                const palette = getAccentPalette(idx);
+                const leader = race.rankings?.[0];
+                const share = leader?.sharePct ?? 0;
+                return (
+                  <div
+                    key={race.positionId}
+                    onClick={() => navigate("/admin/results")}
+                    className="p-4 rounded-[14px] bg-[var(--sv-bg)] border border-[var(--sv-border)] hover:border-[var(--sv-border-strong)] transition-colors cursor-pointer space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[14px] font-bold text-[var(--sv-text)] truncate">
+                          {race.title}
+                        </p>
+                        <p className="text-[12px] text-[var(--sv-text-muted)] truncate flex items-center gap-1.5 mt-0.5">
+                          <Crown className="w-3 h-3 text-amber-500 shrink-0" aria-hidden="true" />
+                          <span>
+                            {leader?.name || "Awaiting votes"} · {race.votesCast ?? 0} total votes
+                          </span>
+                        </p>
+                      </div>
+                      <span className={`text-[15px] font-extrabold tabular-nums ${palette.softText}`}>
+                        <AnimatedNumber value={share} decimals={1} suffix="%" />
+                      </span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-[var(--sv-surface)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-700 ease-out bg-gradient-to-r ${palette.bar}`}
+                        style={{ width: `${Math.min(share, 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+
+        {/* Turnout Ring + Quick Actions */}
+        <div className="lg:col-span-4 space-y-5 flex flex-col">
+          <Card className="p-5 flex items-center justify-between gap-4 bg-gradient-to-br from-indigo-50/80 via-white to-cyan-50/70 dark:from-indigo-950/50 dark:via-[#121830] dark:to-cyan-950/30">
+            <div className="space-y-1">
+              <p className="text-[12px] font-bold text-indigo-600 dark:text-indigo-400">
+                Overall turnout
+              </p>
+              <p className="text-[15px] font-bold text-[var(--sv-text)]">
+                Live participation
+              </p>
+              <p className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
+                {stats.totalVotes ?? 0} votes recorded
+              </p>
+            </div>
+            <TurnoutRing percentage={turnoutPct} size={98} strokeWidth={9} />
+          </Card>
+
+          <Card className="overflow-hidden flex-1 flex flex-col">
+            <div className="px-5 py-3.5 border-b border-[var(--sv-border)]">
+              <h2 className="text-[15px] font-bold text-[var(--sv-text)]">Quick actions</h2>
+            </div>
+            <div className="divide-y divide-[var(--sv-border)] flex-1">
+              {quickActions.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => navigate(item.path)}
+                    className="w-full px-5 py-3 flex items-center gap-3 text-left hover:bg-[var(--sv-surface-hover)] transition-colors"
+                  >
+                    <span className={`w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0 ${item.color}`}>
+                      <Icon className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13.5px] font-bold text-[var(--sv-text)]">{item.label}</p>
+                      <p className="text-[12px] text-[var(--sv-text-muted)] truncate">{item.desc}</p>
+                    </div>
+                    <ArrowRight className="w-3.5 h-3.5 text-[var(--sv-text-muted)] shrink-0" aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+        </div>
+      </div>
+
+      {/* Active Elections Summary Table */}
+      <Card className="overflow-hidden">
+        <div className="px-5 py-4 border-b border-[var(--sv-border)] flex items-center justify-between gap-4">
           <div>
-            <h3 className="text-[14px] font-bold text-[#0f172a] mb-2">Audit Center</h3>
-            <p className="text-[13px] text-[#64748b] font-medium leading-relaxed">
-              Login history and administrative activity are separated from the dashboard and paginated for faster review.
+            <h2 className="text-[16px] font-bold text-[var(--sv-text)]">Open elections</h2>
+            <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5">
+              Polls currently accepting verified ballots
             </p>
           </div>
-          <button
-            onClick={() => navigate('/admin/audit-logs')}
-            className="mt-5 py-3 bg-[#f8fafc] text-[#475569] rounded-xl font-bold text-[14px] hover:bg-[#f1f5f9] transition-all border border-[#e2e8f0] shadow-sm"
-          >
-            Open Audit Logs
-          </button>
+          <Button variant="ghost" size="sm" onClick={() => navigate("/admin/elections")}>
+            Manage all
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </Button>
         </div>
-      </div>
 
-      <div className="bg-white border border-[#e2e8f0] rounded-2xl p-6 text-left shadow-sm">
-        <h3 className="text-[14px] font-bold text-[#0f172a] mb-4">Quick Actions</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <button onClick={() => navigate('/admin/elections')} className="py-3 bg-[#f0fdf4] text-[#15803d] rounded-xl font-bold text-[14px] hover:bg-[#dcfce7] transition-all border border-[#bbf7d0]/30 shadow-sm">New Election</button>
-          <button onClick={() => navigate('/admin/candidates')} className="py-3 bg-[#eff6ff] text-[#1d4ed8] rounded-xl font-bold text-[14px] hover:bg-[#dbeafe] transition-all border border-[#bfdbfe]/30 shadow-sm">Add Candidate</button>
-          <button onClick={() => navigate('/admin/voters')} className="py-3 bg-[#eff6ff] text-[#1d4ed8] rounded-xl font-bold text-[14px] hover:bg-[#dbeafe] transition-all border border-[#bfdbfe]/30 shadow-sm">Import Voters</button>
-          <button onClick={() => navigate('/admin/results')} className="py-3 bg-[#f0fdf4] text-[#15803d] rounded-xl font-bold text-[14px] hover:bg-[#dcfce7] transition-all border border-[#bbf7d0]/30 shadow-sm">View Results</button>
-        </div>
-      </div>
-    </>
+        {loading ? (
+          <div className="p-5 space-y-3">
+            {[0, 1].map((i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
+          </div>
+        ) : activeElections.length === 0 ? (
+          <div className="p-6">
+            <EmptyState
+              icon={Vote}
+              title="No open elections"
+              description="Start a draft election to begin collecting votes."
+              className="border-0 shadow-none py-8"
+            />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[540px]">
+              <thead>
+                <tr className="border-b border-[var(--sv-border)] bg-[var(--sv-surface-hover)] text-[12px] font-bold text-[var(--sv-text-muted)]">
+                  <th className="py-3 pl-5 pr-4">Election</th>
+                  <th className="py-3 px-4">Schedule</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 pl-4 pr-5 text-right">Votes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--sv-border)]">
+                {activeElections.slice(0, 5).map((election) => (
+                  <tr
+                    key={election.id}
+                    onClick={() => navigate("/admin/elections")}
+                    className="hover:bg-[var(--sv-surface-hover)] transition-colors cursor-pointer"
+                  >
+                    <td className="py-3.5 pl-5 pr-4">
+                      <p className="text-[14px] font-bold text-[var(--sv-text)]">{election.title}</p>
+                      <p className="text-[12px] text-[var(--sv-text-muted)] tabular-nums">
+                        {election.candidatesCount ?? 0} candidates
+                      </p>
+                    </td>
+                    <td className="py-3.5 px-4 text-[13px] text-[var(--sv-text-secondary)] tabular-nums whitespace-nowrap">
+                      {formatDateRange(election.startTime, election.endTime)}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <Badge tone={statusToTone(election.status)}>Open Now</Badge>
+                    </td>
+                    <td className="py-3.5 pl-4 pr-5 text-right text-[14px] font-extrabold text-[var(--sv-text)] tabular-nums">
+                      <AnimatedNumber value={election.votes ?? 0} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
   );
 };
 

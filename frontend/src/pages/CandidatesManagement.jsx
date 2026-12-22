@@ -1,6 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
+import { Plus, Trash2, Upload, Users, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { api } from "../lib/api";
+import {
+  Button,
+  CandidateAvatar,
+  Card,
+  Drawer,
+  EmptyState,
+  Input,
+  Label,
+  PageHeader,
+  Select,
+  Skeleton,
+} from "../components/ui";
 
 const pageSize = 12;
 
@@ -8,6 +21,9 @@ const CandidatesManagement = () => {
   const [elections, setElections] = useState([]);
   const [candidates, setCandidates] = useState([]);
   const [selectedElectionId, setSelectedElectionId] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [form, setForm] = useState({ name: "", position: "", photoUrl: "", party: "Independent" });
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -63,25 +79,37 @@ const CandidatesManagement = () => {
     run();
   }, [selectedElectionId, loadCandidates]);
 
-  const addCandidate = async (photoOverride = "") => {
+  const visibleCandidates = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return candidates;
+    return candidates.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.position.toLowerCase().includes(q) ||
+        String(c.party || "").toLowerCase().includes(q)
+    );
+  }, [candidates, searchQuery]);
+
+  const addCandidate = async () => {
     const payload = {
       electionId: selectedElectionId,
       name: form.name.trim(),
       position: form.position.trim(),
-      photoUrl: (photoOverride || form.photoUrl).trim(),
+      photoUrl: form.photoUrl.trim(),
       party: form.party.trim() || "Independent",
     };
 
-    if (!payload.electionId) return toast.error("ElectionID is required.");
+    if (!payload.electionId) return toast.error("Select an election first.");
     if (!payload.name) return toast.error("Candidate name is required.");
     if (!payload.position) return toast.error("Position is required.");
-    if (!payload.photoUrl) return toast.error("Candidate photo is required.");
+    if (!payload.photoUrl) return toast.error("Candidate photo URL or upload is required.");
 
     try {
       setSaving(true);
       await api.post("/candidates", payload);
-      toast.success("Candidate onboarded.");
+      toast.success("Candidate added.");
       setForm({ name: "", position: "", photoUrl: "", party: "Independent" });
+      setDrawerOpen(false);
       await Promise.all([loadElections(), loadCandidates(selectedElectionId, 1)]);
       setPage(1);
     } catch (error) {
@@ -104,8 +132,7 @@ const CandidatesManagement = () => {
     }
   };
 
-  const onPhotoFile = (event) => {
-    const file = event.target.files?.[0];
+  const handleFile = (file) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
       toast.error("Please choose an image file.");
@@ -118,7 +145,6 @@ const CandidatesManagement = () => {
     const reader = new FileReader();
     reader.onload = () => {
       setForm((current) => ({ ...current, photoUrl: String(reader.result || "") }));
-      event.target.value = "";
     };
     reader.readAsDataURL(file);
   };
@@ -137,153 +163,291 @@ const CandidatesManagement = () => {
   };
 
   return (
-    <div className="space-y-6 text-left animate-in fade-in duration-200">
-      <div>
-        <h2 className="text-2xl font-bold text-[#0f172a] tracking-tight">Candidates</h2>
-        <p className="text-[14px] font-medium text-[#64748b] mt-0.5">
-          Onboard candidates independently and associate each record with an existing ElectionID.
-        </p>
+    <div className="space-y-6 text-left">
+      <PageHeader
+        title="Candidates"
+        description="Manage nominees, positions, and portraits associated with each election."
+        actions={
+          <Button onClick={() => setDrawerOpen(true)} disabled={!elections.length}>
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            Add candidate
+          </Button>
+        }
+      />
+
+      {/* Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
+          <div className="sm:w-72">
+            <Select
+              aria-label="Filter by election"
+              value={selectedElectionId}
+              onChange={(e) => setSelectedElectionId(e.target.value)}
+              className="h-9"
+            >
+              {elections.map((election) => (
+                <option key={election.id} value={election.id}>
+                  {election.title}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="relative flex-1 max-w-xs">
+            <Search
+              className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search candidates..."
+              className="pl-9 h-9"
+            />
+          </div>
+        </div>
+        <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
+          Page {page} of {totalPages}
+        </span>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+      {/* Directory table */}
+      {loading ? (
+        <div className="space-y-3">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-14 w-full" />
+          ))}
+        </div>
+      ) : visibleCandidates.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No candidates found"
+          description={
+            searchQuery
+              ? "No nominees match your search in this election."
+              : "Add candidates to populate the ballot for the selected election."
+          }
+          action={
+            <Button onClick={() => setDrawerOpen(true)} disabled={!elections.length}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Add candidate
+            </Button>
+          }
+        />
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[640px]">
+              <thead>
+                <tr className="border-b border-[var(--sv-border)] bg-[var(--sv-surface-hover)] text-[12px] font-medium text-[var(--sv-text-muted)]">
+                  <th className="py-2.5 pl-5 pr-4 font-medium">Candidate</th>
+                  <th className="py-2.5 px-4 font-medium">Position</th>
+                  <th className="py-2.5 px-4 font-medium">Party / affiliation</th>
+                  <th className="py-2.5 px-4 font-medium">Election</th>
+                  <th className="py-2.5 pl-4 pr-5 font-medium text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--sv-border)]">
+                {visibleCandidates.map((candidate, idx) => (
+                  <tr
+                    key={candidate.id}
+                    className="hover:bg-[var(--sv-surface-hover)] transition-colors"
+                  >
+                    <td className="py-3.5 pl-5 pr-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <CandidateAvatar
+                          src={candidate.photoUrl}
+                          name={candidate.name}
+                          size="sm"
+                          colorIndex={idx}
+                        />
+                        <span className="text-[14px] font-semibold text-[var(--sv-text)] truncate">
+                          {candidate.name}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-[13px] text-[var(--sv-text-secondary)]">
+                      {candidate.position}
+                    </td>
+                    <td className="py-3 px-4 text-[13px] text-[var(--sv-text-secondary)]">
+                      {candidate.party || "Independent"}
+                    </td>
+                    <td className="py-3 px-4 text-[13px] text-[var(--sv-text-muted)] truncate max-w-[200px]">
+                      {electionById.get(candidate.electionId)?.title || candidate.electionId}
+                    </td>
+                    <td className="py-3 pl-4 pr-5 text-right">
+                      <Button
+                        variant="dangerGhost"
+                        size="icon"
+                        disabled={saving}
+                        onClick={() => removeCandidate(candidate.id)}
+                        aria-label={`Remove ${candidate.name}`}
+                        className="h-8 w-8"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="px-5 py-3 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex items-center justify-between gap-3">
+            <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
+              Page {page} of {totalPages}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={page <= 1 || loading}
+                onClick={() => goToPage(page - 1)}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                Previous
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={page >= totalPages || loading}
+                onClick={() => goToPage(page + 1)}
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* Slide-over drawer for adding candidates with image preview */}
+      <Drawer
+        open={drawerOpen}
+        onClose={() => !saving && setDrawerOpen(false)}
+        title="Add candidate"
+        description="Assign a nominee and portrait to an election position."
+        footer={
+          <>
+            <Button variant="secondary" disabled={saving} onClick={() => setDrawerOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="add-candidate-form" loading={saving}>
+              Create candidate
+            </Button>
+          </>
+        }
+      >
         <form
+          id="add-candidate-form"
           onSubmit={(event) => {
             event.preventDefault();
             addCandidate();
           }}
-          className="xl:col-span-5 bg-white border border-[#e2e8f0] rounded-2xl p-6 shadow-xs space-y-4"
+          className="space-y-4"
         >
-          <h3 className="text-[15px] font-bold text-[#0f172a]">Add candidate</h3>
           <div>
-            <label className="block text-[12px] font-bold text-[#64748b] mb-1 uppercase tracking-wide">ElectionID</label>
-            <select
+            <Label htmlFor="cand-election">Election</Label>
+            <Select
+              id="cand-election"
               required
               value={selectedElectionId}
-              onChange={(event) => setSelectedElectionId(event.target.value)}
-              className="w-full px-4 py-2.5 rounded-xl border border-[#e2e8f0] text-[14px] font-semibold text-[#334155]"
+              onChange={(e) => setSelectedElectionId(e.target.value)}
             >
               {elections.map((election) => (
                 <option key={election.id} value={election.id}>
-                  {election.title} - {election.id}
+                  {election.title}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
+
           <div>
-            <label className="block text-[12px] font-bold text-[#64748b] mb-1 uppercase tracking-wide">Name</label>
-            <input
+            <Label htmlFor="cand-name">Full name</Label>
+            <Input
+              id="cand-name"
               required
               value={form.name}
-              onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
-              className="w-full px-4 py-2.5 rounded-xl border border-[#e2e8f0] text-[14px]"
-              placeholder="Candidate full name"
+              onChange={(e) => setForm((c) => ({ ...c, name: e.target.value }))}
+              placeholder="e.g. Elena Vance"
             />
           </div>
+
           <div>
-            <label className="block text-[12px] font-bold text-[#64748b] mb-1 uppercase tracking-wide">Position</label>
-            <input
+            <Label htmlFor="cand-position">Position</Label>
+            <Input
+              id="cand-position"
               required
               value={form.position}
-              onChange={(event) => setForm((current) => ({ ...current, position: event.target.value }))}
-              className="w-full px-4 py-2.5 rounded-xl border border-[#e2e8f0] text-[14px]"
+              onChange={(e) => setForm((c) => ({ ...c, position: e.target.value }))}
               placeholder="e.g. President, Treasurer"
             />
           </div>
+
           <div>
-            <label className="block text-[12px] font-bold text-[#64748b] mb-1 uppercase tracking-wide">Party / label</label>
-            <input
+            <Label htmlFor="cand-party">Party or affiliation</Label>
+            <Input
+              id="cand-party"
               value={form.party}
-              onChange={(event) => setForm((current) => ({ ...current, party: event.target.value }))}
-              className="w-full px-4 py-2.5 rounded-xl border border-[#e2e8f0] text-[14px]"
+              onChange={(e) => setForm((c) => ({ ...c, party: e.target.value }))}
               placeholder="Independent"
             />
           </div>
-          <div>
-            <label className="block text-[12px] font-bold text-[#64748b] mb-1 uppercase tracking-wide">Photo</label>
-            <input
+
+          <div className="space-y-2">
+            <Label htmlFor="cand-photo-url">Candidate portrait</Label>
+            <div
+              onDragEnter={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                handleFile(e.dataTransfer.files?.[0]);
+              }}
+              className={`border border-dashed rounded-[var(--sv-radius-lg)] p-4 flex items-center gap-4 transition-colors ${
+                dragActive
+                  ? "border-[var(--sv-accent)] bg-[var(--sv-accent-soft)]"
+                  : "border-[var(--sv-border-strong)] bg-[var(--sv-surface-hover)]"
+              }`}
+            >
+              <CandidateAvatar src={form.photoUrl} name={form.name || "C"} size="lg" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <p className="text-[12.5px] text-[var(--sv-text-secondary)]">
+                  Drop an image under 450KB or upload a file.
+                </p>
+                <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[var(--sv-radius-md)] border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[12.5px] font-medium text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] cursor-pointer transition-colors">
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  Upload photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleFile(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                    disabled={saving}
+                  />
+                </label>
+              </div>
+            </div>
+            <Input
+              id="cand-photo-url"
               required
               value={form.photoUrl}
-              onChange={(event) => setForm((current) => ({ ...current, photoUrl: event.target.value }))}
-              className="w-full px-4 py-2.5 rounded-xl border border-[#e2e8f0] text-[14px]"
-              placeholder="https://..."
+              onChange={(e) => setForm((c) => ({ ...c, photoUrl: e.target.value }))}
+              placeholder="Or paste an image URL (https://...)"
             />
           </div>
-          <div className="flex flex-col sm:flex-row gap-3 pt-1">
-            <label className="inline-flex cursor-pointer justify-center px-4 py-2.5 rounded-xl border border-[#e2e8f0] text-[13px] font-bold text-[#475569] hover:bg-[#f8fafc]">
-              <input type="file" accept="image/*" className="hidden" onChange={onPhotoFile} disabled={saving} />
-              Upload photo
-            </label>
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] disabled:bg-neutral-300 text-white font-bold text-[13px]"
-            >
-              {saving ? "Saving..." : "Create candidate"}
-            </button>
-          </div>
         </form>
-
-        <div className="xl:col-span-7 bg-white border border-[#e2e8f0] rounded-2xl p-6 shadow-xs">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <h3 className="text-[15px] font-bold text-[#0f172a]">Candidate directory</h3>
-            <span className="text-[12px] font-bold text-[#64748b]">Page {page} of {totalPages}</span>
-          </div>
-
-          {loading ? (
-            <div className="py-10 text-center text-[14px] font-medium text-[#64748b]">Loading candidates...</div>
-          ) : candidates.length === 0 ? (
-            <div className="py-10 text-center text-[14px] font-medium text-[#64748b]">No candidates found.</div>
-          ) : (
-            <ul className="divide-y divide-[#f1f5f9] max-h-[560px] overflow-y-auto">
-              {candidates.map((candidate) => (
-                <li key={candidate.id} className="flex items-center gap-4 py-3 first:pt-0">
-                  <img
-                    src={candidate.photoUrl}
-                    alt=""
-                    className="w-14 h-14 rounded-xl object-cover border border-[#e2e8f0] flex-shrink-0 bg-[#f8fafc]"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-bold text-[#0f172a] text-[14px] truncate">{candidate.name}</p>
-                    <p className="text-[12px] font-semibold text-[#64748b] truncate">
-                      {candidate.position} | {candidate.party}
-                    </p>
-                    <p className="text-[11px] font-medium text-[#94a3b8] truncate">
-                      {electionById.get(candidate.electionId)?.title || candidate.electionId}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => removeCandidate(candidate.id)}
-                    disabled={saving}
-                    className="text-[12px] font-bold text-[#991b1b] hover:underline shrink-0"
-                  >
-                    Remove
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="flex items-center justify-end gap-2 mt-5 pt-4 border-t border-[#e2e8f0]/60">
-            <button
-              type="button"
-              disabled={page <= 1 || loading}
-              onClick={() => goToPage(page - 1)}
-              className="px-3 py-2 rounded-xl border border-[#e2e8f0] text-[13px] font-bold text-[#475569] disabled:opacity-40"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              disabled={page >= totalPages || loading}
-              onClick={() => goToPage(page + 1)}
-              className="px-3 py-2 rounded-xl border border-[#e2e8f0] text-[13px] font-bold text-[#475569] disabled:opacity-40"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      </div>
+      </Drawer>
     </div>
   );
 };

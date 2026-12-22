@@ -9,61 +9,57 @@ const titleByPath = {
   "/admin/candidates": "Candidates",
   "/admin/voters": "Voters",
   "/admin/cards": "Voter Cards",
-  "/admin/results": "Results",
+  "/admin/results": "Live Results",
+  "/admin/audit-logs": "Audit Logs",
   "/admin/settings": "Settings",
 };
 
 const AdminLayout = ({ children, onLogout, user }) => {
   const location = useLocation();
   const title = titleByPath[location.pathname] || "Dashboard";
-  
-  // State tracking parameter for managing mobile side-drawer drawer positioning
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
-  // Close the mobile navigation layout automatically if the window location URL modifications trigger
   useEffect(() => {
     setIsSidebarOpen(false);
   }, [location.pathname]);
 
   return (
-    <div className="min-h-screen bg-[var(--app-bg)] font-sans antialiased flex overflow-x-hidden">
-      
-      {/* ─── RESPONSIVE COMPONENT: SIDEBAR ─── */}
-      {/* We pass down the open state and closing set toggles so your sidebar can slide in out of bounds */}
-      <Sidebar 
-        isOpen={isSidebarOpen} 
-        onClose={() => setIsSidebarOpen(false)} 
-        onLogout={onLogout} 
+    <div className="min-h-screen bg-[var(--sv-bg)] text-[var(--sv-text)] flex overflow-x-hidden">
+      <Sidebar
+        isOpen={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
+        collapsed={collapsed}
+        onToggleCollapse={() => setCollapsed((c) => !c)}
+        onLogout={onLogout}
+        user={user}
       />
-      
-      {/* ─── BACKGROUND SHIELD FOR CLOSING DRAWER OVERLAY ─── */}
+
       {isSidebarOpen && (
-        <div 
+        <div
           onClick={() => setIsSidebarOpen(false)}
-          className="lg:hidden fixed inset-0 bg-black/40 z-40 backdrop-blur-xs transition-opacity duration-200"
+          className="lg:hidden fixed inset-0 bg-indigo-950/40 z-40 backdrop-blur-[2px] sv-animate-fade no-print"
+          aria-hidden="true"
         />
       )}
 
-      {/* ─── MAIN CONTENT RECTANGLE CANVAS CONTAINER ─── */}
-      {/* Removed the destructive static pl-64, replaced with fluid lg:pl-64 breakpoint matrix logic */}
-      <div className="flex-1 min-w-0 pt-16 lg:pl-64 flex flex-col transition-all duration-300 ease-in-out">
-        
-        {/* ─── RESPONSIVE COMPONENT: HEADER ─── */}
-        {/* We pass onMenuToggle so clicking the hamburger button inside the header opens the side drawer */}
-        <Header 
-          title={title} 
-          user={user} 
-          onLogout={onLogout} 
-          onMenuToggle={() => setIsSidebarOpen(!isSidebarOpen)} 
+      <div
+        className={`flex-1 min-w-0 pt-15 flex flex-col transition-[padding] duration-200 ease-out ${
+          collapsed ? "lg:pl-[72px]" : "lg:pl-64"
+        }`}
+      >
+        <Header
+          title={title}
+          user={user}
+          collapsed={collapsed}
+          onLogout={onLogout}
+          onMenuToggle={() => setIsSidebarOpen((open) => !open)}
         />
-        
-        {/* ─── MAIN APP CONTENT DISPLAY CONTAINER SHEET ─── */}
-        {/* Swapped static large p-8 for layout padding steps: p-4 on phones, p-6 on tablets, p-8 on desktops */}
-        <main className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1600px] w-full mx-auto overflow-x-hidden flex-1">
+
+        <main className="px-4 py-6 sm:px-6 lg:px-8 space-y-6 max-w-[1380px] w-full mx-auto flex-1">
           {children}
         </main>
       </div>
-
     </div>
   );
 };

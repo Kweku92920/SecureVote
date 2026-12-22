@@ -1,154 +1,112 @@
-import React, { useState, useMemo } from 'react';
-import VoterCardBadge from './VoterCardBadge';
+import React, { useState, useMemo } from "react";
+import { ArrowLeft, Printer, IdCard } from "lucide-react";
+import VoterCardBadge from "./VoterCardBadge";
+import { Button, Card, EmptyState, PageHeader, Select } from "./ui";
 
-const VoterCardsPanel = ({ votersDataset, onBackToVoters }) => {
-  const [selectedElection, setSelectedElection] = useState('all');
+const VoterCardsPanel = ({ votersDataset = [], elections = [], onBackToVoters }) => {
+  const [selectedElection, setSelectedElection] = useState("all");
   const [onlyVerified, setOnlyVerified] = useState(true);
 
-  // Filter the dataset to extract printable tokens based on verification states
   const printableCards = useMemo(() => {
-    return votersDataset.filter(voter => {
-      if (onlyVerified && voter.status !== 'Verified') {
-        return false;
-      }
+    return votersDataset.filter((voter) => {
+      if (onlyVerified && voter.status !== "Verified") return false;
       return true;
     });
   }, [votersDataset, onlyVerified]);
 
-  // Handle system print functionality
-  const executeSystemPrint = () => {
-    window.print();
-  };
-
   return (
-    <div className="space-y-6 text-left animate-in fade-in duration-200">
-      
-      {/* Structural Context Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#e2e8f0]/40 pb-4">
-        <div>
-          <h2 className="text-2xl font-bold text-[#0f172a] tracking-tight">Voter Cards</h2>
-          <p className="text-[14px] font-medium text-[#64748b] mt-0.5">Print physical voter cards containing names and secret codes for distribution.</p>
-        </div>
-        
-        {/* Navigation Escape Trigger Link Control */}
-        <button 
-          onClick={onBackToVoters}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-white border border-[#e2e8f0] hover:bg-[#f8fafc] text-[#334155] rounded-xl font-bold text-[13px] shadow-xs transition-colors self-start sm:self-center"
-        >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-          </svg>
-          backToVoters
-        </button>
+    <div className="space-y-6 text-left">
+      <div className="no-print">
+        <PageHeader
+          title="Voter cards"
+          description="Generate printable credential cards with voter names and one-time secret codes."
+          actions={
+            <>
+              <Button variant="secondary" onClick={onBackToVoters}>
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                Back to voters
+              </Button>
+              <Button
+                onClick={() => window.print()}
+                disabled={printableCards.length === 0}
+              >
+                <Printer className="w-4 h-4" aria-hidden="true" />
+                Print {printableCards.length} {printableCards.length === 1 ? "card" : "cards"}
+              </Button>
+            </>
+          }
+        />
       </div>
 
-      {/* Target Operations Configuration Control Dashboard Area Box */}
-      <div className="bg-white border border-[#e2e8f0] rounded-2xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6 print:hidden">
-        
-        {/* Dropdown Select Controls Stack */}
-        <div className="flex-1 max-w-xl space-y-2">
-          <label className="block text-[13px] font-bold text-[#334155]">Select Election</label>
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-            <select
+      <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="sm:w-64">
+            <Select
+              aria-label="Filter by election"
               value={selectedElection}
               onChange={(e) => setSelectedElection(e.target.value)}
-              className="w-full sm:w-72 px-4 py-2.5 bg-white border border-[#e2e8f0] rounded-xl text-[14px] text-[#334155] font-semibold focus:outline-none focus:border-[#16a34a] shadow-xs transition-colors"
             >
-              <option value="all">All Elections / General</option>
-              <option value="presidential">2024 Presidential Election</option>
-              <option value="council">City Council Elections 2024</option>
-            </select>
-
-            {/* Checkbox State Selector Switch Wrapper */}
-            <div className="flex items-center gap-2 pt-1 sm:pt-0">
-              <input
-                type="checkbox"
-                id="verifyToggle"
-                checked={onlyVerified}
-                onChange={(e) => setOnlyVerified(e.target.checked)}
-                className="w-4 h-4 text-[#16a34a] border-[#e2e8f0] rounded-md focus:ring-[#16a34a] accent-[#16a34a] cursor-pointer"
-              />
-              <label htmlFor="verifyToggle" className="text-[13px] font-bold text-[#475569] select-none cursor-pointer">
-                Only verified voters
-              </label>
-            </div>
+              <option value="all">All elections</option>
+              {elections.map((election) => (
+                <option key={election.id} value={election.id}>
+                  {election.title}
+                </option>
+              ))}
+            </Select>
           </div>
+          <label className="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={onlyVerified}
+              onChange={(e) => setOnlyVerified(e.target.checked)}
+              className="w-4 h-4 rounded-[4px] border-[var(--sv-border-strong)] accent-[var(--sv-primary)]"
+            />
+            <span className="text-[13.5px] font-medium text-[var(--sv-text-secondary)]">
+              Verified voters only
+            </span>
+          </label>
         </div>
 
-        {/* Operational Trigger Action Printing Executer Block Element */}
-        <div className="flex flex-col items-stretch md:items-end justify-end gap-1.5">
-          <p className="text-[13px] font-semibold text-[#64748b]">
-            <span className="text-[#0f172a] font-bold">{printableCards.length}</span> voter cards ready to print
-          </p>
-          <button
-            onClick={executeSystemPrint}
-            disabled={printableCards.length === 0}
-            className="flex items-center justify-center gap-2 px-5 py-2.5 bg-[#16a34a] hover:bg-[#15803d] disabled:bg-neutral-200 text-white disabled:text-neutral-400 rounded-xl font-bold text-[14px] shadow-sm transition-all"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-            </svg>
-            Print Cards
-          </button>
+        <p className="text-[13px] text-[var(--sv-text-muted)] tabular-nums">
+          <strong className="font-semibold text-[var(--sv-text)]">{printableCards.length}</strong> ready to print
+        </p>
+      </Card>
+
+      {printableCards.length > 0 ? (
+        <div className="voter-card-print-area grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 print:grid-cols-2 print:gap-4">
+          {printableCards.map((voter, index) => (
+            <VoterCardBadge
+              key={voter.id || voter.secretCode}
+              name={voter.name}
+              secretCode={voter.secretCode}
+              phone={voter.phone}
+              index={index}
+            />
+          ))}
         </div>
+      ) : (
+        <EmptyState
+          icon={IdCard}
+          title="No voter cards match"
+          description="Verify registered voters or uncheck the verified-only filter to preview credential cards."
+        />
+      )}
 
-      </div>
-
-      {/* Grid Canvas Section Display Framework */}
-      <div>
-        <h3 className="text-[14px] font-bold text-[#334155] mb-4 print:hidden">Preview</h3>
-        
-        {printableCards.length > 0 ? (
-          <div className="voter-card-print-area grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 print:grid-cols-2 print:gap-4">
-            {printableCards.map((voter, index) => (
-              <VoterCardBadge
-                key={voter.secretCode}
-                name={voter.name}
-                secretCode={voter.secretCode}
-                phone={voter.phone}
-                index={index}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="bg-white border border-dashed border-[#cbd5e1] rounded-2xl p-12 text-center text-[#64748b] font-medium text-[14px]">
-            No verified voter records match the current criteria.
-          </div>
-        )}
-      </div>
-
-      {/* Global Embedded Hardware Print Styles Override Patch Rule Engine */}
-      <style dangerouslySetInnerHTML={{__html: `
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
         @media print {
-          * {
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          @page {
-            size: A4;
-            margin: 12mm;
-          }
-          body {
-            background: white !important;
-          }
-          body * { visibility: hidden; }
-          .voter-card-print-area, .voter-card-print-area * { visibility: visible; }
+          * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+          @page { size: A4; margin: 12mm; }
           .voter-card-print-area {
-            position: absolute;
-            left: 0;
-            top: 0;
-            width: 100%;
             display: grid !important;
             grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-            gap: 16px !important;
-          }
-          .voter-card-print-area > * {
-            break-inside: avoid;
-            page-break-inside: avoid;
+            gap: 12px !important;
           }
         }
-      `}} />
-
+      `,
+        }}
+      />
     </div>
   );
 };

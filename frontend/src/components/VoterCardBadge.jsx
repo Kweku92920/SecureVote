@@ -1,58 +1,57 @@
-import React from 'react';
+import React from "react";
+import { ShieldCheck } from "lucide-react";
+import { getAccentPalette } from "./ui";
 
-const VoterCardBadge = ({ name, secretCode, phone, index }) => {
-  // Format matching card numerical indexes: e.g., Card #0001
-  const serialString = `Card #${String(index + 1).padStart(4, '0')}`;
+const VoterCardBadge = ({ name, secretCode, phone, index = 0 }) => {
+  const serialString = `#${String(index + 1).padStart(4, "0")}`;
+  const palette = getAccentPalette(index);
 
   return (
-    <div className="relative bg-gradient-to-br from-[#15803d] to-[#166534] rounded-2xl p-5 text-white shadow-md border border-[#14532d] overflow-hidden flex flex-col justify-between min-h-[190px] w-full max-w-[370px] select-none group hover:shadow-lg transition-all print:shadow-none print:border-[#14532d]">
-      
-      {/* Background Watermark Token Accent Text Layer */}
-      <div className="absolute inset-0 flex items-center justify-center text-[54px] font-black text-black/5 tracking-widest uppercase pointer-events-none font-sans select-none">
-        SecureVote
-      </div>
-
-      {/* Top Meta Line Brand Block */}
-      <div className="relative flex items-center gap-2.5 z-10">
-        <div className="w-7 h-7 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center border border-white/10">
-          <svg className="w-4 h-4 text-[#a3e635]" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-          </svg>
-        </div>
-        <div className="text-left">
-          <h5 className="text-[12px] font-extrabold tracking-wide uppercase leading-none text-white">SecureVote Election</h5>
-          <span className="text-[9px] font-bold text-[#a3e635]/90 tracking-wider uppercase leading-none mt-0.5 block">Official Voter Access Card</span>
-        </div>
-      </div>
-
-      {/* Center Row Profile Body Credentials Block */}
-      <div className="relative z-10 text-left my-3">
-        <p className="text-[10px] font-bold text-white/60 uppercase tracking-widest leading-none mb-1">Voter Name</p>
-        <h4 className="text-[17px] font-black tracking-tight text-white leading-tight mb-2 truncate">{name}</h4>
-        
-        <p className="text-[10px] font-bold text-white/60 uppercase tracking-widest leading-none mb-1">Secret Voting Code</p>
-        <div className="inline-block bg-black/20 backdrop-blur-xs px-3 py-1 rounded-lg border border-white/10 font-mono text-[12px] font-bold tracking-wider text-[#a3e635]">
-          {secretCode}
-        </div>
-      </div>
-
-      {/* Bottom Footer Data Metrics Alignment Line */}
-      <div className="relative z-10 flex items-end justify-between border-t border-white/10 pt-2.5 text-[10px] font-semibold text-white/70">
-        <div className="text-left space-y-0.5">
-          <p>Phone: <span className="text-white font-bold">{phone}</span></p>
-          <p className="text-[9px] text-white/40 font-mono tracking-wide">{serialString} • Keep this card confidential • Do not share your code</p>
+    <article className="bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[18px] overflow-hidden flex flex-col justify-between min-h-[200px] text-left shadow-[var(--sv-shadow-card)] break-inside-avoid">
+      <div className={`h-2 w-full bg-gradient-to-r ${palette.bar}`} aria-hidden="true" />
+      <div className="p-5 flex flex-col justify-between gap-5 flex-1">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`w-8 h-8 rounded-[10px] bg-gradient-to-br ${palette.bar} text-white flex items-center justify-center shrink-0 shadow-sm`}
+            >
+              <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-[13.5px] font-extrabold text-[var(--sv-text)] leading-none">
+                SecureVote
+              </p>
+              <p className="text-[11px] font-semibold text-[var(--sv-text-muted)] mt-1 leading-none">
+                Official Voter Pass
+              </p>
+            </div>
+          </div>
+          <span className="text-[11.5px] font-mono font-bold text-[var(--sv-text-muted)] tabular-nums">
+            {serialString}
+          </span>
         </div>
 
-        {/* Dynamic Graphic Identity Glyph Matrix Representation Box Simulation */}
-        <div className="w-9 h-9 bg-white rounded-lg p-1 flex-shrink-0 flex flex-wrap gap-0.5 items-center justify-center opacity-95">
-          <div className="w-3 h-3 bg-[#15803d] rounded-xs"></div>
-          <div className="w-3 h-3 bg-neutral-800 rounded-xs"></div>
-          <div className="w-3 h-3 bg-neutral-800 rounded-xs"></div>
-          <div className="w-3 h-3 bg-[#15803d] rounded-xs"></div>
+        <div className="space-y-3">
+          <div>
+            <p className="text-[11px] font-semibold text-[var(--sv-text-muted)]">Voter name</p>
+            <p className="text-[17px] font-extrabold text-[var(--sv-text)] truncate mt-0.5">{name}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold text-[var(--sv-text-muted)]">One-time access code</p>
+            <p
+              className={`mt-1 inline-block px-3 py-1.5 rounded-[10px] border font-mono text-[14px] font-bold tracking-wider tabular-nums ${palette.softBg} ${palette.softText} ${palette.border}`}
+            >
+              {secretCode}
+            </p>
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-[var(--sv-border)] flex items-center justify-between text-[11.5px] font-semibold text-[var(--sv-text-muted)]">
+          <span className="tabular-nums">{phone}</span>
+          <span>Keep confidential</span>
         </div>
       </div>
-
-    </div>
+    </article>
   );
 };
 

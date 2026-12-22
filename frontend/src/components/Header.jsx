@@ -1,83 +1,127 @@
-import React, { useState } from 'react';
-import { useLanguage } from '../context/LanguageContext';
+import React, { useEffect, useRef, useState } from "react";
+import { Menu, ChevronRight, ChevronDown, LogOut, Sun, Moon } from "lucide-react";
+import { useLanguage } from "../context/LanguageContext";
+import { useTheme } from "../context/ThemeContext";
 
-const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle }) => {
+const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed = false }) => {
   const [profileOpen, setProfileOpen] = useState(false);
+  const menuRef = useRef(null);
   const { t } = useLanguage();
+  const { isDark, toggleTheme } = useTheme();
+
+  useEffect(() => {
+    if (!profileOpen) return undefined;
+    const handleOutside = (event) => {
+      if (menuRef.current && !menuRef.current.contains(event.target)) {
+        setProfileOpen(false);
+      }
+    };
+    const handleEscape = (event) => {
+      if (event.key === "Escape") setProfileOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [profileOpen]);
+
+  const displayName = user?.name || "Election Administrator";
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0])
+    .join("")
+    .toUpperCase();
 
   return (
-    <header className="h-16 bg-white border-b border-[#e2e8f0] fixed top-0 right-0 left-0 lg:left-64 z-40 flex items-center justify-between px-4 sm:px-6 lg:px-8 shadow-xs">
-      
-      {/* LEFT SECTION: Hamburger Trigger + Current Route Dynamic Title */}
-      <div className="flex items-center gap-3 min-w-0">
-        {/* Mobile Hamburger Menu Toggle Action Trigger */}
-        <button 
+    <header
+      className={`h-15 bg-[var(--sv-surface)]/90 backdrop-blur-md border-b border-[var(--sv-border)] fixed top-0 right-0 left-0 z-40 flex items-center justify-between px-4 sm:px-6 transition-[left] duration-200 ease-out no-print ${
+        collapsed ? "lg:left-[72px]" : "lg:left-64"
+      }`}
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        <button
+          type="button"
           onClick={onMenuToggle}
-          className="lg:hidden p-2 -ml-1 rounded-xl text-[#475569] hover:bg-[#f8fafc] hover:text-[#0f172a] transition-all focus:outline-none"
+          className="lg:hidden p-1.5 -ml-1 rounded-[10px] text-[var(--sv-text-secondary)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors"
           aria-label="Open navigation menu"
         >
-          <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
+          <Menu className="w-5 h-5" />
         </button>
 
-        {/* Scaled-down route page header label */}
-        <h1 className="text-[14px] sm:text-[15px] font-bold text-[#0f172a] truncate font-heading">
-          {title}
-        </h1>
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13.5px] min-w-0">
+          <span className="text-[var(--sv-text-muted)] font-semibold hidden sm:inline whitespace-nowrap">
+            Admin
+          </span>
+          <ChevronRight className="w-3.5 h-3.5 text-[var(--sv-text-muted)] hidden sm:inline shrink-0" aria-hidden="true" />
+          <span className="font-bold text-[var(--sv-text)] truncate">{title}</span>
+        </nav>
       </div>
 
-      {/* RIGHT SECTION: Global Utilities Action Controls */}
-      <div className="flex items-center gap-3 sm:gap-5 shrink-0">
-        
-        
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+          className="h-9 w-9 rounded-[10px] flex items-center justify-center text-[var(--sv-text-muted)] hover:text-[var(--sv-indigo)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+        >
+          {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
 
-        {/* Visual Content Segmenter Line Splitter */}
-        <div className="w-[1px] h-5 bg-[#e2e8f0]" />
+        <div className="w-px h-5 bg-[var(--sv-border)] mx-1" aria-hidden="true" />
 
-        {/*Account Configuration Management Profile Control */}
-        <div className="relative">
-          <button 
-            onClick={() => setProfileOpen(!profileOpen)}
-            className="flex items-center gap-2 sm:gap-3 cursor-pointer group focus:outline-none"
+        <div className="relative" ref={menuRef}>
+          <button
+            type="button"
+            onClick={() => setProfileOpen((open) => !open)}
+            aria-expanded={profileOpen}
+            aria-haspopup="menu"
+            className="flex items-center gap-2.5 h-10 px-2 rounded-full hover:bg-[var(--sv-surface-subtle)] transition-colors"
           >
-            {/* User Initials Badge Avatar Layout */}
-            <div className="w-8 h-8 rounded-full bg-[#16a34a] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-sm transition-transform duration-150 group-hover:scale-105">
-              {(user?.name || 'Election Administrator').charAt(0)}
-            </div>
-            
-            {/* Identity Details Meta Content - Hidden on phones, visible starting at small (sm) breakpoints */}
-            <div className="text-left hidden sm:block max-w-[120px] lg:max-w-[180px]">
-              <p className="text-[13px] font-bold text-[#0f172a] leading-none truncate mb-0.5">
-                {user?.name || 'Election Administrator'}
-              </p>
-              <p className="text-[11px] font-medium text-[#64748b] leading-none truncate">
-                @{user?.username || 'system_admin'}
-              </p>
-            </div>
-            
-            <svg className="w-3.5 h-3.5 text-[#94a3b8] group-hover:text-[#475569] transition-colors shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-            </svg>
+            <span className="w-7.5 h-7.5 rounded-full bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center text-[11px] font-bold shrink-0 shadow-sm">
+              {initials}
+            </span>
+            <span className="hidden sm:flex flex-col items-start leading-none max-w-[160px]">
+              <span className="text-[13px] font-bold text-[var(--sv-text)] truncate w-full text-left">
+                {displayName}
+              </span>
+              <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 mt-0.5 truncate w-full text-left">
+                {user?.roleType || "Administrator"}
+              </span>
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 text-[var(--sv-text-muted)] shrink-0" aria-hidden="true" />
           </button>
-          
+
           {profileOpen && (
-            <div className="absolute right-0 mt-3 w-64 bg-white border border-[#e2e8f0] rounded-xl shadow-lg overflow-hidden z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-              <div className="p-4 border-b border-[#e2e8f0] bg-[#f8fafc]">
-                <p className="text-[10px] uppercase tracking-wider font-extrabold text-[#94a3b8]">{t('profile')}</p>
-                <p className="text-[14px] font-extrabold text-[#0f172a] mt-1 truncate">{user?.name || 'Election Administrator'}</p>
-                <p className="text-[12px] font-medium text-[#64748b] truncate">@{user?.username || 'system_admin'}</p>
+            <div
+              role="menu"
+              className="absolute right-0 mt-2 w-56 bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] overflow-hidden z-50 sv-animate-modal"
+              style={{ boxShadow: "var(--sv-shadow-popover)" }}
+            >
+              <div className="px-4 py-3 border-b border-[var(--sv-border)]">
+                <p className="text-[13.5px] font-bold text-[var(--sv-text)] truncate">{displayName}</p>
+                <p className="text-[12px] text-[var(--sv-text-muted)] truncate mt-0.5 font-mono">
+                  @{user?.username || "system_admin"}
+                </p>
               </div>
-              <button 
-                onClick={onLogout} 
-                className="w-full text-left px-4 py-3.5 text-[13px] font-bold text-[#991b1b] bg-white hover:bg-[#fef2f2] transition-colors"
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setProfileOpen(false);
+                  onLogout?.();
+                }}
+                className="w-full flex items-center gap-2 px-4 py-3 text-[13px] font-semibold text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
               >
-                {t('signOut')}
+                <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {t("signOut")}
               </button>
             </div>
           )}
         </div>
-
       </div>
     </header>
   );

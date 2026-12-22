@@ -1,20 +1,50 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { toast } from 'react-toastify';
-import ElectionCard from '../components/ElectionCard';
-import CreateElectionModal from '../components/CreateElectionModal';
-import { api, formatDateRange } from '../lib/api';
-import { useConfirm } from '../context/ConfirmContext';
+import React, { useEffect, useMemo, useState } from "react";
+import { toast } from "react-toastify";
+import { Plus, Search, LayoutGrid, List, Vote, Trash2, Pause, Play, Square, RotateCcw } from "lucide-react";
+import ElectionCard from "../components/ElectionCard";
+import CreateElectionModal from "../components/CreateElectionModal";
+import { api, formatDateRange } from "../lib/api";
+import { useConfirm } from "../context/ConfirmContext";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  Skeleton,
+  statusToTone,
+} from "../components/ui";
 
 const nextStatus = {
-  active: 'paused',
-  paused: 'ended',
-  ended: 'active',
-  draft: 'active',
+  active: "paused",
+  paused: "ended",
+  ended: "active",
+  draft: "active",
+};
+
+const statusLabels = {
+  all: "All",
+  active: "Open",
+  paused: "Paused",
+  ended: "Closed",
+  draft: "Draft",
+};
+
+const actionLabels = {
+  active: { label: "Pause", icon: Pause },
+  paused: { label: "End", icon: Square },
+  ended: { label: "Restart", icon: RotateCcw },
+  draft: { label: "Start", icon: Play },
 };
 
 const ElectionsManagement = () => {
-  const [currentFilter, setCurrentFilter] = useState('all');
+  const [currentFilter, setCurrentFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [viewMode, setViewMode] = useState("table");
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [detailElection, setDetailElection] = useState(null);
   const [electionsDataset, setElectionsDataset] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const confirm = useConfirm();
@@ -22,7 +52,7 @@ const ElectionsManagement = () => {
   const loadElections = async () => {
     try {
       setIsLoading(true);
-      setElectionsDataset(await api.get('/elections'));
+      setElectionsDataset(await api.get("/elections"));
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -34,19 +64,25 @@ const ElectionsManagement = () => {
     loadElections();
   }, []);
 
-  const filterTabs = ['all', 'active', 'paused', 'ended', 'draft'];
+  const filterTabs = ["all", "active", "paused", "ended", "draft"];
 
   const filteredDataList = useMemo(() => {
-    return currentFilter === 'all'
-      ? electionsDataset
-      : electionsDataset.filter(item => item.status === currentFilter);
-  }, [currentFilter, electionsDataset]);
+    const q = searchQuery.trim().toLowerCase();
+    return electionsDataset.filter((item) => {
+      const matchesFilter = currentFilter === "all" || item.status === currentFilter;
+      const matchesSearch =
+        !q ||
+        item.title.toLowerCase().includes(q) ||
+        String(item.description || "").toLowerCase().includes(q);
+      return matchesFilter && matchesSearch;
+    });
+  }, [currentFilter, searchQuery, electionsDataset]);
 
   const handleCreateElection = async (newElection) => {
     try {
-      const created = await api.post('/elections', newElection);
+      const created = await api.post("/elections", newElection);
       setElectionsDataset((current) => [created, ...current]);
-      toast.success('Election created.');
+      toast.success("Election created.");
     } catch (error) {
       toast.error(error.message);
     }
@@ -54,9 +90,14 @@ const ElectionsManagement = () => {
 
   const handleStatusChange = async (election) => {
     try {
-      const updated = await api.patch(`/elections/${election.id}/status`, { status: nextStatus[election.status] });
-      setElectionsDataset((current) => current.map((item) => item.id === updated.id ? updated : item));
-      toast.success(`Election marked ${updated.status}.`);
+      const updated = await api.patch(`/elections/${election.id}/status`, {
+        status: nextStatus[election.status],
+      });
+      setElectionsDataset((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item))
+      );
+      if (detailElection?.id === updated.id) setDetailElection(updated);
+      toast.success(`Election marked ${statusLabels[updated.status] || updated.status}.`);
     } catch (error) {
       toast.error(error.message);
     }
@@ -64,58 +105,133 @@ const ElectionsManagement = () => {
 
   const handleDelete = async (electionId) => {
     const shouldDelete = await confirm({
-      title: 'Delete election?',
-      message: 'This will permanently delete the election and all votes connected to it. Do you want to continue?',
-      confirmText: 'Delete Election',
-      cancelText: 'Keep Election',
+      title: "Delete election?",
+      message: "This will permanently delete the election and all votes connected to it.",
+      confirmText: "Delete election",
+      cancelText: "Keep election",
     });
     if (!shouldDelete) return;
     try {
       await api.delete(`/elections/${electionId}`);
       setElectionsDataset((current) => current.filter((item) => item.id !== electionId));
-      toast.success('Election deleted.');
+      if (detailElection?.id === electionId) setDetailElection(null);
+      toast.success("Election deleted.");
     } catch (error) {
       toast.error(error.message);
     }
   };
 
   return (
-    <>
-      <div className="flex items-center justify-between text-left">
-        <div>
-          <h2 className="text-2xl font-bold text-[#0f172a] tracking-tight">Elections</h2>
-          <p className="text-[14px] font-medium text-[#64748b] mt-0.5">Create and manage all elections in the system.</p>
-        </div>
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2.5 bg-[#16a34a] hover:bg-[#15803d] text-white rounded-xl font-bold text-[14px] shadow-sm transition-colors"
-        >
-          <svg className="w-4 h-4 stroke-[3]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          New Election
-        </button>
-      </div>
+    <div className="space-y-6 text-left">
+      <PageHeader
+        title="Elections"
+        description="Create, schedule, and control the lifecycle of every election."
+        actions={
+          <Button onClick={() => setIsModalOpen(true)}>
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            New election
+          </Button>
+        }
+      />
 
-      <div className="flex items-center gap-1.5 border-b border-[#e2e8f0]/40 pb-1 text-left">
-        {filterTabs.map((tab) => (
+      {/* Filter & search toolbar */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
+          <div className="relative flex-1 max-w-xs">
+            <Search
+              className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search elections..."
+              className="pl-9 h-9"
+              aria-label="Search elections"
+            />
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Filter elections by status"
+            className="inline-flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          >
+            {filterTabs.map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={currentFilter === tab}
+                onClick={() => setCurrentFilter(tab)}
+                className={`px-3.5 py-1.5 text-[12.5px] font-bold rounded-full whitespace-nowrap transition-all border ${
+                  currentFilter === tab
+                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-transparent shadow-sm"
+                    : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border)] hover:border-indigo-300"
+                }`}
+              >
+                {statusLabels[tab]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="inline-flex items-center gap-1 p-1 bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[12px] self-start md:self-auto shadow-sm">
           <button
-            key={tab}
-            onClick={() => setCurrentFilter(tab)}
-            className={`px-4 py-2 rounded-xl text-[13px] font-bold transition-all capitalize ${
-              currentFilter === tab ? 'bg-white text-[#0f172a] shadow-xs border border-[#e2e8f0]' : 'text-[#64748b] hover:text-[#334155]'
+            type="button"
+            onClick={() => setViewMode("table")}
+            aria-label="Table view"
+            aria-pressed={viewMode === "table"}
+            className={`p-1.5 rounded-[8px] transition-colors ${
+              viewMode === "table"
+                ? "bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300"
+                : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
             }`}
           >
-            {tab}
+            <List className="w-4 h-4" />
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={() => setViewMode("grid")}
+            aria-label="Grid view"
+            aria-pressed={viewMode === "grid"}
+            className={`p-1.5 rounded-[8px] transition-colors ${
+              viewMode === "grid"
+                ? "bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300"
+                : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+            }`}
+          >
+            <LayoutGrid className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
+      {/* Content */}
       {isLoading ? (
-        <div className="bg-white border border-[#e2e8f0] rounded-2xl p-12 text-center text-[#64748b] font-medium text-[14px]">Loading elections...</div>
-      ) : filteredDataList.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredDataList.map((election) => (
+        <div className="space-y-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-18 w-full" />
+          ))}
+        </div>
+      ) : filteredDataList.length === 0 ? (
+        <EmptyState
+          icon={Vote}
+          title="No elections found"
+          description={
+            searchQuery || currentFilter !== "all"
+              ? "Try clearing your search query or switching status filters."
+              : "Create your first election to begin onboarding candidates and voters."
+          }
+          action={
+            <Button onClick={() => setIsModalOpen(true)}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              New election
+            </Button>
+          }
+        />
+      ) : viewMode === "grid" ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filteredDataList.map((election, idx) => (
             <ElectionCard
               key={election.id}
               title={election.title}
@@ -124,15 +240,92 @@ const ElectionsManagement = () => {
               candidates={election.candidatesCount}
               votes={election.votes}
               status={election.status}
+              colorIndex={idx}
+              onDetails={() => setDetailElection(election)}
               onStatusChange={() => handleStatusChange(election)}
               onDelete={() => handleDelete(election.id)}
             />
           ))}
         </div>
       ) : (
-        <div className="bg-white border border-[#e2e8f0] rounded-2xl p-12 text-center text-[#64748b] font-medium text-[14px]">
-          No elections found matching the selected state category filter query.
-        </div>
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[720px]">
+              <thead>
+                <tr className="border-b border-[var(--sv-border)] bg-[var(--sv-surface-hover)] text-[12px] font-medium text-[var(--sv-text-muted)]">
+                  <th className="py-2.5 pl-5 pr-4 font-medium">Election</th>
+                  <th className="py-2.5 px-4 font-medium">Schedule</th>
+                  <th className="py-2.5 px-4 font-medium">Status</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Candidates</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Votes</th>
+                  <th className="py-2.5 pl-4 pr-5 font-medium text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--sv-border)]">
+                {filteredDataList.map((election) => {
+                  const action = actionLabels[election.status] || actionLabels.draft;
+                  const ActionIcon = action.icon;
+                  return (
+                    <tr
+                      key={election.id}
+                      className="hover:bg-[var(--sv-surface-hover)] transition-colors"
+                    >
+                      <td className="py-3.5 pl-5 pr-4 max-w-[300px]">
+                        <button
+                          type="button"
+                          onClick={() => setDetailElection(election)}
+                          className="text-left group"
+                        >
+                          <p className="text-[14px] font-medium text-[var(--sv-text)] group-hover:text-[var(--sv-accent)] transition-colors">
+                            {election.title}
+                          </p>
+                          <p className="text-[12.5px] text-[var(--sv-text-muted)] truncate max-w-[280px]">
+                            {election.description}
+                          </p>
+                        </button>
+                      </td>
+                      <td className="py-3.5 px-4 text-[13px] text-[var(--sv-text-secondary)] tabular-nums whitespace-nowrap">
+                        {formatDateRange(election.startTime, election.endTime)}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <Badge tone={statusToTone(election.status)}>
+                          {statusLabels[election.status] || election.status}
+                        </Badge>
+                      </td>
+                      <td className="py-3.5 px-4 text-right text-[13px] text-[var(--sv-text-secondary)] tabular-nums">
+                        {election.candidatesCount ?? 0}
+                      </td>
+                      <td className="py-3.5 px-4 text-right text-[13.5px] font-medium text-[var(--sv-text)] tabular-nums">
+                        {(election.votes ?? 0).toLocaleString()}
+                      </td>
+                      <td className="py-3.5 pl-4 pr-5 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleStatusChange(election)}
+                          >
+                            <ActionIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                            {action.label}
+                          </Button>
+                          <Button
+                            variant="dangerGhost"
+                            size="icon"
+                            onClick={() => handleDelete(election.id)}
+                            aria-label={`Delete ${election.title}`}
+                            className="h-8 w-8"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
 
       <CreateElectionModal
@@ -140,7 +333,70 @@ const ElectionsManagement = () => {
         onClose={() => setIsModalOpen(false)}
         onCreate={handleCreateElection}
       />
-    </>
+
+      {/* Election Details Modal (previously dead button!) */}
+      <Modal
+        open={Boolean(detailElection)}
+        onClose={() => setDetailElection(null)}
+        title={detailElection?.title}
+        size="md"
+        footer={
+          detailElection && (
+            <>
+              <Button variant="dangerGhost" onClick={() => handleDelete(detailElection.id)}>
+                Delete election
+              </Button>
+              <Button variant="secondary" onClick={() => handleStatusChange(detailElection)}>
+                {(actionLabels[detailElection.status] || actionLabels.draft).label}
+              </Button>
+              <Button onClick={() => setDetailElection(null)}>Close</Button>
+            </>
+          )
+        }
+      >
+        {detailElection && (
+          <div className="space-y-4 text-left">
+            <div className="flex items-center gap-2.5">
+              <Badge tone={statusToTone(detailElection.status)}>
+                {statusLabels[detailElection.status] || detailElection.status}
+              </Badge>
+              <span className="text-[12.5px] font-mono text-[var(--sv-text-muted)] tabular-nums">
+                {detailElection.id}
+              </span>
+            </div>
+            <p className="text-[14px] text-[var(--sv-text-secondary)] leading-relaxed">
+              {detailElection.description}
+            </p>
+            <dl className="grid grid-cols-2 gap-4 pt-3 border-t border-[var(--sv-border)] text-[13px]">
+              <div>
+                <dt className="text-[var(--sv-text-muted)]">Schedule</dt>
+                <dd className="font-medium text-[var(--sv-text)] mt-0.5 tabular-nums">
+                  {formatDateRange(detailElection.startTime, detailElection.endTime)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[var(--sv-text-muted)]">Votes cast</dt>
+                <dd className="font-medium text-[var(--sv-text)] mt-0.5 tabular-nums">
+                  {(detailElection.votes ?? 0).toLocaleString()}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[var(--sv-text-muted)]">Candidates</dt>
+                <dd className="font-medium text-[var(--sv-text)] mt-0.5 tabular-nums">
+                  {detailElection.candidatesCount ?? 0}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[var(--sv-text-muted)]">Max votes / write-in</dt>
+                <dd className="font-medium text-[var(--sv-text)] mt-0.5 tabular-nums">
+                  {detailElection.maxVotes ?? 1} · {detailElection.allowWriteIn ? "Write-ins allowed" : "Fixed list"}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        )}
+      </Modal>
+    </div>
   );
 };
 

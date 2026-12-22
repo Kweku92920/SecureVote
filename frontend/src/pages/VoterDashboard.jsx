@@ -1,19 +1,67 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { toast } from 'react-toastify';
-import { useLanguage } from '../context/LanguageContext';
-import useTimer from '../hooks/useTimer';
-import { api } from '../lib/api';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
+import { toast } from "react-toastify";
+import {
+  ShieldCheck,
+  Clock,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  Vote,
+  AlertCircle,
+  Lock,
+  CalendarClock,
+  Users,
+  PartyPopper,
+  Pencil,
+  ArrowRight,
+} from "lucide-react";
+import { useLanguage } from "../context/LanguageContext";
+import useTimer from "../hooks/useTimer";
+import { api } from "../lib/api";
+import StatCard from "../components/StatCard";
+import {
+  Badge,
+  Button,
+  CandidateAvatar,
+  CandidateCard,
+  Card,
+  ConfettiBurst,
+  EmptyState,
+  Modal,
+  Select,
+  Skeleton,
+  getAccentPalette,
+} from "../components/ui";
+
+const getEncouragement = (selectedCount, totalCount) => {
+  if (totalCount === 0) return "No open ballots right now";
+  if (selectedCount === 0) return "Pick your favorite candidate to get started";
+  if (selectedCount === totalCount) return "Every position picked — you're ready to cast!";
+  if (selectedCount === totalCount - 1) return "Just one more position to go!";
+  if (selectedCount >= Math.ceil(totalCount / 2)) return "Over halfway there — great picks!";
+  return "Nice choice! Keep going";
+};
 
 const VoterDashboard = ({ user, onLogout }) => {
   const { language, setLanguage, languages, t } = useLanguage();
+
   const [positions, setPositions] = useState([]);
+  const [loadingPositions, setLoadingPositions] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [selectedCandidates, setSelectedCandidates] = useState({});
   const [profileOpen, setProfileOpen] = useState(false);
   const [ballotOpen, setBallotOpen] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
+  const [stepDirection, setStepDirection] = useState(1);
+  const [pickBurstKey, setPickBurstKey] = useState(0);
   const [isVoting, setIsVoting] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [sessionLocked, setSessionLocked] = useState(false);
+  const [voteSummary, setVoteSummary] = useState(null);
+  const profileRef = useRef(null);
 
   const voterId = user?.id;
   const sessionExpiresAt = user?.sessionExpiresAt;
@@ -21,9 +69,14 @@ const VoterDashboard = ({ user, onLogout }) => {
   const loadPositions = useCallback(async () => {
     if (!voterId) return;
     try {
+      setLoadingPositions(true);
+      setLoadError("");
       setPositions(await api.get(`/positions/active?voterId=${encodeURIComponent(voterId)}`));
     } catch (error) {
+      setLoadError(error.message);
       toast.error(error.message);
+    } finally {
+      setLoadingPositions(false);
     }
   }, [voterId]);
 
@@ -31,15 +84,50 @@ const VoterDashboard = ({ user, onLogout }) => {
     loadPositions();
   }, [loadPositions]);
 
+  useEffect(() => {
+    if (!profileOpen) return undefined;
+    const handleOutside = (event) => {
+      if (profileRef.current && !profileRef.current.contains(event.target)) setProfileOpen(false);
+    };
+    const handleEsc = (event) => {
+      if (event.key === "Escape") setProfileOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [profileOpen]);
+
   const pendingPositions = useMemo(
     () => positions.filter((position) => !position.hasVoted),
     [positions]
   );
 
+  const completedCount = useMemo(
+    () => positions.filter((position) => position.hasVoted).length,
+    [positions]
+  );
+
+  const selectedCount = useMemo(
+    () => pendingPositions.filter((position) => Boolean(selectedCandidates[position.positionId])).length,
+    [pendingPositions, selectedCandidates]
+  );
+
   const ballotComplete = useMemo(
+    () => pendingPositions.length > 0 && selectedCount === pendingPositions.length,
+    [pendingPositions.length, selectedCount]
+  );
+
+  const selectedSummary = useMemo(
     () =>
-      pendingPositions.length > 0 &&
-      pendingPositions.every((position) => Boolean(selectedCandidates[position.positionId])),
+      pendingPositions.map((position, idx) => {
+        const candidate = (position.candidates || []).find(
+          (item) => item.id === selectedCandidates[position.positionId]
+        );
+        return { position, candidate, colorIndex: idx };
+      }),
     [pendingPositions, selectedCandidates]
   );
 
@@ -53,7 +141,7 @@ const VoterDashboard = ({ user, onLogout }) => {
       }));
 
       if (!votes.length) {
-        if (!auto) toast.error('No active positions are available to vote on.');
+        if (!auto) toast.error("No active positions are available to vote on.");
         return;
       }
 
@@ -61,34 +149,46 @@ const VoterDashboard = ({ user, onLogout }) => {
       if (missing.length) {
         if (auto) {
           setSessionLocked(true);
-          toast.error('Session expired before your ballot was complete. Voting is locked.');
-          if (typeof onLogout === 'function') onLogout();
+          toast.error("Session expired before your ballot was complete. Voting is locked.");
+          onLogout?.();
         } else {
-          toast.error(`Select a candidate for: ${missing.map((p) => p.title).join(', ')}`);
+          toast.error(`Select a candidate for: ${missing.map((p) => p.title).join(", ")}`);
         }
         return;
       }
 
       try {
         setIsVoting(true);
-        await api.post('/ballots/submit', {
+        const result = await api.post("/ballots/submit", {
           voterId,
           votes,
           revokeAfterSubmit: true,
         });
+
+        setVoteSummary({
+          submittedAt: new Date().toISOString(),
+          positionsSubmitted: result?.positionsSubmitted ?? votes.length,
+          selections: selectedSummary.map(({ position, candidate, colorIndex }) => ({
+            positionId: position.positionId,
+            positionTitle: position.title,
+            candidateName: candidate?.name || "Unknown candidate",
+            candidatePhotoUrl: candidate?.photoUrl || "",
+            party: candidate?.party || "Independent",
+            colorIndex,
+          })),
+        });
+        setShowConfirm(false);
+        setBallotOpen(false);
         toast.success(
           auto
-            ? 'Session ended — your completed ballot was submitted automatically.'
-            : 'Your full ballot was cast securely. Your access code has been retired.'
+            ? "Session ended — your completed ballot was submitted automatically."
+            : "Your vote is in! Thank you for making your voice heard."
         );
-        setBallotOpen(false);
-        setShowConfirm(false);
-        if (typeof onLogout === 'function') onLogout();
       } catch (error) {
         if (auto) {
           setSessionLocked(true);
-          toast.error('Session expired. Your ballot could not be submitted.');
-          if (typeof onLogout === 'function') onLogout();
+          toast.error("Session expired. Your ballot could not be submitted.");
+          onLogout?.();
         } else {
           toast.error(error.message);
         }
@@ -96,332 +196,847 @@ const VoterDashboard = ({ user, onLogout }) => {
         setIsVoting(false);
       }
     },
-    [voterId, isVoting, sessionLocked, pendingPositions, selectedCandidates, onLogout]
+    [
+      voterId,
+      isVoting,
+      sessionLocked,
+      pendingPositions,
+      selectedCandidates,
+      selectedSummary,
+      onLogout,
+    ]
   );
 
   const handleSessionExpire = useCallback(() => {
+    if (voteSummary) return;
     if (ballotComplete) {
       submitBallot({ auto: true });
       return;
     }
     setSessionLocked(true);
-    toast.error('Voting session expired. Your access has been locked.');
-    if (typeof onLogout === 'function') onLogout();
-  }, [ballotComplete, submitBallot, onLogout]);
+    toast.error("Voting session expired. Your access has been locked.");
+    onLogout?.();
+  }, [voteSummary, ballotComplete, submitBallot, onLogout]);
 
-  const { formatted, isExpired, isLocked } = useTimer(sessionExpiresAt, {
-    enabled: Boolean(sessionExpiresAt) && !sessionLocked,
+  const { formatted, remainingMs, isExpired, isLocked } = useTimer(sessionExpiresAt, {
+    enabled: Boolean(sessionExpiresAt) && !sessionLocked && !voteSummary,
     onExpire: handleSessionExpire,
   });
 
-  const openBallot = () => {
+  const isClosingSoon = remainingMs > 0 && remainingMs <= 120_000;
+
+  const openBallot = (startIndex = 0) => {
     if (sessionLocked || isExpired) {
-      toast.error('Your voting session has expired.');
+      toast.error("Your voting session has expired.");
       return;
     }
-    setSelectedCandidates((current) => {
-      const next = { ...current };
-      return next;
-    });
-    setCurrentStep(0);
+    setStepDirection(1);
+    setCurrentStep(Math.min(Math.max(startIndex, 0), Math.max(pendingPositions.length - 1, 0)));
     setBallotOpen(true);
   };
 
   const currentPosition = pendingPositions[currentStep] || null;
-  const currentSelection = currentPosition ? selectedCandidates[currentPosition.positionId] : '';
+  const currentSelection = currentPosition ? selectedCandidates[currentPosition.positionId] : "";
   const canAdvance = Boolean(currentSelection);
   const isLastStep = currentStep >= pendingPositions.length - 1;
 
-  const selectedSummary = useMemo(
-    () =>
-      pendingPositions.map((position) => {
-        const candidate = (position.candidates || []).find(
-          (item) => item.id === selectedCandidates[position.positionId]
-        );
-        return { position, candidate };
-      }),
-    [pendingPositions, selectedCandidates]
+  const goToStep = useCallback(
+    (nextIdx) => {
+      if (nextIdx < 0 || nextIdx >= pendingPositions.length || nextIdx === currentStep) return;
+      setStepDirection(nextIdx > currentStep ? 1 : -1);
+      setCurrentStep(nextIdx);
+    },
+    [pendingPositions.length, currentStep]
   );
 
-  return (
-    <div className="min-h-screen bg-[#f8fafc] font-sans p-4 sm:p-6 md:p-8">
-      <div className="max-w-6xl mx-auto space-y-6 text-left animate-in fade-in duration-200">
-        <div className="flex justify-between items-center gap-4">
-          <div className="flex items-center">
-            <div className="w-25 h-25 flex items-center justify-center shrink-0 rounded-xl p-1.5]/80">
-            <img 
-              src="/Logo.png" 
-              alt="SecureVote Logo" 
-              className="w-full h-full object-contain" 
-            />
-          </div>
-          </div>
-          <div className="flex items-center gap-3">
-            {sessionExpiresAt && (
-              <div
-                className={`px-3 py-2 rounded-xl border text-[12px] font-bold tabular-nums ${
-                  isLocked || isExpired
-                    ? 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
-                    : 'bg-white border-[#e2e8f0] text-[#0f172a]'
-                }`}
-              >
-                Session {isLocked || isExpired ? 'expired' : formatted}
-              </div>
-            )}
-            <select
-              value={language}
-              onChange={(event) => setLanguage(event.target.value)}
-              className="px-3 py-2 bg-white border border-[#e2e8f0] rounded-xl text-[13px] font-bold text-[#475569] focus:outline-none focus:border-[#16a34a]"
-              aria-label={t('language')}
+  const handleSelectCandidate = useCallback(
+    (positionId, candidateId) => {
+      const wasSame = selectedCandidates[positionId] === candidateId;
+      setSelectedCandidates((current) => ({
+        ...current,
+        [positionId]: candidateId,
+      }));
+      if (!wasSame) {
+        setPickBurstKey((k) => k + 1);
+      }
+    },
+    [selectedCandidates]
+  );
+
+  // Keyboard shortcuts while inside the ballot for snappy, joyful voting
+  useEffect(() => {
+    if (!ballotOpen || showConfirm || !currentPosition) return undefined;
+    const onKeyDown = (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") {
+        return;
+      }
+      if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        const candidate = (currentPosition.candidates || [])[idx];
+        if (candidate) {
+          handleSelectCandidate(currentPosition.positionId, candidate.id);
+        }
+        return;
+      }
+      if (e.key === "ArrowRight" && canAdvance && !isLastStep) {
+        goToStep(currentStep + 1);
+      } else if (e.key === "ArrowLeft" && currentStep > 0) {
+        goToStep(currentStep - 1);
+      } else if (e.key === "Enter") {
+        if (isLastStep && ballotComplete) {
+          setShowConfirm(true);
+        } else if (canAdvance && !isLastStep) {
+          goToStep(currentStep + 1);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    ballotOpen,
+    showConfirm,
+    currentPosition,
+    currentStep,
+    canAdvance,
+    isLastStep,
+    ballotComplete,
+    handleSelectCandidate,
+    goToStep,
+  ]);
+
+  // Celebratory Post-Vote Summary (no unique receipt hash, no print button — shows positions & voted candidates)
+  if (voteSummary) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-screen sv-hero-mesh text-[var(--sv-text)] flex flex-col">
+          <ConfettiBurst active count={56} />
+
+          <header className="h-15 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]/90 backdrop-blur-md px-5 sm:px-8 flex items-center justify-between">
+            <div className="flex items-center gap-2.5 text-[16px] font-extrabold tracking-[-0.025em]">
+              <span className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-sm">
+                <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
+              </span>
+              SecureVote
+            </div>
+            <Badge tone="success">
+              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Ballot Complete
+            </Badge>
+          </header>
+
+          <main className="flex-1 flex items-center justify-center p-5 sm:p-8">
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ type: "spring", stiffness: 260, damping: 24 }}
+              className="w-full max-w-[600px]"
             >
-              {languages.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-            <div className="relative">
-              <button
-                onClick={() => setProfileOpen(!profileOpen)}
-                className="flex items-center gap-2 bg-white border border-[#e2e8f0] rounded-xl px-3 py-2 hover:bg-[#f8fafc]"
-              >
-                <span className="w-8 h-8 rounded-full bg-[#16a34a] text-white flex items-center justify-center font-bold text-sm">
-                  {user.name.charAt(0)}
-                </span>
-                <span className="hidden sm:block text-[13px] font-bold text-[#0f172a]">{user.name}</span>
-              </button>
-              {profileOpen && (
-                <div className="absolute right-0 mt-3 w-64 bg-white border border-[#e2e8f0] rounded-xl shadow-lg overflow-hidden z-20">
-                  <div className="p-4 border-b border-[#e2e8f0]">
-                    <p className="text-[11px] uppercase tracking-wider font-bold text-[#94a3b8]">{t('profile')}</p>
-                    <p className="text-[14px] font-extrabold text-[#0f172a] mt-1">{user.name}</p>
-                    <p className="text-[12px] font-medium text-[#64748b]">{user.phone}</p>
-                  </div>
-                  <button
-                    onClick={onLogout}
-                    className="w-full text-left px-4 py-3 text-[13px] font-bold text-[#991b1b] hover:bg-[#fef2f2]"
+              <Card className="overflow-hidden shadow-[var(--sv-shadow-float)]">
+                {/* Celebratory Sticker Banner */}
+                <div className="bg-gradient-to-br from-indigo-600 via-violet-600 to-emerald-500 px-6 sm:px-8 py-9 text-white text-center space-y-3.5 relative overflow-hidden">
+                  <motion.div
+                    initial={{ scale: 0, rotate: -18 }}
+                    animate={{ scale: 1, rotate: 0 }}
+                    transition={{ type: "spring", stiffness: 320, damping: 16, delay: 0.08 }}
+                    className="w-20 h-20 mx-auto rounded-full bg-white text-emerald-600 flex items-center justify-center shadow-xl"
                   >
-                    {t('signOut')}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-[#16a34a] rounded-2xl p-6 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-xs">
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight">
-              {t('welcome')}, {user.name}
-            </h2>
-            <p className="text-[14px] text-emerald-100/90 font-medium mt-0.5">
-              Complete every active position on one ballot. Partial submissions are rejected.
-            </p>
-          </div>
-          <div className="bg-black/15 border border-white/10 rounded-xl px-4 py-2.5 flex items-center gap-3 self-start sm:self-auto min-w-[180px]">
-            <div>
-              <p className="text-[10px] uppercase font-bold tracking-wider text-emerald-200/80 leading-none">Positions</p>
-              <p className="text-[14px] font-bold text-white mt-0.5">
-                {pendingPositions.length} of {positions.length} remaining
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#e2e8f0]/40 pb-2">
-            <h3 className="text-[16px] font-bold text-[#0f172a]">{t('activeElections')}</h3>
-            {pendingPositions.length > 0 && (
-              <button
-                onClick={openBallot}
-                disabled={sessionLocked || isExpired}
-                className="px-5 py-2.5 bg-[#16a34a] hover:bg-[#15803d] disabled:bg-neutral-300 text-white text-[13px] font-bold rounded-xl transition-colors shadow-xs"
-              >
-                Open full ballot
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {positions.map((position) => (
-              <div
-                key={position.positionId}
-                className="bg-white border border-[#e2e8f0] rounded-2xl p-5 shadow-xs flex flex-col justify-between space-y-4"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-bold text-[#0f172a] text-[15px]">{position.title}</h4>
-                    <span
-                      className={`text-[11px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wide ${
-                        position.hasVoted ? 'bg-neutral-100 text-neutral-600' : 'bg-[#ecfdf5] text-[#15803d]'
-                      }`}
+                    <svg
+                      className="w-10 h-10"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
                     >
-                      {position.hasVoted ? 'Completed' : 'Active'}
-                    </span>
-                  </div>
-                  <p className="text-[13px] text-[#475569] font-medium leading-relaxed pt-1 line-clamp-3">
-                    {position.description}
-                  </p>
-                  <p className="text-[12px] text-[#64748b] font-semibold">
-                    {(position.candidates || []).length} candidates
-                  </p>
+                      <path className="sv-check-stroke" d="M5 13l4 4L19 7" />
+                    </svg>
+                  </motion.div>
+
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.18 }}
+                    className="space-y-2"
+                  >
+                    <p className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-amber-200">
+                      <PartyPopper className="w-4 h-4" aria-hidden="true" />
+                      I voted today!
+                    </p>
+                    <h1 className="text-[30px] sm:text-[34px] font-extrabold tracking-[-0.03em] leading-tight">
+                      Woohoo, {user?.name?.split(" ")[0] || "voter"} — your vote is in!
+                    </h1>
+                    <p className="text-[14.5px] text-white/90 max-w-md mx-auto">
+                      Thank you for showing up and having your say. Your choices have been safely recorded and your access code is now retired.
+                    </p>
+                  </motion.div>
                 </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
 
-      {ballotOpen && (
-        <div className="fixed inset-0 z-[100] bg-[#0f172a]/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain">
-          <div className="w-full max-w-5xl max-h-[min(720px,calc(100vh-2rem))] bg-white rounded-2xl border border-[#e2e8f0] shadow-xl overflow-hidden flex flex-col">
-            <div className="px-6 py-4 border-b border-[#e2e8f0] flex items-center justify-between gap-4">
-              <div>
-                <h3 className="text-[18px] font-extrabold text-[#0f172a]">Full ballot</h3>
-                <p className="text-[13px] font-medium text-[#64748b] mt-0.5">
-                  Step {Math.min(currentStep + 1, pendingPositions.length)} of {pendingPositions.length}
-                </p>
-              </div>
-              <div className="text-[13px] font-bold text-[#991b1b] tabular-nums">{formatted}</div>
-            </div>
+                {/* Positions & Voted Candidates Summary */}
+                <div className="p-6 sm:p-8 space-y-6 text-left">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                    <h2 className="text-[15px] font-extrabold text-[var(--sv-text)] tracking-[-0.015em]">
+                      Your voting summary
+                    </h2>
+                    <div className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--sv-text-muted)] tabular-nums">
+                      <span>
+                        {voteSummary.positionsSubmitted}{" "}
+                        {voteSummary.positionsSubmitted === 1 ? "position" : "positions"}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{new Date(voteSummary.submittedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                    </div>
+                  </div>
 
-            <div className="px-4 sm:px-6 pt-4">
-              <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.max(pendingPositions.length, 1)}, minmax(0, 1fr))` }}>
-                {pendingPositions.map((position, index) => (
-                  <div
-                    key={position.positionId}
-                    className={`h-2 rounded-full ${
-                      index < currentStep || selectedCandidates[position.positionId]
-                        ? 'bg-[#16a34a]'
-                        : index === currentStep
-                          ? 'bg-[#86efac]'
-                          : 'bg-[#e2e8f0]'
-                    }`}
-                    aria-label={position.title}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div className="p-4 sm:p-6 space-y-6 overflow-y-auto flex-1 min-h-0">
-              {currentPosition && (
-                <section key={currentPosition.positionId} className="space-y-3">
-                  <h4 className="text-[15px] font-extrabold text-[#0f172a]">{currentPosition.title}</h4>
-                  <p className="text-[13px] text-[#64748b] font-medium">{currentPosition.description}</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {(currentPosition.candidates || []).map((candidate) => {
-                      const selected = selectedCandidates[currentPosition.positionId] === candidate.id;
+                  <ul className="space-y-3">
+                    {voteSummary.selections.map((item, idx) => {
+                      const p = getAccentPalette(item.colorIndex ?? idx);
                       return (
-                        <button
-                          key={candidate.id}
-                          type="button"
-                          onClick={() =>
-                            setSelectedCandidates((current) => ({
-                              ...current,
-                              [currentPosition.positionId]: candidate.id,
-                            }))
-                          }
-                          className={`text-left rounded-2xl border p-4 transition-all ${
-                            selected
-                              ? 'border-[#16a34a] ring-4 ring-[#bbf7d0] bg-[#f0fdf4]'
-                              : 'border-[#e2e8f0] bg-white hover:border-[#86efac] hover:bg-[#f8fafc]'
-                          }`}
+                        <motion.li
+                          key={item.positionId}
+                          initial={{ opacity: 0, x: -12 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          transition={{ delay: 0.2 + idx * 0.07, duration: 0.25 }}
+                          className={`p-4 rounded-[16px] border flex items-center justify-between gap-4 ${p.softBg} ${p.border}`}
                         >
-                          <div className="flex items-center gap-3">
-                            <div
-                              className={`w-10 h-10 rounded-xl ${candidate.color || 'bg-[#16a34a]'} text-white flex items-center justify-center font-black shrink-0`}
-                            >
-                              {candidate.photoUrl ? (
-                                <img src={candidate.photoUrl} alt="" className="w-full h-full rounded-xl object-cover" />
-                              ) : (
-                                candidate.name.charAt(0)
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-extrabold text-[#0f172a] truncate">{candidate.name}</p>
-                              <p className="text-[12px] font-bold text-[#64748b]">{candidate.party}</p>
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <CandidateAvatar
+                              src={item.candidatePhotoUrl}
+                              name={item.candidateName}
+                              size="md"
+                              colorIndex={item.colorIndex ?? idx}
+                            />
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-[12px] font-semibold text-[var(--sv-text-muted)] truncate">
+                                {item.positionTitle}
+                              </p>
+                              <p className="text-[15.5px] font-extrabold text-[var(--sv-text)] truncate">
+                                {item.candidateName}
+                              </p>
+                              <p className={`text-[12px] font-bold truncate ${p.softText}`}>
+                                {item.party}
+                              </p>
                             </div>
                           </div>
-                        </button>
+
+                          <span className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                            <Check className="w-4 h-4 stroke-[2.8]" aria-hidden="true" />
+                            Recorded
+                          </span>
+                        </motion.li>
                       );
                     })}
+                  </ul>
+
+                  <div className="pt-2 flex justify-end">
+                    <Button onClick={onLogout} className="w-full sm:w-auto justify-center">
+                      Done &amp; sign out
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </Button>
                   </div>
-                </section>
+                </div>
+              </Card>
+            </motion.div>
+          </main>
+        </div>
+      </MotionConfig>
+    );
+  }
+
+  // Distraction-Free, Joyful Interactive Ballot Booth
+  if (ballotOpen) {
+    const progressPct = pendingPositions.length
+      ? Math.round((selectedCount / pendingPositions.length) * 100)
+      : 0;
+    const stepPalette = getAccentPalette(currentStep);
+    const chosenCandidate = currentPosition?.candidates?.find((c) => c.id === currentSelection);
+
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-screen bg-[var(--sv-bg)] text-[var(--sv-text)] flex flex-col">
+          {/* Mini celebration burst when a candidate is tapped */}
+          {pickBurstKey > 0 && <ConfettiBurst key={pickBurstKey} active count={18} />}
+
+          <header className="sticky top-0 z-30 h-15 bg-[var(--sv-surface)]/95 backdrop-blur-md border-b border-[var(--sv-border)] px-4 sm:px-8 flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => setBallotOpen(false)}
+              className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[var(--sv-text-secondary)] hover:text-[var(--sv-indigo)] transition-colors whitespace-nowrap"
+            >
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              Exit booth
+            </button>
+
+            <p className="text-[13px] font-bold text-[var(--sv-text)] tabular-nums hidden sm:block">
+              Race {currentStep + 1} of {pendingPositions.length}
+            </p>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {sessionExpiresAt && (
+                <Badge tone={isLocked || isExpired ? "danger" : isClosingSoon ? "warning" : "cyan"}>
+                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="tabular-nums font-mono text-[12px] font-bold">
+                    {isLocked || isExpired ? "Expired" : formatted}
+                  </span>
+                </Badge>
               )}
             </div>
+          </header>
 
-            <div className="px-4 sm:px-6 py-4 border-t border-[#e2e8f0] bg-[#f8fafc] flex flex-col-reverse sm:flex-row justify-between gap-3 shrink-0">
-              <button
-                onClick={() => setBallotOpen(false)}
-                type="button"
-                className="w-full sm:w-auto px-4 py-2 rounded-xl bg-white border border-[#e2e8f0] text-[#475569] text-[13px] font-bold hover:bg-[#f1f5f9]"
-              >
-                {t('cancel')}
-              </button>
-              <div className="flex flex-col sm:flex-row gap-3">
-                <button
-                  type="button"
-                  onClick={() => setCurrentStep((step) => Math.max(step - 1, 0))}
-                  disabled={currentStep === 0}
-                  className="w-full sm:w-auto px-4 py-2 rounded-xl bg-white border border-[#e2e8f0] text-[#475569] text-[13px] font-bold hover:bg-[#f1f5f9] disabled:opacity-40"
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!canAdvance) return;
-                    if (isLastStep) setShowConfirm(true);
-                    else setCurrentStep((step) => step + 1);
-                  }}
-                  disabled={isVoting || !canAdvance}
-                  className="w-full sm:w-auto px-5 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] disabled:bg-neutral-300 text-white text-[13px] font-bold"
-                >
-                  {isLastStep ? (isVoting ? t('castingVote') : 'Review ballot') : 'Next position'}
-                </button>
+          {/* Interactive Step Progress Deck */}
+          <div className="bg-[var(--sv-surface)] border-b border-[var(--sv-border)]">
+            <div className="max-w-4xl mx-auto px-4 sm:px-8 py-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-3 text-[12.5px]">
+                <span className="font-semibold text-[var(--sv-text-secondary)] truncate">
+                  {getEncouragement(selectedCount, pendingPositions.length)}
+                </span>
+                <span className="font-bold text-indigo-600 dark:text-indigo-400 tabular-nums shrink-0">
+                  {selectedCount}/{pendingPositions.length} picked ({progressPct}%)
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2" role="tablist" aria-label="Ballot positions">
+                {pendingPositions.map((position, index) => {
+                  const answeredCandidate = (position.candidates || []).find(
+                    (c) => c.id === selectedCandidates[position.positionId]
+                  );
+                  const active = index === currentStep;
+                  const p = getAccentPalette(index);
+                  return (
+                    <button
+                      key={position.positionId}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => goToStep(index)}
+                      className={`group flex-1 min-w-0 flex flex-col gap-1.5 text-left transition-opacity ${
+                        active ? "opacity-100" : "opacity-75 hover:opacity-100"
+                      }`}
+                    >
+                      <span
+                        className={`block h-2.5 w-full rounded-full transition-all duration-200 ${
+                          answeredCandidate
+                            ? "bg-gradient-to-r from-emerald-400 to-teal-500"
+                            : active
+                              ? `bg-gradient-to-r ${p.bar}`
+                              : "bg-[var(--sv-surface-subtle)] group-hover:bg-[var(--sv-border-strong)]"
+                        }`}
+                      />
+                      <span className="hidden sm:flex items-center gap-1 text-[11.5px] font-semibold truncate text-[var(--sv-text-muted)]">
+                        {answeredCandidate ? (
+                          <Check className="w-3 h-3 text-emerald-500 shrink-0" aria-hidden="true" />
+                        ) : null}
+                        <span className={active ? "text-[var(--sv-text)] font-bold truncate" : "truncate"}>
+                          {position.title}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
-        </div>
-      )}
 
-      {showConfirm && (
-        <div className="fixed inset-0 z-[120] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl p-6 sm:p-8 max-w-lg w-full text-left mx-2 border border-[#e2e8f0]">
-            <h2 className="text-lg sm:text-xl font-bold mb-3 text-[#0f172a]">Confirm full ballot</h2>
-            <p className="mb-4 text-[#475569] text-[14px]">
-              You must vote on every active position. Your secret code will be retired after submission.
-            </p>
-            <ul className="mb-6 space-y-2 max-h-48 overflow-y-auto">
-              {selectedSummary.map(({ position, candidate }) => (
-                <li key={position.positionId} className="text-[13px]">
-                  <span className="font-bold text-[#64748b]">{position.title}:</span>{' '}
-                  <span className="font-extrabold text-[#16a34a]">{candidate?.name || '—'}</span>
-                </li>
-              ))}
+          {/* Animated Candidate Deck */}
+          <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-8 py-8 pb-32 overflow-x-clip">
+            <AnimatePresence mode="wait" custom={stepDirection}>
+              {currentPosition && (
+                <motion.section
+                  key={currentPosition.positionId}
+                  custom={stepDirection}
+                  initial={{ opacity: 0, x: stepDirection * 32 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -stepDirection * 32 }}
+                  transition={{ type: "spring", stiffness: 320, damping: 30 }}
+                  className="space-y-6 text-left"
+                >
+                  <div className="space-y-2">
+                    <p className={`text-[12.5px] font-bold ${stepPalette.softText}`}>
+                      Step {currentStep + 1} of {pendingPositions.length} · Pick 1 candidate
+                    </p>
+                    <h1 className="text-[28px] sm:text-[36px] font-extrabold tracking-[-0.03em] text-[var(--sv-text)] leading-tight">
+                      {currentPosition.title}
+                    </h1>
+                    {currentPosition.description && (
+                      <p className="text-[15px] text-[var(--sv-text-secondary)] max-w-2xl leading-relaxed">
+                        {currentPosition.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <div
+                    className="grid grid-cols-1 md:grid-cols-2 gap-4"
+                    role="radiogroup"
+                    aria-label={currentPosition.title}
+                  >
+                    {(currentPosition.candidates || []).map((candidate, cIdx) => (
+                      <CandidateCard
+                        key={candidate.id}
+                        candidate={candidate}
+                        positionTitle={currentPosition.title}
+                        colorIndex={currentStep + cIdx}
+                        shortcutKey={cIdx < 9 ? cIdx + 1 : null}
+                        selected={selectedCandidates[currentPosition.positionId] === candidate.id}
+                        onSelect={() =>
+                          handleSelectCandidate(currentPosition.positionId, candidate.id)
+                        }
+                      />
+                    ))}
+                  </div>
+
+                  <p className="hidden sm:block text-[12px] text-[var(--sv-text-muted)]">
+                    Tip: Press keys <span className="font-mono font-semibold text-[var(--sv-text-secondary)]">1–{(currentPosition.candidates || []).length}</span> to pick quickly, and <span className="font-mono font-semibold text-[var(--sv-text-secondary)]">Enter</span> to continue.
+                  </p>
+                </motion.section>
+              )}
+            </AnimatePresence>
+          </main>
+
+          {/* Sticky Bottom Selection Summary Bar */}
+          <footer className="fixed bottom-0 inset-x-0 z-30 bg-[var(--sv-surface)]/95 backdrop-blur-md border-t border-[var(--sv-border)] shadow-[0_-8px_28px_-14px_rgba(15,23,42,0.16)]">
+            <div className="max-w-4xl mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0 text-left hidden sm:flex items-center gap-3">
+                {chosenCandidate ? (
+                  <>
+                    <CandidateAvatar
+                      src={chosenCandidate.photoUrl}
+                      name={chosenCandidate.name}
+                      size="sm"
+                      colorIndex={currentStep}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        Picked for {currentPosition?.title}
+                      </p>
+                      <p className="text-[14px] font-bold text-[var(--sv-text)] truncate">
+                        {chosenCandidate.name}
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <div className="min-w-0">
+                    <p className="text-[11.5px] font-semibold text-[var(--sv-text-muted)]">
+                      {currentPosition?.title}
+                    </p>
+                    <p className="text-[14px] font-semibold text-[var(--sv-text-secondary)]">
+                      Tap a candidate card above
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end">
+                <Button
+                  variant="secondary"
+                  disabled={currentStep === 0}
+                  onClick={() => goToStep(currentStep - 1)}
+                >
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                  Back
+                </Button>
+
+                {isLastStep ? (
+                  <Button
+                    variant="success"
+                    disabled={!ballotComplete || isVoting}
+                    onClick={() => setShowConfirm(true)}
+                  >
+                    Review &amp; cast ballot
+                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                  </Button>
+                ) : (
+                  <Button
+                    disabled={!canAdvance}
+                    onClick={() => goToStep(currentStep + 1)}
+                  >
+                    Next position
+                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+            </div>
+          </footer>
+
+          {/* Review & Confirm Modal — shows every position & candidate clearly with quick Change link */}
+          <Modal
+            open={showConfirm}
+            onClose={() => !isVoting && setShowConfirm(false)}
+            title="Review your picks"
+            description="Check every position and candidate below. Once cast, your ballot is locked in and cannot be changed."
+            size="md"
+            zIndex="z-[120]"
+            footer={
+              <>
+                <Button variant="secondary" disabled={isVoting} onClick={() => setShowConfirm(false)}>
+                  Keep editing
+                </Button>
+                <Button
+                  variant="success"
+                  loading={isVoting}
+                  disabled={isVoting || !ballotComplete}
+                  onClick={() => submitBallot()}
+                >
+                  {isVoting ? "Casting ballot..." : "Cast my ballot"}
+                </Button>
+              </>
+            }
+          >
+            <ul className="space-y-2.5">
+              {selectedSummary.map(({ position, candidate, colorIndex }, idx) => {
+                const p = getAccentPalette(colorIndex);
+                return (
+                  <li
+                    key={position.positionId}
+                    className={`p-3.5 rounded-[14px] border flex items-center justify-between gap-3 text-left ${p.softBg} ${p.border}`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <CandidateAvatar
+                        src={candidate?.photoUrl}
+                        name={candidate?.name}
+                        size="sm"
+                        colorIndex={colorIndex}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[11.5px] font-semibold text-[var(--sv-text-muted)] truncate">
+                          {position.title}
+                        </p>
+                        <p className="text-[14.5px] font-bold text-[var(--sv-text)] truncate">
+                          {candidate?.name || "—"}
+                        </p>
+                        <p className={`text-[11.5px] font-semibold truncate ${p.softText}`}>
+                          {candidate?.party || "Independent"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowConfirm(false);
+                        goToStep(idx);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-[var(--sv-text-secondary)] hover:bg-white/70 dark:hover:bg-white/10 transition-colors shrink-0"
+                    >
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      Change
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
-            <div className="flex flex-col-reverse sm:flex-row justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setShowConfirm(false)}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-neutral-100 text-[#475569] font-bold hover:bg-neutral-200 text-[13px]"
+          </Modal>
+        </div>
+      </MotionConfig>
+    );
+  }
+
+  // Main Joyful Voter Dashboard
+  const readyPct = pendingPositions.length
+    ? Math.round((selectedCount / pendingPositions.length) * 100)
+    : 0;
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-[var(--sv-bg)] text-[var(--sv-text)] flex flex-col">
+        {/* Voter-Only Header */}
+        <header className="sticky top-0 z-30 h-15 bg-[var(--sv-surface)]/95 backdrop-blur-md border-b border-[var(--sv-border)]">
+          <div className="max-w-5xl mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5 text-[16px] font-extrabold tracking-[-0.025em] shrink-0 whitespace-nowrap">
+              <span className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-sm">
+                <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
+              </span>
+              <span>SecureVote</span>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              {sessionExpiresAt && (
+                <Badge tone={isLocked || isExpired ? "danger" : isClosingSoon ? "warning" : "cyan"}>
+                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="font-mono text-[12px] font-bold tabular-nums">
+                    {isLocked || isExpired ? "Expired" : formatted}
+                  </span>
+                </Badge>
+              )}
+
+              <Select
+                value={language}
+                onChange={(event) => setLanguage(event.target.value)}
+                aria-label={t("language")}
+                className="h-9 text-[12.5px] w-auto pr-7 hidden sm:block"
               >
-                {t('cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowConfirm(false);
-                  submitBallot();
-                }}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#16a34a] text-white font-bold hover:bg-[#15803d] text-[13px]"
-              >
-                Confirm ballot
-              </button>
+                {languages.map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {item.name}
+                  </option>
+                ))}
+              </Select>
+
+              <div className="relative" ref={profileRef}>
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen((v) => !v)}
+                  aria-expanded={profileOpen}
+                  className="flex items-center gap-2 h-9 px-2.5 rounded-full hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                >
+                  <span className="w-7 h-7 rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center text-[11.5px] font-bold shadow-sm">
+                    {(user?.name || "V").charAt(0).toUpperCase()}
+                  </span>
+                  <span className="hidden sm:inline text-[13px] font-semibold text-[var(--sv-text)] max-w-[140px] truncate">
+                    {user?.name}
+                  </span>
+                </button>
+
+                {profileOpen && (
+                  <div
+                    className="absolute right-0 mt-2 w-56 bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] overflow-hidden z-40 sv-animate-modal"
+                    style={{ boxShadow: "var(--sv-shadow-popover)" }}
+                  >
+                    <div className="px-4 py-3 border-b border-[var(--sv-border)] text-left">
+                      <p className="text-[13.5px] font-bold text-[var(--sv-text)] truncate">{user?.name}</p>
+                      <p className="text-[12px] text-[var(--sv-text-muted)] tabular-nums mt-0.5">{user?.phone}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onLogout}
+                      className="w-full flex items-center gap-2 px-4 py-3 text-[13px] font-semibold text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
+                    >
+                      <LogOut className="w-4 h-4" aria-hidden="true" />
+                      {t("signOut")}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
-    </div>
+        </header>
+
+        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-8 py-8 space-y-8 text-left">
+          {/* Energetic Welcome Hero */}
+          <section className="relative overflow-hidden rounded-[22px] bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 text-white p-6 sm:p-9 shadow-[0_18px_40px_-16px_rgba(79,70,229,0.5)]">
+            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="space-y-2.5 max-w-xl">
+                <p className="text-[12.5px] font-semibold text-indigo-100">
+                  Verified voter · Single-session ballot
+                </p>
+                <h1 className="text-[28px] sm:text-[36px] font-extrabold tracking-[-0.03em] leading-tight">
+                  {t("welcome")}, {user?.name}!
+                </h1>
+                <p className="text-[14.5px] sm:text-[15.5px] text-indigo-50/95 leading-relaxed">
+                  {pendingPositions.length > 0
+                    ? `You have ${pendingPositions.length} open ${pendingPositions.length === 1 ? "position" : "positions"} ready for your vote. Step into the booth, pick your favorites, and make it count!`
+                    : "You've completed all open ballots for this cycle. Thank you for participating!"}
+                </p>
+              </div>
+
+              {pendingPositions.length > 0 && (
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.97 }}
+                  disabled={sessionLocked || isExpired}
+                  onClick={() => openBallot(0)}
+                  className="h-12 px-6 rounded-[14px] bg-white text-indigo-700 text-[14.5px] font-bold hover:bg-indigo-50 transition-colors inline-flex items-center justify-center gap-2 shrink-0 shadow-lg disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  {ballotComplete
+                    ? "Review & cast ballot"
+                    : selectedCount > 0
+                      ? "Continue my ballot"
+                      : "Enter voting booth"}
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                </motion.button>
+              )}
+            </div>
+
+            {pendingPositions.length > 0 && selectedCount > 0 && (
+              <div className="relative z-10 mt-6 pt-5 border-t border-white/20 space-y-2">
+                <div className="flex items-center justify-between text-[12.5px] font-semibold text-indigo-50 tabular-nums">
+                  <span>{getEncouragement(selectedCount, pendingPositions.length)}</span>
+                  <span>
+                    {selectedCount} of {pendingPositions.length} picked ({readyPct}%)
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-white/20 overflow-hidden">
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${readyPct}%` }}
+                    transition={{ type: "spring", stiffness: 160, damping: 24 }}
+                    className="h-full rounded-full bg-emerald-300"
+                  />
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Summary KPIs */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard
+              label="Open elections"
+              value={pendingPositions.length}
+              tone={pendingPositions.length > 0 ? "indigo" : "success"}
+              icon={Vote}
+              hint={pendingPositions.length > 0 ? "Ready for your vote" : "All caught up"}
+            />
+            <StatCard
+              label="Votes cast"
+              value={completedCount}
+              tone="success"
+              icon={CheckCircle2}
+              hint="Recorded this cycle"
+            />
+            <StatCard
+              label="Ballot positions"
+              value={positions.length}
+              tone={isClosingSoon ? "warning" : "cyan"}
+              icon={CalendarClock}
+              hint={isClosingSoon ? "Closing soon — finish up" : "Eligible races"}
+            />
+          </div>
+
+          {/* Open Position Cards */}
+          <section className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-[19px] font-extrabold text-[var(--sv-text)] tracking-[-0.02em]">
+                {t("activeElections")}
+              </h2>
+              {selectedCount > 0 && pendingPositions.length > 0 && (
+                <span className="text-[13px] font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                  {selectedCount} of {pendingPositions.length} selected
+                </span>
+              )}
+            </div>
+
+            {loadingPositions ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {[0, 1].map((i) => (
+                  <Skeleton key={i} className="h-44 w-full" />
+                ))}
+              </div>
+            ) : loadError ? (
+              <EmptyState
+                icon={AlertCircle}
+                title="Unable to load active positions"
+                description={loadError}
+                action={<Button variant="secondary" onClick={loadPositions}>Retry</Button>}
+              />
+            ) : positions.length === 0 ? (
+              <EmptyState
+                icon={Vote}
+                title="No active elections right now"
+                description="Check back once new polls open — your verified account will be ready."
+              />
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {positions.map((position, idx) => {
+                  const palette = getAccentPalette(idx);
+                  const pendingIndex = pendingPositions.findIndex(
+                    (item) => item.positionId === position.positionId
+                  );
+                  const chosen = (position.candidates || []).find(
+                    (c) => c.id === selectedCandidates[position.positionId]
+                  );
+
+                  return (
+                    <Card
+                      key={position.positionId}
+                      interactive={!position.hasVoted}
+                      className="overflow-hidden flex flex-col justify-between"
+                    >
+                      <div className={`h-1.5 w-full bg-gradient-to-r ${palette.bar}`} aria-hidden="true" />
+                      <div className="p-5 flex-1 flex flex-col justify-between gap-5">
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-3">
+                            <h3 className="text-[17px] font-bold text-[var(--sv-text)] leading-snug">
+                              {position.title}
+                            </h3>
+                            <span
+                              className={`text-[12px] font-bold whitespace-nowrap shrink-0 ${
+                                position.hasVoted
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : isClosingSoon
+                                    ? "text-amber-600 dark:text-amber-400"
+                                    : "text-cyan-700 dark:text-cyan-400"
+                              }`}
+                            >
+                              {position.hasVoted
+                                ? "Voted"
+                                : isClosingSoon
+                                  ? "Closing soon"
+                                  : "Open now"}
+                            </span>
+                          </div>
+
+                          <p className="text-[13.5px] text-[var(--sv-text-secondary)] leading-relaxed line-clamp-2">
+                            {position.description}
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-[var(--sv-text-muted)] tabular-nums pt-0.5">
+                            <span className="inline-flex items-center gap-1">
+                              <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                              {(position.candidates || []).length} candidates
+                            </span>
+                            {position.electionTitle && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate">{position.electionTitle}</span>
+                              </>
+                            )}
+                          </div>
+
+                          {chosen && !position.hasVoted && (
+                            <div className={`mt-2 p-2.5 rounded-[12px] border flex items-center gap-2.5 ${palette.softBg} ${palette.border}`}>
+                              <CandidateAvatar
+                                src={chosen.photoUrl}
+                                name={chosen.name}
+                                size="sm"
+                                colorIndex={idx}
+                              />
+                              <div className="min-w-0">
+                                <p className={`text-[11px] font-bold ${palette.softText}`}>Your current pick</p>
+                                <p className="text-[13.5px] font-bold text-[var(--sv-text)] truncate">{chosen.name}</p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between pt-3 border-t border-[var(--sv-border)]">
+                          {position.hasVoted ? (
+                            <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-emerald-600 dark:text-emerald-400">
+                              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                              Submitted
+                            </span>
+                          ) : (
+                            <>
+                              <span className="text-[12px] font-medium text-[var(--sv-text-muted)]">
+                                {chosen ? "Tap to swap your pick" : "Step in & pick"}
+                              </span>
+                              <Button
+                                size="sm"
+                                variant={chosen ? "secondary" : "primary"}
+                                disabled={sessionLocked || isExpired}
+                                onClick={() => openBallot(Math.max(pendingIndex, 0))}
+                              >
+                                {chosen ? "Change pick" : "Choose candidate"}
+                                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <div className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--sv-text-muted)]">
+            <Lock className="w-3.5 h-3.5 shrink-0 text-indigo-500" aria-hidden="true" />
+            <span>Partial ballots cannot be submitted. Your access code retires automatically once your full ballot is cast.</span>
+          </div>
+        </main>
+      </div>
+    </MotionConfig>
   );
 };
 

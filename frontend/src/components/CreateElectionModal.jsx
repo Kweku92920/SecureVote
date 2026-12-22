@@ -1,133 +1,137 @@
-import React, { useState } from 'react';
+import React, { useState } from "react";
+import { Button, Drawer, FieldError, Input, Label, Textarea } from "./ui";
+
+const initialState = {
+  title: "",
+  description: "",
+  startTime: "",
+  endTime: "",
+  maxVotes: "1",
+  allowWriteIn: false,
+};
 
 const CreateElectionModal = ({ isOpen, onClose, onCreate }) => {
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    startTime: '',
-    endTime: '',
-    maxVotes: '1',
-    allowWriteIn: false
-  });
+  const [formData, setFormData] = useState(initialState);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  if (!isOpen) return null;
+  const handleClose = () => {
+    setError("");
+    onClose?.();
+  };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    onCreate(formData);
-    onClose();
+    if (!formData.title.trim()) {
+      setError("Election title is required.");
+      return;
+    }
+    setError("");
+    setSubmitting(true);
+    try {
+      await onCreate(formData);
+      setFormData(initialState);
+      onClose?.();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 bg-[#0f172a]/40 backdrop-blur-xs flex items-center justify-center z-50 p-4 transition-all animate-in fade-in">
-      {/* Modal Container Box */}
-      <div className="bg-white w-full max-w-[560px] rounded-2xl shadow-xl border border-[#e2e8f0] overflow-hidden flex flex-col text-left max-h-[90vh]">
-        
-        {/* Header Block Row */}
-        <div className="px-6 py-4 border-b border-[#e2e8f0] flex justify-between items-center bg-white sticky top-0">
-          <h3 className="text-[15px] font-bold text-[#0f172a]">Create New Election</h3>
-          <button onClick={onClose} className="text-[#94a3b8] hover:text-[#475569] transition-colors p-1 rounded-lg hover:bg-[#f1f5f9]">
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+    <Drawer
+      open={isOpen}
+      onClose={handleClose}
+      title="Create election"
+      description="Configure schedule, ballot limits, and voting rules. New elections start as Draft."
+      footer={
+        <>
+          <Button variant="secondary" onClick={handleClose} disabled={submitting}>
+            Cancel
+          </Button>
+          <Button type="submit" form="create-election-form" loading={submitting}>
+            Create election
+          </Button>
+        </>
+      }
+    >
+      <form id="create-election-form" onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <div>
+          <Label htmlFor="election-title">Election title</Label>
+          <Input
+            id="election-title"
+            type="text"
+            value={formData.title}
+            invalid={Boolean(error)}
+            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+            placeholder="e.g. 2026 Board of Directors Election"
+          />
+          <FieldError>{error}</FieldError>
         </div>
 
-        {/* Scrollable Form Body Container */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-5 overflow-y-auto">
-          {/* Title Field */}
+        <div>
+          <Label htmlFor="election-description">Description</Label>
+          <Textarea
+            id="election-description"
+            rows={3}
+            value={formData.description}
+            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+            placeholder="Outline eligibility, purpose, and voting instructions."
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-[13px] font-bold text-[#334155] mb-2">Election Title</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. 2025 City Council Election"
-              value={formData.title}
-              onChange={(e) => setFormData({...formData, title: e.target.value})}
-              className="w-full px-4 py-2.5 bg-white border border-[#e2e8f0] rounded-xl text-[14px] placeholder-[#94a3b8] text-[#334155] focus:outline-none focus:border-[#2da44e] shadow-sm transition-colors"
+            <Label htmlFor="election-start">Start time</Label>
+            <Input
+              id="election-start"
+              type="datetime-local"
+              value={formData.startTime}
+              onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
+              className="tabular-nums text-[13px]"
             />
           </div>
-
-          {/* Description Block Element */}
           <div>
-            <label className="block text-[13px] font-bold text-[#334155] mb-2">Description</label>
-            <textarea
-              rows="3"
-              placeholder="Describe the purpose and scope of this election..."
-              value={formData.description}
-              onChange={(e) => setFormData({...formData, description: e.target.value})}
-              className="w-full px-4 py-2.5 bg-white border border-[#e2e8f0] rounded-xl text-[14px] placeholder-[#94a3b8] text-[#334155] focus:outline-none focus:border-[#2da44e] shadow-sm transition-colors resize-none"
+            <Label htmlFor="election-end">End time</Label>
+            <Input
+              id="election-end"
+              type="datetime-local"
+              value={formData.endTime}
+              onChange={(e) => setFormData({ ...formData, endTime: e.target.value })}
+              className="tabular-nums text-[13px]"
             />
           </div>
+        </div>
 
-          {/* Date Picker Grid Blocks Layout Split */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-[13px] font-bold text-[#334155] mb-2">Start Time</label>
-              <input
-                type="datetime-local"
-                value={formData.startTime}
-                onChange={(e) => setFormData({...formData, startTime: e.target.value})}
-                className="w-full px-4 py-2.5 bg-white border border-[#e2e8f0] rounded-xl text-[14px] text-[#334155] focus:outline-none focus:border-[#2da44e] shadow-sm transition-colors uppercase font-medium"
-              />
-            </div>
-            <div>
-              <label className="block text-[13px] font-bold text-[#334155] mb-2">End Time</label>
-              <input
-                type="datetime-local"
-                value={formData.endTime}
-                onChange={(e) => setFormData({...formData, endTime: e.target.value})}
-                className="w-full px-4 py-2.5 bg-white border border-[#e2e8f0] rounded-xl text-[14px] text-[#334155] focus:outline-none focus:border-[#2da44e] shadow-sm transition-colors uppercase font-medium"
-              />
-            </div>
-          </div>
+        <div>
+          <Label htmlFor="election-max-votes">Maximum votes per voter</Label>
+          <Input
+            id="election-max-votes"
+            type="number"
+            min="1"
+            value={formData.maxVotes}
+            onChange={(e) => setFormData({ ...formData, maxVotes: e.target.value })}
+            className="tabular-nums max-w-[140px]"
+          />
+        </div>
 
-          {/* Max Multi-voters Cap Integer Field */}
-          <div>
-            <label className="block text-[13px] font-bold text-[#334155] mb-2">Max Votes Per Voter</label>
-            <input
-              type="number"
-              min="1"
-              value={formData.maxVotes}
-              onChange={(e) => setFormData({...formData, maxVotes: e.target.value})}
-              className="w-full px-4 py-2.5 bg-white border border-[#e2e8f0] rounded-xl text-[14px] text-[#334155] focus:outline-none focus:border-[#2da44e] shadow-sm transition-colors font-medium"
-            />
-          </div>
-
-          {/* Write-In Option Checkbox Form Item */}
-          <div className="flex items-center gap-2.5 pt-1">
-            <input
-              type="checkbox"
-              id="allowWriteIn"
-              checked={formData.allowWriteIn}
-              onChange={(e) => setFormData({...formData, allowWriteIn: e.target.checked})}
-              className="w-4 h-4 text-[#16a34a] border-[#e2e8f0] rounded-md focus:ring-[#2da44e] accent-[#16a34a]"
-            />
-            <label htmlFor="allowWriteIn" className="text-[13px] font-bold text-[#475569] select-none cursor-pointer">
+        <label className="flex items-start gap-3 p-3.5 rounded-[var(--sv-radius-md)] border border-[var(--sv-border)] bg-[var(--sv-surface-hover)] cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={formData.allowWriteIn}
+            onChange={(e) => setFormData({ ...formData, allowWriteIn: e.target.checked })}
+            className="mt-0.5 w-4 h-4 rounded-[4px] border-[var(--sv-border-strong)] accent-[var(--sv-primary)]"
+          />
+          <span className="space-y-0.5">
+            <span className="block text-[13.5px] font-medium text-[var(--sv-text)]">
               Allow write-in candidates
-            </label>
-          </div>
-
-          {/* Actions Command Button Control Row Footer */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#e2e8f0]/60 bg-white sticky bottom-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2.5 rounded-xl border border-[#e2e8f0] text-[14px] font-bold text-[#475569] hover:bg-[#f8fafc] transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-xl bg-[#a3e635]/80 hover:bg-[#15803d] text-[#15803d] hover:text-white text-[14px] font-bold transition-all shadow-sm"
-            >
-              Create New Election
-            </button>
-          </div>
-        </form>
-
-      </div>
-    </div>
+            </span>
+            <span className="block text-[12.5px] text-[var(--sv-text-muted)]">
+              Permit voters to nominate unlisted candidates on their ballot.
+            </span>
+          </span>
+        </label>
+      </form>
+    </Drawer>
   );
 };
 

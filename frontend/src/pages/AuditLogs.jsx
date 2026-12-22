@@ -1,15 +1,18 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
+import { ChevronLeft, ChevronRight, FileText, Search } from "lucide-react";
 import { api } from "../lib/api";
+import { Button, Card, EmptyState, Input, PageHeader, Skeleton } from "../components/ui";
 
 const tabs = [
-  { id: "login", label: "Login History" },
-  { id: "activity", label: "Activity Logs" },
+  { id: "login", label: "Login history" },
+  { id: "activity", label: "Activity logs" },
 ];
 const pageSize = 20;
 
 const AuditLogs = () => {
   const [activeTab, setActiveTab] = useState("login");
+  const [searchQuery, setSearchQuery] = useState("");
   const [logs, setLogs] = useState([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -37,6 +40,16 @@ const AuditLogs = () => {
     run();
   }, [activeTab, loadLogs]);
 
+  const visibleLogs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return logs;
+    return logs.filter(
+      (log) =>
+        String(log.event || "").toLowerCase().includes(q) ||
+        String(log.details || "").toLowerCase().includes(q)
+    );
+  }, [logs, searchQuery]);
+
   const goToPage = async (nextPage) => {
     const bounded = Math.min(Math.max(nextPage, 1), totalPages);
     setPage(bounded);
@@ -51,78 +64,119 @@ const AuditLogs = () => {
   };
 
   return (
-    <div className="space-y-6 text-left animate-in fade-in duration-200">
-      <div>
-        <h2 className="text-2xl font-bold text-[#0f172a] tracking-tight">Audit Logs</h2>
-        <p className="text-[14px] font-medium text-[#64748b] mt-0.5">
-          Review authentication events and administrative activity without loading the full audit archive.
-        </p>
-      </div>
+    <div className="space-y-6 text-left">
+      <PageHeader
+        title="Audit logs"
+        description="Inspect authentication records and administrative changes across the platform."
+      />
 
-      <div className="flex items-center gap-1.5 border-b border-[#e2e8f0]/40 pb-1">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-4 py-2 rounded-xl text-[13px] font-bold transition-all ${
-              activeTab === tab.id
-                ? "bg-white text-[#0f172a] shadow-xs border border-[#e2e8f0]"
-                : "text-[#64748b] hover:text-[#334155]"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
-        <div className="grid grid-cols-[minmax(140px,0.8fr)_minmax(180px,1.4fr)_minmax(130px,0.8fr)] gap-4 px-5 py-3 bg-[#f8fafc] border-b border-[#e2e8f0] text-[11px] font-black uppercase tracking-wide text-[#64748b]">
-          <span>Event</span>
-          <span>Details</span>
-          <span>Time</span>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Audit log category"
+          className="inline-flex items-center gap-1.5 self-start"
+        >
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-4 py-1.5 text-[12.5px] font-bold rounded-full transition-all border ${
+                activeTab === tab.id
+                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-transparent shadow-sm"
+                  : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border)] hover:border-indigo-300"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
-        {loading ? (
-          <div className="p-10 text-center text-[14px] font-medium text-[#64748b]">Loading logs...</div>
-        ) : logs.length === 0 ? (
-          <div className="p-10 text-center text-[14px] font-medium text-[#64748b]">No records found.</div>
-        ) : (
-          <div className="max-h-[620px] overflow-y-auto divide-y divide-[#f1f5f9]">
-            {logs.map((log) => (
-              <div
-                key={log.id}
-                className="grid grid-cols-1 md:grid-cols-[minmax(140px,0.8fr)_minmax(180px,1.4fr)_minmax(130px,0.8fr)] gap-2 md:gap-4 px-5 py-4 text-[13px]"
+        <div className="relative flex-1 max-w-xs">
+          <Search
+            className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <Input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter visible events..."
+            className="pl-9 h-9"
+          />
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="space-y-2.5">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-12 w-full" />
+          ))}
+        </div>
+      ) : visibleLogs.length === 0 ? (
+        <EmptyState
+          icon={FileText}
+          title="No audit events found"
+          description="Authentication and administrative actions will be recorded here automatically."
+        />
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[600px]">
+              <thead>
+                <tr className="bg-[var(--sv-surface-hover)] border-b border-[var(--sv-border)] text-[12px] font-medium text-[var(--sv-text-muted)]">
+                  <th className="py-2.5 pl-5 pr-4 font-medium w-[200px]">Event</th>
+                  <th className="py-2.5 px-4 font-medium">Details</th>
+                  <th className="py-2.5 pl-4 pr-5 font-medium text-right w-[190px]">Timestamp</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--sv-border)]">
+                {visibleLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-[var(--sv-surface-hover)] transition-colors">
+                    <td className="py-3 pl-5 pr-4 text-[13.5px] font-medium text-[var(--sv-text)] whitespace-nowrap">
+                      {log.event}
+                    </td>
+                    <td className="py-3 px-4 text-[13px] text-[var(--sv-text-secondary)] break-words">
+                      {log.details}
+                    </td>
+                    <td className="py-3 pl-4 pr-5 text-right text-[12.5px] font-mono text-[var(--sv-text-muted)] tabular-nums whitespace-nowrap">
+                      {new Date(log.createdAt).toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="px-5 py-3 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex items-center justify-between gap-3">
+            <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
+              Page {page} of {totalPages}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={page <= 1 || loading}
+                onClick={() => goToPage(page - 1)}
               >
-                <span className="font-bold text-[#0f172a]">{log.event}</span>
-                <span className="font-medium text-[#64748b] break-words">{log.details}</span>
-                <span className="font-semibold text-[#94a3b8]">{new Date(log.createdAt).toLocaleString()}</span>
-              </div>
-            ))}
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                Previous
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={page >= totalPages || loading}
+                onClick={() => goToPage(page + 1)}
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Button>
+            </div>
           </div>
-        )}
-
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-[#e2e8f0] bg-[#f8fafc]">
-          <span className="text-[12px] font-bold text-[#64748b]">Page {page} of {totalPages}</span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={page <= 1 || loading}
-              onClick={() => goToPage(page - 1)}
-              className="px-3 py-2 rounded-xl border border-[#e2e8f0] bg-white text-[13px] font-bold text-[#475569] disabled:opacity-40"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              disabled={page >= totalPages || loading}
-              onClick={() => goToPage(page + 1)}
-              className="px-3 py-2 rounded-xl border border-[#e2e8f0] bg-white text-[13px] font-bold text-[#475569] disabled:opacity-40"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      </div>
+        </Card>
+      )}
     </div>
   );
 };
