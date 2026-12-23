@@ -100,13 +100,6 @@ const SecureVoteLandingPage = ({ onGetStarted }) => {
             <a href="#how-it-works" className="hover:text-[var(--sv-indigo)] transition-colors whitespace-nowrap shrink-0">
               How it works
             </a>
-            <button
-              type="button"
-              onClick={() => navigate("/login/admin")}
-              className="hover:text-[var(--sv-indigo)] transition-colors whitespace-nowrap shrink-0"
-            >
-              Admin console
-            </button>
           </nav>
 
           <Button size="sm" onClick={onGetStarted}>
@@ -139,13 +132,6 @@ const SecureVoteLandingPage = ({ onGetStarted }) => {
                 <Button size="lg" onClick={onGetStarted}>
                   Cast your ballot
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </Button>
-                <Button
-                  size="lg"
-                  variant="secondary"
-                  onClick={() => navigate("/login/admin")}
-                >
-                  Admin portal
                 </Button>
               </div>
 
@@ -254,7 +240,7 @@ const SecureVoteLandingPage = ({ onGetStarted }) => {
                 Polls are open. Ready to dive in?
               </h2>
               <p className="text-[15.5px] text-indigo-100 leading-relaxed">
-                Enter with your voter access code to cast your ballot right away, or sign into the separate administrator console.
+                Enter with your voter access code to cast your ballot right away.
               </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0 relative z-10">
@@ -281,13 +267,6 @@ const SecureVoteLandingPage = ({ onGetStarted }) => {
               className="hover:text-[var(--sv-indigo)] transition-colors"
             >
               Voter portal
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate("/login/admin")}
-              className="hover:text-[var(--sv-indigo)] transition-colors"
-            >
-              Admin console
             </button>
           </div>
         </div>

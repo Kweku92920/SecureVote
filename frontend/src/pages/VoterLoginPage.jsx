@@ -4,7 +4,6 @@ import { toast } from "react-toastify";
 import {
   ShieldCheck,
   KeyRound,
-  ArrowLeft,
   ArrowRight,
   Globe,
   CheckCircle2,
@@ -86,7 +85,7 @@ const VoterLoginPage = ({ onLogin }) => {
             Your voice makes the future happen.
           </h2>
           <p className="text-[15px] text-indigo-100/90 leading-relaxed">
-            Every ballot is private, fast, and verified instantly with a personal receipt code when you finish.
+            Every ballot is private, fast, and shows a clear summary of your choices the moment you finish.
           </p>
 
           <ul className="space-y-3 pt-2 text-[13.5px] text-indigo-100">
@@ -100,7 +99,7 @@ const VoterLoginPage = ({ onLogin }) => {
             </li>
             <li className="flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Instant confirmation receipt with unique hash</span>
+              <span>Instant summary showing every position you voted for</span>
             </li>
           </ul>
         </div>
@@ -114,14 +113,14 @@ const VoterLoginPage = ({ onLogin }) => {
       {/* Right Voter Sign-In Form */}
       <main className="lg:col-span-7 flex flex-col min-h-screen sv-hero-mesh">
         <header className="h-16 px-5 sm:px-8 flex items-center justify-between gap-4 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]/80 backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => navigate("/")}
-            className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[var(--sv-text-secondary)] hover:text-[var(--sv-indigo)] transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>Home</span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            <span className="lg:hidden w-8 h-8 rounded-[10px] bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
+            </span>
+            <span className="text-[16px] font-extrabold tracking-[-0.025em] text-[var(--sv-text)] lg:invisible">
+              SecureVote
+            </span>
+          </div>
 
           <div className="flex items-center gap-2">
             <Globe className="w-4 h-4 text-[var(--sv-text-muted)]" aria-hidden="true" />
@@ -142,14 +141,6 @@ const VoterLoginPage = ({ onLogin }) => {
 
         <div className="flex-1 flex items-center justify-center p-5 sm:p-8">
           <div className="w-full max-w-[440px] space-y-6 sv-animate-slide-up">
-            {/* Mobile brand mark */}
-            <div className="lg:hidden flex items-center gap-2.5">
-              <span className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
-              </span>
-              <span className="text-[17px] font-extrabold tracking-[-0.025em]">SecureVote</span>
-            </div>
-
             <div className="space-y-2 text-left">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-[12px] font-bold">
                 Voter Check-In

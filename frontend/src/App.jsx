@@ -4,7 +4,6 @@ import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import VoterLoginPage from "./pages/VoterLoginPage";
 import AdminLoginPage from "./pages/AdminLoginPage";
-import SecureVoteHero from "./pages/SecureVoteHero.jsx";
 import AdminDashboard from "./pages/AdminDashboard";
 import ElectionsManagement from "./pages/ElectionsManagement";
 import CandidatesManagement from "./pages/CandidatesManagement";
@@ -76,7 +75,7 @@ const AppRoutes = () => {
   return (
     <>
       <Routes>
-        <Route path="/" element={<SecureVoteHero onGetStarted={() => navigate("/login/voter")} />} />
+        <Route path="/" element={<Navigate to="/login/voter" replace />} />
         {/* Voter login routes (separate from Admin) */}
         <Route path="/login" element={<VoterLoginPage onLogin={setUser} />} />
         <Route path="/login/voter" element={<VoterLoginPage onLogin={setUser} />} />
