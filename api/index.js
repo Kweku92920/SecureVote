@@ -1,11 +1,14 @@
 import { app } from "../backend/src/server.js";
 
-// Vercel strips the /api function prefix before passing the request to the
-// handler, while the existing Express routes intentionally include /api.
-// Normalize both forms so local and deployed requests use the same endpoints.
+// Vercel may strip the /api function prefix before invoking the handler,
+// while Express routes include /api. Normalize safely for both cases.
 const handler = (req, res) => {
-  if (!req.url.startsWith("/api")) {
-    req.url = `/api${req.url}`;
+  const rawUrl = req.url || "/";
+  const normalizedUrl = rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`;
+  if (!normalizedUrl.startsWith("/api")) {
+    req.url = `/api${normalizedUrl}`;
+  } else {
+    req.url = normalizedUrl;
   }
   return app(req, res);
 };
