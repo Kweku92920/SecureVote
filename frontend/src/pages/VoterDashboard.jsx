@@ -71,7 +71,7 @@ const VoterDashboard = ({ user, onLogout }) => {
     try {
       setLoadingPositions(true);
       setLoadError("");
-      setPositions(await api.get(`/positions/active?voterId=${encodeURIComponent(voterId)}`));
+      setPositions(await api.get("/positions/active"));
     } catch (error) {
       setLoadError(error.message);
       toast.error(error.message);
@@ -160,7 +160,6 @@ const VoterDashboard = ({ user, onLogout }) => {
       try {
         setIsVoting(true);
         const result = await api.post("/ballots/submit", {
-          voterId,
           votes,
           revokeAfterSubmit: true,
         });

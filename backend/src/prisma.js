@@ -8,6 +8,7 @@ const COLLECTIONS = {
   admin: "Admin",
   auditLog: "AuditLog",
   setting: "Setting",
+  session: "Session",
 };
 
 const stripWrappingQuotes = (input) => {
@@ -218,6 +219,9 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.auditLog).createIndex({ createdAt: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ event: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.setting).createIndex({ singleton: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.session).createIndex({ accountKey: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.session).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    db.collection(COLLECTIONS.session).createIndex({ role: 1 }),
   ]);
   globalStore.indexesReady = true;
 };
@@ -816,6 +820,81 @@ const makeCrudClient = (session = null) => {
           ...opts,
         });
         return serializeDoc(result);
+      },
+    },
+
+    session: {
+      acquire: async ({ accountKey, role, subjectId, tokenIdHash, expiresAt, absoluteExpiresAt, userAgent }) => {
+        const col = await getCollection("session");
+        const now = new Date();
+        // Immediately clear any expired lock before inserting so timed-out sessions never block login
+        await col.deleteOne({ accountKey, expiresAt: { $lte: now } }, opts);
+        const doc = {
+          accountKey,
+          role,
+          subjectId: subjectId ? String(subjectId) : null,
+          tokenIdHash,
+          userAgent: String(userAgent || "").slice(0, 240),
+          createdAt: now,
+          lastSeenAt: now,
+          expiresAt,
+          absoluteExpiresAt,
+        };
+        try {
+          const result = await col.insertOne(doc, opts);
+          return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      validateAndTouch: async ({ accountKey, tokenIdHash, idleMs = 0 }) => {
+        const col = await getCollection("session");
+        const now = new Date();
+        const existing = await col.findOne(
+          { accountKey, tokenIdHash, expiresAt: { $gt: now } },
+          opts
+        );
+        if (!existing) return null;
+
+        const lastSeenMs = existing.lastSeenAt instanceof Date ? existing.lastSeenAt.getTime() : 0;
+        if (now.getTime() - lastSeenMs > 30_000) {
+          const setFields = { lastSeenAt: now };
+          if (idleMs > 0) {
+            const maxExpiry =
+              existing.absoluteExpiresAt instanceof Date
+                ? existing.absoluteExpiresAt.getTime()
+                : now.getTime() + idleMs;
+            setFields.expiresAt = new Date(Math.min(now.getTime() + idleMs, maxExpiry));
+          }
+          await col.updateOne(
+            { _id: existing._id, tokenIdHash },
+            { $set: setFields },
+            opts
+          );
+          return serializeDoc({ ...existing, ...setFields });
+        }
+        return serializeDoc(existing);
+      },
+      release: async ({ accountKey, tokenIdHash }) => {
+        const col = await getCollection("session");
+        const result = await col.deleteOne({ accountKey, tokenIdHash }, opts);
+        return { released: result.deletedCount > 0 };
+      },
+      deleteByAccountKey: async (accountKey) => {
+        const col = await getCollection("session");
+        const result = await col.deleteMany({ accountKey }, opts);
+        return { count: result.deletedCount };
+      },
+      deleteByAccountKeys: async (accountKeys) => {
+        const col = await getCollection("session");
+        if (!Array.isArray(accountKeys) || !accountKeys.length) return { count: 0 };
+        const result = await col.deleteMany({ accountKey: { $in: accountKeys } }, opts);
+        return { count: result.deletedCount };
+      },
+      deleteByRole: async (role) => {
+        const col = await getCollection("session");
+        const result = await col.deleteMany({ role }, opts);
+        return { count: result.deletedCount };
       },
     },
 
