@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { toast } from "react-toastify";
-import { Pencil, Plus, Trash2 } from "lucide-react";
-import { Navigate } from "react-router-dom";
+import { Check, Minus, Pencil, Plus, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
-import { ROLES, getRoleTone } from "../lib/permissions";
+import { PERMISSION_MATRIX, getRoleTone } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
 import { useTheme } from "../context/ThemeContext";
 import AddAdminModal from "../components/AddAdminModal";
@@ -37,7 +36,7 @@ const ToggleRow = ({ id, label, description, checked, onToggle }) => (
   </div>
 );
 
-const SettingsContent = ({ user }) => {
+const Settings = ({ user }) => {
   const [admins, setAdmins] = useState([]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingAdmin, setEditingAdmin] = useState(null);
@@ -244,6 +243,50 @@ const SettingsContent = ({ user }) => {
         </div>
       </Card>
 
+      {/* Role Permissions Matrix */}
+      <Card className="overflow-hidden">
+        <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-border)]">
+          <h2 className="text-[15px] font-semibold text-[var(--sv-text)]">Role permissions</h2>
+          <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5">
+            Server-enforced access boundaries separating Super Admin, Admin, and Viewer accounts.
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[520px]">
+            <thead>
+              <tr className="bg-[var(--sv-surface-hover)] border-b border-[var(--sv-border)] text-[12px] font-medium text-[var(--sv-text-muted)]">
+                <th className="py-2.5 pl-5 pr-4 font-medium">Capability</th>
+                <th className="py-2.5 px-4 font-medium text-center">Super Admin</th>
+                <th className="py-2.5 px-4 font-medium text-center">Admin</th>
+                <th className="py-2.5 pl-4 pr-5 font-medium text-center">Viewer</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--sv-border)]">
+              {PERMISSION_MATRIX.map((row) => (
+                <tr key={row.label} className="hover:bg-[var(--sv-surface-hover)] transition-colors">
+                  <td className="py-2.5 pl-5 pr-4 text-[13px] text-[var(--sv-text)] font-medium">
+                    {row.label}
+                  </td>
+                  {[row.superAdmin, row.admin, row.viewer].map((allowed, idx) => (
+                    <td key={idx} className="py-2.5 px-4 text-center">
+                      {allowed ? (
+                        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                          <Check className="w-3.5 h-3.5" aria-label="Allowed" />
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[var(--sv-surface-subtle)] text-[var(--sv-text-muted)]">
+                          <Minus className="w-3.5 h-3.5" aria-label="Denied" />
+                        </span>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
       {/* Preferences */}
       <Card className="px-5 py-2 divide-y divide-[var(--sv-border)]">
         <ToggleRow
@@ -312,16 +355,11 @@ const SettingsContent = ({ user }) => {
       </Card>
 
       {showAddModal && (
-        <AddAdminModal
-          currentUser={user}
-          onClose={() => setShowAddModal(false)}
-          onCreated={handleAdminCreated}
-        />
+        <AddAdminModal onClose={() => setShowAddModal(false)} onCreated={handleAdminCreated} />
       )}
       {editingAdmin && (
         <AddAdminModal
           key={editingAdmin.id}
-          currentUser={user}
           initialAdmin={editingAdmin}
           onClose={() => setEditingAdmin(null)}
           onUpdated={handleAdminUpdated}
@@ -329,13 +367,6 @@ const SettingsContent = ({ user }) => {
       )}
     </div>
   );
-};
-
-const Settings = ({ user }) => {
-  if (user?.roleType !== ROLES.SUPER_ADMIN) {
-    return <Navigate to={user?.roleType === ROLES.VIEWER ? "/admin/results" : "/admin"} replace />;
-  }
-  return <SettingsContent user={user} />;
 };
 
 export default Settings;
