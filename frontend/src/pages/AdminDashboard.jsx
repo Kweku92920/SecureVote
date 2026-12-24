@@ -169,7 +169,7 @@ const AdminDashboard = () => {
       {/* Embedded Live-Counting Preview + Turnout Gauge */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <Card className="lg:col-span-8 overflow-hidden flex flex-col">
-          <div className="px-5 py-4 border-b border-[var(--sv-border)] flex items-center justify-between gap-4">
+          <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-[16px] font-bold text-[var(--sv-text)]">Live tally preview</h2>
               <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5">
@@ -287,7 +287,7 @@ const AdminDashboard = () => {
 
       {/* Active Elections Summary Table */}
       <Card className="overflow-hidden">
-        <div className="px-5 py-4 border-b border-[var(--sv-border)] flex items-center justify-between gap-4">
+        <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-[16px] font-bold text-[var(--sv-text)]">Open elections</h2>
             <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5">

@@ -256,7 +256,7 @@ const VoterManagement = () => {
       </div>
 
       {selectedVoters.length > 0 && (
-        <div className="flex items-center justify-between gap-4 px-4 py-2.5 bg-[var(--sv-accent-soft)] border border-[var(--sv-accent-border)] rounded-[var(--sv-radius-md)]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-2.5 bg-[var(--sv-accent-soft)] border border-[var(--sv-accent-border)] rounded-[var(--sv-radius-md)]">
           <p className="text-[13px] font-medium text-[var(--sv-text)] tabular-nums">
             {selectedVoters.length} {t("selectedVoters")}
           </p>
@@ -357,7 +357,7 @@ const VoterManagement = () => {
             </table>
           </div>
 
-          <div className="px-5 py-3 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 py-3 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
               Showing {paginatedVoters.length} of {processedVoters.length} · Page {safePage} of {totalPages}
             </span>

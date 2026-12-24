@@ -158,7 +158,7 @@ const Settings = () => {
 
       {/* Administrators */}
       <Card className="overflow-hidden">
-        <div className="px-5 py-4 border-b border-[var(--sv-border)] flex items-center justify-between gap-4">
+        <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-[15px] font-semibold text-[var(--sv-text)]">Administrators</h2>
             <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5">
@@ -186,13 +186,13 @@ const Settings = () => {
             admins.map((admin, idx) => {
               const palette = getAccentPalette(idx);
               return (
-              <div key={admin.id} className="px-5 py-3.5 flex items-center justify-between gap-4">
+              <div key={admin.id} className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <span className={`w-9 h-9 rounded-[11px] bg-gradient-to-br ${palette.avatar} text-white flex items-center justify-center text-[12.5px] font-bold shrink-0 shadow-sm`}>
                     {(admin.name || "?").charAt(0).toUpperCase()}
                   </span>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <span className="text-[14px] font-bold text-[var(--sv-text)] truncate">
                         {admin.name}
                       </span>

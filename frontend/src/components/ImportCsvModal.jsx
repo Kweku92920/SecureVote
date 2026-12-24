@@ -98,7 +98,7 @@ const ImportCsvModal = ({ isOpen, onClose, onImport }) => {
   };
 
   const downloadSample = () => {
-    const csv = 'name,phone,status\n"Jane Doe",0244123456,Verified\n"Kwame Ampadu",0599111222,Pending\n';
+    const csv = 'name,phone,status\n"Voter Full Name",0000000000,Verified\n';
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

@@ -293,7 +293,7 @@ const CandidatesManagement = () => {
             </table>
           </div>
 
-          <div className="px-5 py-3 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 py-3 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
               Page {page} of {totalPages}
             </span>
@@ -369,7 +369,7 @@ const CandidatesManagement = () => {
               required
               value={form.name}
               onChange={(e) => setForm((c) => ({ ...c, name: e.target.value }))}
-              placeholder="e.g. Elena Vance"
+              placeholder="Enter full name"
             />
           </div>
 

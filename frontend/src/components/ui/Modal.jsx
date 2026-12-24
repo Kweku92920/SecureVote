@@ -37,7 +37,7 @@ export const Modal = ({
 
   return (
     <div
-      className={`fixed inset-0 ${zIndex} flex items-center justify-center p-4 bg-indigo-950/45 backdrop-blur-[4px] sv-animate-fade`}
+      className={`fixed inset-0 ${zIndex} flex items-center justify-center p-3 sm:p-4 bg-indigo-950/45 backdrop-blur-[4px] sv-animate-fade`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose?.();
       }}
@@ -46,11 +46,11 @@ export const Modal = ({
       aria-labelledby={title ? "sv-modal-title" : undefined}
     >
       <div
-        className={`w-full ${maxWidthBySize[size] || maxWidthBySize.md} max-h-[calc(100vh-2rem)] flex flex-col bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[20px] overflow-hidden sv-animate-modal`}
+        className={`w-full ${maxWidthBySize[size] || maxWidthBySize.md} max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] flex flex-col bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[20px] overflow-hidden sv-animate-modal`}
         style={{ boxShadow: "var(--sv-shadow-float)" }}
       >
         {(title || onClose) && (
-          <div className="px-6 py-4.5 border-b border-[var(--sv-border)] flex items-start justify-between gap-4 shrink-0">
+          <div className="px-4 sm:px-6 py-4 sm:py-4.5 border-b border-[var(--sv-border)] flex items-start justify-between gap-3 sm:gap-4 shrink-0">
             <div className="min-w-0">
               {title && (
                 <h2 id="sv-modal-title" className="text-[18px] font-bold text-[var(--sv-text)] leading-snug">
@@ -76,10 +76,10 @@ export const Modal = ({
           </div>
         )}
 
-        <div className="px-6 py-5 overflow-y-auto flex-1 min-h-0">{children}</div>
+        <div className="px-4 sm:px-6 py-4 sm:py-5 overflow-y-auto flex-1 min-h-0">{children}</div>
 
         {footer && (
-          <div className="px-6 py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 shrink-0">
+          <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 shrink-0">
             {footer}
           </div>
         )}
@@ -126,7 +126,7 @@ export const Drawer = ({
         className="w-full max-w-[470px] h-full flex flex-col bg-[var(--sv-surface)] border-l border-[var(--sv-border)] sv-animate-modal"
         style={{ boxShadow: "var(--sv-shadow-float)" }}
       >
-        <div className="px-6 py-4.5 border-b border-[var(--sv-border)] flex items-start justify-between gap-4 shrink-0">
+        <div className="px-4 sm:px-6 py-4 sm:py-4.5 border-b border-[var(--sv-border)] flex items-start justify-between gap-3 sm:gap-4 shrink-0">
           <div className="min-w-0">
             <h2 className="text-[18px] font-bold text-[var(--sv-text)] leading-snug">{title}</h2>
             {description && (
@@ -142,9 +142,9 @@ export const Drawer = ({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="px-6 py-5 overflow-y-auto flex-1 min-h-0">{children}</div>
+        <div className="px-4 sm:px-6 py-4 sm:py-5 overflow-y-auto flex-1 min-h-0">{children}</div>
         {footer && (
-          <div className="px-6 py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex items-center justify-end gap-2.5 shrink-0">
+          <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 shrink-0">
             {footer}
           </div>
         )}

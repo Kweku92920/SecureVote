@@ -1,12 +1,13 @@
 import "dotenv/config";
 import fs from "node:fs";
+import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import cors from "cors";
 import compression from "compression";
 import express from "express";
 import morgan from "morgan";
-import { prisma } from "./prisma.js";
+import { prisma, isDatabaseConfigured } from "./prisma.js";
 import { submitFullBallot, getActivePositions } from "./ballotService.js";
 import { buildPodiumResults } from "./podiumService.js";
 import { asyncHandler, generateVoterCode, normalizeStatus, toElectionSummary } from "./utils.js";
@@ -68,19 +69,151 @@ const getPagination = (req, { defaultLimit = 25, maxLimit = 100 } = {}) => {
   return { page, limit, skip: (page - 1) * limit };
 };
 
+const safeCompare = (a, b) => {
+  const bufA = Buffer.from(String(a || ""), "utf8");
+  const bufB = Buffer.from(String(b || ""), "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+};
+
+const getEnvAdmin = () => {
+  const username = String(process.env.ADMIN_USERNAME || "").trim();
+  const password = String(process.env.ADMIN_PASSWORD || "").trim();
+  if (!username || !password) return null;
+  return { username, password };
+};
+
+const sanitizeSettingsInput = (body = {}) => {
+  const allowed = {};
+  if (typeof body.darkMode === "boolean") allowed.darkMode = body.darkMode;
+  if (typeof body.language === "string" && body.language.trim()) allowed.language = body.language.trim().slice(0, 40);
+  if (typeof body.auditLogging === "boolean") allowed.auditLogging = body.auditLogging;
+  if (typeof body.ipRestriction === "boolean") allowed.ipRestriction = body.ipRestriction;
+  if (typeof body.voteConfirmation === "boolean") allowed.voteConfirmation = body.voteConfirmation;
+  if (body.ballotSessionMinutes !== undefined) {
+    const mins = Number(body.ballotSessionMinutes);
+    if (Number.isFinite(mins) && mins >= 1 && mins <= 240) {
+      allowed.ballotSessionMinutes = Math.round(mins);
+    }
+  }
+  return allowed;
+};
+
 app.get("/api/health", asyncHandler(async (_req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({
+      ok: false,
+      configured: false,
+      service: "SecureVote API",
+      message: "Cloud MongoDB is not configured. Set DATABASE_URL in your environment variables.",
+    });
+  }
   await prisma.$runCommandRaw({ ping: 1 });
-  res.json({ ok: true, service: "SecureVote API" });
+  res.json({ ok: true, configured: true, service: "SecureVote API" });
+}));
+
+app.get("/api/auth/admin/setup-status", asyncHandler(async (_req, res) => {
+  const dbConfigured = isDatabaseConfigured();
+  const envAdminConfigured = Boolean(getEnvAdmin());
+
+  if (!dbConfigured) {
+    return res.json({
+      dbConfigured: false,
+      dbReachable: false,
+      envAdminConfigured,
+      needsSetup: false,
+      message: "Cloud MongoDB is not connected yet. Set DATABASE_URL in your environment variables.",
+    });
+  }
+
+  try {
+    const adminCount = await prisma.admin.count();
+    return res.json({
+      dbConfigured: true,
+      dbReachable: true,
+      envAdminConfigured,
+      adminCount,
+      needsSetup: !envAdminConfigured && adminCount === 0,
+    });
+  } catch (err) {
+    console.error("MongoDB setup-status check failed:", err?.message || err);
+    return res.json({
+      dbConfigured: true,
+      dbReachable: false,
+      envAdminConfigured,
+      needsSetup: false,
+      message: "Could not reach MongoDB. Verify DATABASE_URL and Atlas Network Access rules.",
+    });
+  }
+}));
+
+app.post("/api/auth/admin/setup", asyncHandler(async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({
+      message: "Cloud MongoDB is not configured. Set DATABASE_URL in your environment variables.",
+    });
+  }
+  if (getEnvAdmin()) {
+    return res.status(409).json({
+      message: "An environment-level administrator is already configured.",
+    });
+  }
+
+  const existingCount = await prisma.admin.count();
+  if (existingCount > 0) {
+    return res.status(409).json({
+      message: "Initial admin setup is already complete. Please sign in.",
+    });
+  }
+
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+
+  if (!name || name.length < 2) {
+    return res.status(400).json({ message: "Full name is required." });
+  }
+  if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
+    return res.status(400).json({
+      message: "Username must be 3-32 characters (letters, numbers, dot, underscore, or hyphen).",
+    });
+  }
+  if (password.length < 8) {
+    return res.status(400).json({ message: "Password must be at least 8 characters." });
+  }
+
+  const admin = await prisma.admin.create({
+    data: {
+      name,
+      username,
+      password: hashPassword(password),
+      role: "Super Admin",
+    },
+  });
+
+  await prisma.setting.upsert({ where: { singleton: "system" }, update: {}, create: {} });
+  await logAudit("Initial setup", `${admin.name} (${admin.username}) created first Super Admin account`);
+
+  res.status(201).json({
+    user: {
+      role: "admin",
+      id: admin.id,
+      username: admin.username,
+      name: admin.name,
+      roleType: admin.role,
+    },
+  });
 }));
 
 app.post("/api/auth/admin", asyncHandler(async (req, res) => {
-  const { username, password } = req.body;
-  if (!username?.trim() || !password?.trim()) {
+  const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!username || !password.trim()) {
     return res.status(400).json({ message: "Username and password are required." });
   }
 
   // First try DB-stored admin
-  const dbAdmin = await prisma.admin.findUnique({ where: { username: username.trim() } });
+  const dbAdmin = await prisma.admin.findUnique({ where: { username } });
   if (dbAdmin && verifyPassword(password, dbAdmin.password)) {
     await logAudit("Admin login", `${dbAdmin.name} (${dbAdmin.username}) signed in`);
     return res.json({
@@ -88,10 +221,9 @@ app.post("/api/auth/admin", asyncHandler(async (req, res) => {
     });
   }
 
-  // Fallback: environment-level super admin
-  const envUser = process.env.ADMIN_USERNAME || "system_admin";
-  const envPass = process.env.ADMIN_PASSWORD || "admin123";
-  if (username === envUser && password === envPass) {
+  // Optional environment-level super admin (only active when BOTH env vars are explicitly set)
+  const envAdmin = getEnvAdmin();
+  if (envAdmin && safeCompare(username, envAdmin.username) && safeCompare(password, envAdmin.password)) {
     await logAudit("Admin login", `Administrator ${username} signed in`);
     return res.json({ user: { role: "admin", username, name: "Election Administrator", roleType: "Super Admin" } });
   }
@@ -165,12 +297,15 @@ app.get("/api/admins", asyncHandler(async (_req, res) => {
 }));
 
 app.post("/api/admins", asyncHandler(async (req, res) => {
-  const { name, username, password, role } = req.body;
-  if (!name?.trim() || !username?.trim()) {
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  const role = typeof req.body?.role === "string" ? req.body.role.trim() : "Admin";
+  if (!name || !username) {
     return res.status(400).json({ message: "Name and username are required." });
   }
-  if (!password?.trim() || password.length < 3) {
-    return res.status(400).json({ message: "Password is required (minimum 3 characters)." });
+  if (!password.trim() || password.length < 8) {
+    return res.status(400).json({ message: "Password is required (minimum 8 characters)." });
   }
 
   const normalizedUsername = username.trim();
@@ -548,10 +683,11 @@ app.get("/api/settings", asyncHandler(async (_req, res) => {
 }));
 
 app.put("/api/settings", asyncHandler(async (req, res) => {
+  const safeUpdate = sanitizeSettingsInput(req.body);
   const settings = await prisma.setting.upsert({
     where: { singleton: "system" },
-    update: req.body,
-    create: { ...req.body },
+    update: safeUpdate,
+    create: safeUpdate,
   });
   await logAudit("Updated settings", "System preferences changed");
   res.json(settings);
@@ -584,6 +720,20 @@ if (fs.existsSync(frontendDist)) {
 }
 
 app.use((error, _req, res, _next) => {
+  if (error.code === "DB_NOT_CONFIGURED") {
+    return res.status(503).json({ message: error.message, code: "DB_NOT_CONFIGURED" });
+  }
+  if (
+    error.name === "MongoServerSelectionError" ||
+    error.name === "MongoNetworkError" ||
+    error.name === "MongoParseError"
+  ) {
+    console.error("MongoDB connection error:", error.message);
+    return res.status(503).json({
+      message: "Unable to connect to cloud MongoDB. Verify DATABASE_URL and network access rules.",
+      code: "DB_UNAVAILABLE",
+    });
+  }
   if (error.code === "P2002") {
     return res.status(409).json({ message: "A record with these details already exists." });
   }

@@ -60,7 +60,7 @@ const LiveRaceChart = ({ rankings }) => {
                 : "bg-[var(--sv-bg)] border-[var(--sv-border)]"
             }`}
           >
-            <div className="flex items-center justify-between gap-3 mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
               <div className="flex items-center gap-3 min-w-0">
                 <span
                   className={`w-7 h-7 rounded-full flex items-center justify-center text-[12px] font-extrabold tabular-nums shrink-0 ${
@@ -421,7 +421,7 @@ export default function Results() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-[13px] pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] pt-1">
                       <span className="font-semibold text-[var(--sv-text-muted)] tabular-nums">
                         <strong className="text-[var(--sv-text)]">
                           <AnimatedNumber value={row.votesCast ?? 0} />
@@ -512,7 +512,7 @@ export default function Results() {
 
           {/* Compact Turnout Bar */}
           <Card className="p-5 space-y-3">
-            <div className="flex items-center justify-between text-[13.5px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[13.5px]">
               <span className="font-bold text-[var(--sv-text)]">Overall turnout meter</span>
               <span className="font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
                 <AnimatedNumber value={position.votesCast ?? 0} /> /{" "}

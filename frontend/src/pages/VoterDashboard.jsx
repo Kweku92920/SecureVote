@@ -398,7 +398,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                           initial={{ opacity: 0, x: -12 }}
                           animate={{ opacity: 1, x: 0 }}
                           transition={{ delay: 0.2 + idx * 0.07, duration: 0.25 }}
-                          className={`p-4 rounded-[16px] border flex items-center justify-between gap-4 ${p.softBg} ${p.border}`}
+                          className={`p-3.5 sm:p-4 rounded-[16px] border flex flex-wrap items-center justify-between gap-3 sm:gap-4 ${p.softBg} ${p.border}`}
                         >
                           <div className="flex items-center gap-3.5 min-w-0">
                             <CandidateAvatar

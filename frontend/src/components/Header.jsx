@@ -104,7 +104,7 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
               <div className="px-4 py-3 border-b border-[var(--sv-border)]">
                 <p className="text-[13.5px] font-bold text-[var(--sv-text)] truncate">{displayName}</p>
                 <p className="text-[12px] text-[var(--sv-text-muted)] truncate mt-0.5 font-mono">
-                  @{user?.username || "system_admin"}
+                  @{user?.username || "admin"}
                 </p>
               </div>
               <button

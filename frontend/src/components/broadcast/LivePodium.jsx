@@ -63,7 +63,7 @@ export const LivePodium = ({ contenders = [], celebrateKey = 0 }) => {
   const minVotes = Math.min(...topThree.map((c) => c.votes || 0), 0);
 
   return (
-    <div className="w-full h-full flex items-end justify-center gap-3 sm:gap-5 lg:gap-7 px-2 sm:px-4 pt-12 pb-1">
+    <div className="w-full h-full flex items-end justify-center gap-2 sm:gap-5 lg:gap-7 px-1 sm:px-4 pt-10 sm:pt-12 pb-1">
       {topThree.map((candidate) => {
         const rank = Math.min(Math.max(candidate.rank || 1, 1), 3);
         const visual = RANK_VISUALS[rank];
@@ -86,7 +86,7 @@ export const LivePodium = ({ contenders = [], celebrateKey = 0 }) => {
             transition={{
               layout: { type: "spring", stiffness: 190, damping: 24, mass: 0.9 },
             }}
-            className={`relative flex-1 max-w-[290px] h-full flex flex-col justify-end ${visual.orderClass}`}
+            className={`relative flex-1 min-w-0 max-w-[290px] h-full flex flex-col justify-end ${visual.orderClass}`}
           >
             {/* Ambient Spotlight Halo for #1 */}
             {isFirst && (
@@ -126,8 +126,8 @@ export const LivePodium = ({ contenders = [], celebrateKey = 0 }) => {
                     colorIndex={candidate.colorIndex ?? rank - 1}
                     className={
                       isFirst
-                        ? "!w-16 !h-16 sm:!w-20 sm:!h-20 !text-[22px]"
-                        : "!w-12 !h-12 sm:!w-16 sm:!h-16 !text-[18px]"
+                        ? "!w-12 !h-12 sm:!w-20 sm:!h-20 !text-[18px] sm:!text-[22px]"
+                        : "!w-10 !h-10 sm:!w-16 sm:!h-16 !text-[15px] sm:!text-[18px]"
                     }
                   />
                 </div>
@@ -138,18 +138,18 @@ export const LivePodium = ({ contenders = [], celebrateKey = 0 }) => {
                 </span>
               </div>
 
-              <div className="mt-2 space-y-0.5 max-w-full px-1">
-                <div className="flex items-center justify-center gap-1.5">
+              <div className="mt-2 space-y-0.5 max-w-full px-0.5 sm:px-1">
+                <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5">
                   <h2
-                    className={`font-extrabold text-white tracking-tight truncate ${
-                      isFirst ? "text-[16px] sm:text-[21px]" : "text-[14px] sm:text-[17px]"
+                    className={`font-extrabold text-white tracking-tight truncate max-w-full ${
+                      isFirst ? "text-[13px] sm:text-[21px]" : "text-[12px] sm:text-[17px]"
                     }`}
                   >
                     {candidate.name}
                   </h2>
                   <DeltaBadge delta={candidate.rankDelta} />
                 </div>
-                <p className="text-[11px] sm:text-[12.5px] font-semibold text-slate-300/85 truncate">
+                <p className="text-[10px] sm:text-[12.5px] font-semibold text-slate-300/85 truncate">
                   {candidate.party || "Independent"}
                 </p>
               </div>
@@ -159,7 +159,7 @@ export const LivePodium = ({ contenders = [], celebrateKey = 0 }) => {
             <motion.div
               animate={{ height: `${dynamicHeightPct}%` }}
               transition={{ type: "spring", stiffness: 120, damping: 20, mass: 1 }}
-              className={`relative w-full min-h-[118px] max-h-[300px] sm:max-h-[360px] rounded-t-[24px] border border-b-0 overflow-hidden backdrop-blur-md flex flex-col justify-between p-3 sm:p-5 ${visual.cardBorder}`}
+              className={`relative w-full min-h-[104px] sm:min-h-[118px] max-h-[260px] sm:max-h-[360px] rounded-t-[18px] sm:rounded-t-[24px] border border-b-0 overflow-hidden backdrop-blur-md flex flex-col justify-between p-2 sm:p-5 ${visual.cardBorder}`}
             >
               {/* Luminous Top Cap */}
               <div
@@ -173,23 +173,23 @@ export const LivePodium = ({ contenders = [], celebrateKey = 0 }) => {
                 className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-white/[0.06] to-transparent"
               />
 
-              <div className="relative z-10 text-center space-y-1 pt-2">
+              <div className="relative z-10 text-center space-y-0.5 sm:space-y-1 pt-2">
                 <p
                   className={`font-black tracking-tight text-white leading-none ${
-                    isFirst ? "text-[24px] sm:text-[38px] lg:text-[44px]" : "text-[20px] sm:text-[30px] lg:text-[34px]"
+                    isFirst ? "text-[20px] sm:text-[38px] lg:text-[44px]" : "text-[17px] sm:text-[30px] lg:text-[34px]"
                   }`}
                 >
                   <RollingNumber value={candidate.votes || 0} />
                 </p>
-                <p className="text-[11px] sm:text-[12px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                <p className="text-[9.5px] sm:text-[12px] font-bold uppercase tracking-[0.1em] sm:tracking-[0.12em] text-slate-400">
                   votes
                 </p>
               </div>
 
               <div className="relative z-10 text-center pb-1">
                 <div
-                  className={`inline-flex items-center px-3 py-1 rounded-full bg-white/10 border border-white/15 font-extrabold tabular-nums ${
-                    isFirst ? "text-[16px] sm:text-[22px] text-amber-300" : "text-[14px] sm:text-[18px] text-cyan-200"
+                  className={`inline-flex items-center px-2 sm:px-3 py-0.5 sm:py-1 rounded-full bg-white/10 border border-white/15 font-extrabold tabular-nums ${
+                    isFirst ? "text-[12px] sm:text-[22px] text-amber-300" : "text-[11px] sm:text-[18px] text-cyan-200"
                   }`}
                 >
                   <RollingNumber value={candidate.sharePct || 0} decimals={1} suffix="%" />

@@ -62,7 +62,7 @@ const AddVoterModal = ({ isOpen, onClose, onAdd }) => {
             value={voterName}
             invalid={Boolean(errors.name)}
             onChange={(e) => setVoterName(e.target.value)}
-            placeholder="e.g. Sarah Johnson"
+            placeholder="Enter full name"
           />
           <FieldError>{errors.name}</FieldError>
         </div>
@@ -75,7 +75,7 @@ const AddVoterModal = ({ isOpen, onClose, onAdd }) => {
             value={voterPhone}
             invalid={Boolean(errors.phone)}
             onChange={(e) => setVoterPhone(e.target.value)}
-            placeholder="e.g. 0712345678"
+            placeholder="Enter phone number"
             className="tabular-nums"
           />
           <FieldError>{errors.phone}</FieldError>

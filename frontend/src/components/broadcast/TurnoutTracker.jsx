@@ -42,21 +42,21 @@ export const TurnoutTracker = ({
     >
       <div className="flex flex-col lg:flex-row lg:items-center gap-4 lg:gap-7">
         {/* 3 Numeric Rollers */}
-        <div className="grid grid-cols-3 gap-3 sm:gap-6 shrink-0">
+        <div className="grid grid-cols-3 gap-2 sm:gap-6 shrink-0">
           {metrics.map((m) => {
             const Icon = m.icon;
             return (
-              <div key={m.label} className="flex items-center gap-2.5 min-w-0">
+              <div key={m.label} className="flex items-center gap-2 sm:gap-2.5 min-w-0">
                 <span
                   className={`hidden sm:flex w-8 h-8 rounded-[10px] items-center justify-center shrink-0 ${m.iconBg}`}
                 >
                   <Icon className="w-4 h-4" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-[10.5px] sm:text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400 truncate">
+                  <p className="text-[9.5px] sm:text-[11px] font-bold uppercase tracking-[0.06em] sm:tracking-[0.08em] text-slate-400 truncate">
                     {m.label}
                   </p>
-                  <p className={`text-[18px] sm:text-[22px] font-black leading-tight ${m.accent}`}>
+                  <p className={`text-[15px] sm:text-[22px] font-black leading-tight truncate ${m.accent}`}>
                     <RollingNumber value={m.value} />
                   </p>
                 </div>

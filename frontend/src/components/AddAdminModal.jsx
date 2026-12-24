@@ -18,8 +18,8 @@ const AddAdminModal = ({ onClose, onCreated }) => {
     const nextErrors = {};
     if (!name.trim()) nextErrors.name = "Full name is required.";
     if (!username.trim()) nextErrors.username = "Username is required.";
-    if (!password.trim() || password.trim().length < 3) {
-      nextErrors.password = "Password must be at least 3 characters.";
+    if (!password.trim() || password.length < 8) {
+      nextErrors.password = "Password must be at least 8 characters.";
     }
     if (Object.keys(nextErrors).length) {
       setErrors(nextErrors);
@@ -66,7 +66,7 @@ const AddAdminModal = ({ onClose, onCreated }) => {
             value={name}
             invalid={Boolean(errors.name)}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Jane Doe"
+            placeholder="Enter full name"
           />
           <FieldError>{errors.name}</FieldError>
         </div>
@@ -79,7 +79,7 @@ const AddAdminModal = ({ onClose, onCreated }) => {
             value={username}
             invalid={Boolean(errors.username)}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="e.g. jane_admin"
+            placeholder="Enter username"
             autoComplete="off"
           />
           <FieldError>{errors.username}</FieldError>
@@ -94,7 +94,7 @@ const AddAdminModal = ({ onClose, onCreated }) => {
               value={password}
               invalid={Boolean(errors.password)}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 3 characters"
+              placeholder="Minimum 8 characters"
               className="pr-10"
               autoComplete="new-password"
             />

@@ -75,7 +75,7 @@ const LiveBroadcastDashboard = () => {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="fixed inset-0 w-screen h-screen bg-[#050814] text-white overflow-y-auto lg:overflow-hidden flex flex-col select-none">
+      <div className="fixed inset-0 w-full h-[100dvh] bg-[#050814] text-white overflow-x-hidden overflow-y-auto lg:overflow-hidden flex flex-col select-none">
         {/* Dramatic Broadcast Stage Lighting Backdrop */}
         <div
           aria-hidden="true"

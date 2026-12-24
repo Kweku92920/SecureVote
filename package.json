@@ -15,5 +15,8 @@
     "build": "cd frontend && PATH=\"./node_modules/.bin:../node_modules/.bin:$PATH\" vite build",
     "start": "node backend/src/server.js",
     "lint": "cd frontend && PATH=\"./node_modules/.bin:../node_modules/.bin:$PATH\" eslint ."
+  },
+  "dependencies": {
+    "mongodb": "^8.0.0"
   }
 }
