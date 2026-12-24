@@ -16,7 +16,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { languages, useLanguage } from "../context/LanguageContext";
-import { api } from "../lib/api";
+import { api, setAuthToken } from "../lib/api";
 import { Button, FieldError, Input, Label, Select } from "../components/ui";
 import BrandLogo from "../components/BrandLogo";
 
@@ -82,6 +82,7 @@ const AdminLoginPage = ({ onLogin }) => {
     setIsSubmitting(true);
     try {
       const response = await api.post("/auth/admin", { username: username.trim(), password });
+      setAuthToken(response.token);
       onLogin(response.user);
       toast.success("Signed in to Election Command Center.");
       navigate(response.user?.roleType === "Viewer" ? "/admin/results" : "/admin");
@@ -120,6 +121,7 @@ const AdminLoginPage = ({ onLogin }) => {
         username: username.trim(),
         password,
       });
+      setAuthToken(response.token);
       onLogin(response.user);
       toast.success("Super Admin account created and signed in.");
       navigate("/admin");

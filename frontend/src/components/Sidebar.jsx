@@ -15,36 +15,37 @@ import {
   PanelLeftOpen,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
+import { getRoleHomePath, hasPermission } from "../lib/permissions";
 import BrandLogo from "./BrandLogo";
 
 const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogout, user }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const { t } = useLanguage();
-  const isViewer = user?.roleType === "Viewer";
+  const roleType = user?.roleType;
 
   const sections = [
     {
       label: t("overview"),
       items: [
-        { id: "dashboard", path: "/admin", label: t("dashboard"), icon: LayoutDashboard, viewerAllowed: false },
-        { id: "results", path: "/admin/results", label: t("liveResults"), icon: BarChart3, viewerAllowed: true },
+        { id: "dashboard", path: "/admin", label: t("dashboard"), icon: LayoutDashboard, permission: "dashboard:view" },
+        { id: "results", path: "/admin/results", label: t("liveResults"), icon: BarChart3, permission: "results:view" },
       ],
     },
     {
       label: t("management"),
       items: [
-        { id: "elections", path: "/admin/elections", label: t("elections"), icon: Vote, viewerAllowed: false },
-        { id: "candidates", path: "/admin/candidates", label: t("candidates"), icon: Users, viewerAllowed: false },
-        { id: "voters", path: "/admin/voters", label: t("voters"), icon: UserCheck, viewerAllowed: false },
-        { id: "cards", path: "/admin/cards", label: t("voterCards"), icon: IdCard, viewerAllowed: false },
+        { id: "elections", path: "/admin/elections", label: t("elections"), icon: Vote, permission: "elections:manage" },
+        { id: "candidates", path: "/admin/candidates", label: t("candidates"), icon: Users, permission: "candidates:manage" },
+        { id: "voters", path: "/admin/voters", label: t("voters"), icon: UserCheck, permission: "voters:manage" },
+        { id: "cards", path: "/admin/cards", label: t("voterCards"), icon: IdCard, permission: "cards:view" },
       ],
     },
     {
       label: t("governance"),
       items: [
-        { id: "audit", path: "/admin/audit-logs", label: t("auditLogs"), icon: FileText, viewerAllowed: false },
-        { id: "settings", path: "/admin/settings", label: t("settings"), icon: Settings, viewerAllowed: false },
+        { id: "audit", path: "/admin/audit-logs", label: t("auditLogs"), icon: FileText, permission: "audit:view" },
+        { id: "settings", path: "/admin/settings", label: t("settings"), icon: Settings, permission: "settings:manage" },
       ],
     },
   ];
@@ -69,7 +70,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
       >
         <button
           type="button"
-          onClick={() => handleNavigate(isViewer ? "/admin/results" : "/admin")}
+          onClick={() => handleNavigate(getRoleHomePath(roleType))}
           className="flex items-center gap-2.5 min-w-0 focus-visible:outline-offset-4 rounded-lg"
           title="SecureVote Admin"
         >
@@ -99,7 +100,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
       {/* Navigation groups with active gradient pill */}
       <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
         {sections.map((section) => {
-          const visibleItems = section.items.filter((item) => !isViewer || item.viewerAllowed);
+          const visibleItems = section.items.filter((item) => hasPermission(roleType, item.permission));
           if (!visibleItems.length) return null;
           return (
             <div key={section.label} className="space-y-1">

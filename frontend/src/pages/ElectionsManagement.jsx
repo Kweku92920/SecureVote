@@ -4,6 +4,7 @@ import { Pencil, Plus, Search, LayoutGrid, List, Vote, Trash2, Pause, Play, Squa
 import ElectionCard from "../components/ElectionCard";
 import CreateElectionModal from "../components/CreateElectionModal";
 import { api, formatDateRange } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
 import {
   Badge,
@@ -39,7 +40,8 @@ const actionLabels = {
   draft: { label: "Start", icon: Play },
 };
 
-const ElectionsManagement = () => {
+const ElectionsManagement = ({ user }) => {
+  const canDelete = hasPermission(user?.roleType, "elections:delete");
   const [currentFilter, setCurrentFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState("table");
@@ -259,7 +261,7 @@ const ElectionsManagement = () => {
               onDetails={() => setDetailElection(election)}
               onStatusChange={() => handleStatusChange(election)}
               onEdit={() => setEditingElection(election)}
-              onDelete={() => handleDelete(election.id)}
+              onDelete={canDelete ? () => handleDelete(election.id) : undefined}
             />
           ))}
         </div>
@@ -334,16 +336,18 @@ const ElectionsManagement = () => {
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </Button>
-                          <Button
-                            variant="dangerGhost"
-                            size="icon"
-                            onClick={() => handleDelete(election.id)}
-                            title="Delete election"
-                            aria-label={`Delete ${election.title}`}
-                            className="h-8 w-8"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
+                          {canDelete && (
+                            <Button
+                              variant="dangerGhost"
+                              size="icon"
+                              onClick={() => handleDelete(election.id)}
+                              title="Delete election"
+                              aria-label={`Delete ${election.title}`}
+                              className="h-8 w-8"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -375,9 +379,11 @@ const ElectionsManagement = () => {
         footer={
           detailElection && (
             <>
-              <Button variant="dangerGhost" onClick={() => handleDelete(detailElection.id)}>
-                Delete election
-              </Button>
+              {canDelete && (
+                <Button variant="dangerGhost" onClick={() => handleDelete(detailElection.id)}>
+                  Delete election
+                </Button>
+              )}
               <Button
                 variant="secondary"
                 onClick={() => {

@@ -15,6 +15,7 @@ import {
 import StatCard from "../components/StatCard";
 import useLivePolling from "../hooks/useLivePolling";
 import { api, formatDateRange } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import {
   AnimatedNumber,
   Badge,
@@ -29,8 +30,9 @@ import {
   statusToTone,
 } from "../components/ui";
 
-const AdminDashboard = () => {
+const AdminDashboard = ({ user }) => {
   const navigate = useNavigate();
+  const canViewAudit = hasPermission(user?.roleType, "audit:view");
 
   const fetchDashboardBundle = useCallback(async () => {
     const [dashboard, podium] = await Promise.all([
@@ -87,13 +89,17 @@ const AdminDashboard = () => {
       icon: Vote,
       color: "bg-cyan-100 text-cyan-600 dark:bg-cyan-500/20 dark:text-cyan-300",
     },
-    {
-      label: "Audit trail",
-      desc: "Logins and admin changes",
-      path: "/admin/audit-logs",
-      icon: FileText,
-      color: "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300",
-    },
+    ...(canViewAudit
+      ? [
+          {
+            label: "Audit trail",
+            desc: "Logins and admin changes",
+            path: "/admin/audit-logs",
+            icon: FileText,
+            color: "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300",
+          },
+        ]
+      : []),
   ];
 
   return (

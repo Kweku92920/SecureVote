@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { toast } from "react-toastify";
 import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Navigate } from "react-router-dom";
 import { api } from "../lib/api";
+import { ROLES, getRoleTone } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
 import { useTheme } from "../context/ThemeContext";
 import AddAdminModal from "../components/AddAdminModal";
@@ -35,7 +37,7 @@ const ToggleRow = ({ id, label, description, checked, onToggle }) => (
   </div>
 );
 
-const Settings = () => {
+const SettingsContent = ({ user }) => {
   const [admins, setAdmins] = useState([]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingAdmin, setEditingAdmin] = useState(null);
@@ -202,7 +204,7 @@ const Settings = () => {
                       <span className="text-[14px] font-bold text-[var(--sv-text)] truncate">
                         {admin.name}
                       </span>
-                      <Badge tone={admin.role === "Super Admin" ? "accent" : "neutral"}>
+                      <Badge tone={getRoleTone(admin.role)}>
                         {admin.role}
                       </Badge>
                     </div>
@@ -222,16 +224,18 @@ const Settings = () => {
                   >
                     <Pencil className="w-3.5 h-3.5" />
                   </Button>
-                  <Button
-                    variant="dangerGhost"
-                    size="icon"
-                    onClick={() => handleDeleteAdmin(admin)}
-                    title="Remove administrator"
-                    aria-label={`Remove ${admin.name}`}
-                    className="h-8 w-8"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </Button>
+                  {!(user?.id && user.id === admin.id) && (
+                    <Button
+                      variant="dangerGhost"
+                      size="icon"
+                      onClick={() => handleDeleteAdmin(admin)}
+                      title="Remove administrator"
+                      aria-label={`Remove ${admin.name}`}
+                      className="h-8 w-8"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
                 </div>
               </div>
               );
@@ -308,11 +312,16 @@ const Settings = () => {
       </Card>
 
       {showAddModal && (
-        <AddAdminModal onClose={() => setShowAddModal(false)} onCreated={handleAdminCreated} />
+        <AddAdminModal
+          currentUser={user}
+          onClose={() => setShowAddModal(false)}
+          onCreated={handleAdminCreated}
+        />
       )}
       {editingAdmin && (
         <AddAdminModal
           key={editingAdmin.id}
+          currentUser={user}
           initialAdmin={editingAdmin}
           onClose={() => setEditingAdmin(null)}
           onUpdated={handleAdminUpdated}
@@ -320,6 +329,13 @@ const Settings = () => {
       )}
     </div>
   );
+};
+
+const Settings = ({ user }) => {
+  if (user?.roleType !== ROLES.SUPER_ADMIN) {
+    return <Navigate to={user?.roleType === ROLES.VIEWER ? "/admin/results" : "/admin"} replace />;
+  }
+  return <SettingsContent user={user} />;
 };
 
 export default Settings;

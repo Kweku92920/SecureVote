@@ -4,8 +4,9 @@ import { toast } from "react-toastify";
 import { api } from "../lib/api";
 import { Button, FieldError, Input, Label, Modal, Select } from "./ui";
 
-const AddAdminModal = ({ onClose, onCreated, initialAdmin = null, onUpdated }) => {
+const AddAdminModal = ({ onClose, onCreated, initialAdmin = null, onUpdated, currentUser = null }) => {
   const isEditing = Boolean(initialAdmin);
+  const canAssignSuperAdmin = currentUser?.roleType === "Super Admin";
   const [name, setName] = useState(initialAdmin?.name || "");
   const [username, setUsername] = useState(initialAdmin?.username || "");
   const [password, setPassword] = useState("");
@@ -141,9 +142,11 @@ const AddAdminModal = ({ onClose, onCreated, initialAdmin = null, onUpdated }) =
         <div>
           <Label htmlFor="admin-role">Role</Label>
           <Select id="admin-role" value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="Admin">Admin — Full election management</option>
-            <option value="Super Admin">Super Admin — Full access & settings</option>
-            <option value="Viewer">Viewer — Results read-only</option>
+            <option value="Admin">Admin — Elections, candidates, voters &amp; results (no delete/settings)</option>
+            {canAssignSuperAdmin && (
+              <option value="Super Admin">Super Admin — Full system control, deletions, logs &amp; settings</option>
+            )}
+            <option value="Viewer">Viewer — Live results &amp; broadcast read-only</option>
           </Select>
         </div>
       </form>

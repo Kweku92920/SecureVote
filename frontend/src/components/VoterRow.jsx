@@ -103,16 +103,18 @@ const VoterRow = ({
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </Button>
-          <Button
-            variant="dangerGhost"
-            size="icon"
-            onClick={onDelete}
-            title="Delete voter"
-            aria-label={`Delete ${name}`}
-            className="h-8.5 w-8.5"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </Button>
+          {onDelete && (
+            <Button
+              variant="dangerGhost"
+              size="icon"
+              onClick={onDelete}
+              title="Delete voter"
+              aria-label={`Delete ${name}`}
+              className="h-8.5 w-8.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </Button>
+          )}
         </div>
       </td>
     </tr>

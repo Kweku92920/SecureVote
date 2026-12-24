@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { Menu, ChevronRight, ChevronDown, LogOut, Sun, Moon, Globe } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 import { useTheme } from "../context/ThemeContext";
+import { Badge } from "./ui";
+import { getRoleTone } from "../lib/permissions";
 
 const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed = false }) => {
   const [profileOpen, setProfileOpen] = useState(false);
@@ -117,11 +119,16 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
               className="absolute right-0 mt-2 w-56 bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] overflow-hidden z-50 sv-animate-modal"
               style={{ boxShadow: "var(--sv-shadow-popover)" }}
             >
-              <div className="px-4 py-3 border-b border-[var(--sv-border)]">
+              <div className="px-4 py-3 border-b border-[var(--sv-border)] space-y-1.5">
                 <p className="text-[13.5px] font-bold text-[var(--sv-text)] truncate">{displayName}</p>
-                <p className="text-[12px] text-[var(--sv-text-muted)] truncate mt-0.5 font-mono">
-                  @{user?.username || "admin"}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[12px] text-[var(--sv-text-muted)] truncate font-mono">
+                    @{user?.username || "admin"}
+                  </p>
+                  <Badge tone={getRoleTone(user?.roleType)}>
+                    {user?.roleType || "Admin"}
+                  </Badge>
+                </div>
               </div>
               <button
                 type="button"

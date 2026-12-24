@@ -1,5 +1,54 @@
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 
+let memoryAuthToken = null;
+let unauthorizedHandler = null;
+
+export const setAuthToken = (token) => {
+  memoryAuthToken = token ? String(token) : null;
+};
+
+export const getAuthToken = () => memoryAuthToken;
+
+export const setUnauthorizedHandler = (handler) => {
+  unauthorizedHandler = typeof handler === "function" ? handler : null;
+};
+
+export const releaseSessionKeepalive = () => {
+  const token = memoryAuthToken;
+  if (!token) return;
+  try {
+    fetch(`${API_URL}/auth/logout`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: "{}",
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // ignore unload errors
+  }
+};
+
+export const logoutSession = async () => {
+  const token = memoryAuthToken;
+  memoryAuthToken = null;
+  if (!token) return;
+  try {
+    await fetch(`${API_URL}/auth/logout`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: "{}",
+    });
+  } catch {
+    // ensure client-side sign-out always completes even if offline
+  }
+};
+
 const parseResponse = async (response) => {
   const text = await response.text();
   let data = null;
@@ -8,8 +57,6 @@ const parseResponse = async (response) => {
     try {
       data = JSON.parse(text);
     } catch {
-      // Vercel/proxy errors can be plain text or HTML instead of JSON.
-      // Keep the user-facing error useful and avoid leaking the parser error.
       const contentType = response.headers.get("content-type") || "";
       if (!response.ok) {
         const message = contentType.includes("text/html")
@@ -22,7 +69,16 @@ const parseResponse = async (response) => {
   }
 
   if (!response.ok) {
-    throw new Error(data?.message || "Request failed. Please try again.");
+    if (
+      response.status === 401 &&
+      (data?.code === "AUTH_REQUIRED" || data?.code === "VOTER_AUTH_REQUIRED") &&
+      unauthorizedHandler
+    ) {
+      unauthorizedHandler(data.code);
+    }
+    const err = new Error(data?.message || "Request failed. Please try again.");
+    if (data?.code) err.code = data.code;
+    throw err;
   }
 
   return data;
@@ -30,12 +86,14 @@ const parseResponse = async (response) => {
 
 export const api = {
   request(path, options = {}) {
+    const authHeader = memoryAuthToken ? { Authorization: `Bearer ${memoryAuthToken}` } : {};
     return fetch(`${API_URL}${path}`, {
+      ...options,
       headers: {
         "Content-Type": "application/json",
+        ...authHeader,
         ...(options.headers || {}),
       },
-      ...options,
     }).then(parseResponse);
   },
   get(path) {

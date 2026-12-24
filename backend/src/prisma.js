@@ -8,27 +8,49 @@ const COLLECTIONS = {
   admin: "Admin",
   auditLog: "AuditLog",
   setting: "Setting",
+  session: "Session",
+};
+
+const stripWrappingQuotes = (input) => {
+  let value = String(input || "").trim();
+  const pairs = [
+    ['"', '"'],
+    ["'", "'"],
+    ["“", "”"],
+    ["‘", "’"],
+    ["`", "`"],
+  ];
+  let changed = true;
+  while (changed && value.length >= 2) {
+    changed = false;
+    for (const [open, close] of pairs) {
+      if (value.startsWith(open) && value.endsWith(close)) {
+        value = value.slice(open.length, value.length - close.length).trim();
+        changed = true;
+      }
+    }
+  }
+  return value;
 };
 
 const normalizeMongoUri = (rawValue) => {
-  let value = String(rawValue || "").trim();
-  // Strip repeated surrounding quotes (e.g. "mongodb+srv://..." or '"..."')
-  while (
-    value.length >= 2 &&
-    ((value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'")))
-  ) {
-    value = value.slice(1, -1).trim();
+  let value = String(rawValue || "")
+    .replace(/[\uFEFF\u200B-\u200D]/g, "")
+    .trim();
+  value = stripWrappingQuotes(value);
+  // Handle accidental copy-paste like "DATABASE_URL=mongodb+srv://..." or "MONGODB_URI: ..."
+  value = value.replace(/^(?:DATABASE_URL|MONGODB_URI)\s*[:=]\s*/i, "").trim();
+  value = stripWrappingQuotes(value);
+
+  // If the user accidentally pasted a wrapper containing a MongoDB URI (e.g. mongosh "mongodb+srv://..."),
+  // extract the URI safely without altering passwords or query strings.
+  if (!/^mongodb(?:\+srv)?:\/\//i.test(value)) {
+    const embedded = value.match(/(mongodb(?:\+srv)?:\/\/\S+)/i);
+    if (embedded && embedded[1]) {
+      value = stripWrappingQuotes(embedded[1].replace(/[;,]+$/, ""));
+    }
   }
-  // Handle accidental copy-paste like "DATABASE_URL=mongodb+srv://..." or "MONGODB_URI=..."
-  value = value.replace(/^(?:DATABASE_URL|MONGODB_URI)\s*=\s*/i, "").trim();
-  while (
-    value.length >= 2 &&
-    ((value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'")))
-  ) {
-    value = value.slice(1, -1).trim();
-  }
+
   return value;
 };
 
@@ -67,13 +89,28 @@ export const diagnoseDatabaseUri = (err) => {
 
   const msg = String(err?.message || "");
   if (!hasMongoScheme(uri)) {
-    const schemeHint = uri.includes("://")
-      ? `The ${key} value uses an unsupported scheme (must start with mongodb+srv:// or mongodb://).`
-      : `The ${key} value is missing the mongodb+srv:// or mongodb:// prefix.`;
+    const lower = uri.toLowerCase();
+    let detail = "MISSING_SCHEME";
+    let schemeHint = `The ${key} value does not start with mongodb+srv:// or mongodb://.`;
+
+    if (/^postgres(ql)?:\/\//i.test(uri)) {
+      detail = "NON_MONGO_POSTGRES";
+      schemeHint = `The ${key} value is a PostgreSQL URL, not a MongoDB Atlas connection string.`;
+    } else if (/^https?:\/\//i.test(uri)) {
+      detail = "NON_MONGO_HTTP";
+      schemeHint = `The ${key} value starts with http(s):// instead of mongodb+srv://.`;
+    } else if (lower.includes("mongodb.net")) {
+      detail = "HOST_ONLY_NO_SCHEME";
+      schemeHint = `The ${key} value includes a MongoDB Atlas hostname but is missing the mongodb+srv://username:password@ prefix.`;
+    } else if (/^[\w.-]+$/.test(uri) && uri.length < 40) {
+      detail = "NOT_A_CONNECTION_STRING";
+      schemeHint = `The ${key} value looks like a placeholder or plain word rather than a mongodb+srv:// connection string.`;
+    }
+
     return {
       source: key,
-      reason: "INVALID_SCHEME",
-      hint: `${schemeHint} Check the ${key} secret in your environment settings.`,
+      reason: `INVALID_SCHEME:${detail}`,
+      hint: `${schemeHint} Update ${key} in your project's Secrets/Environment Variables settings to your full MongoDB Atlas URI starting with mongodb+srv://.`,
     };
   }
 
@@ -182,6 +219,9 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.auditLog).createIndex({ createdAt: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ event: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.setting).createIndex({ singleton: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.session).createIndex({ accountKey: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.session).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    db.collection(COLLECTIONS.session).createIndex({ role: 1 }),
   ]);
   globalStore.indexesReady = true;
 };
@@ -780,6 +820,82 @@ const makeCrudClient = (session = null) => {
           ...opts,
         });
         return serializeDoc(result);
+      },
+    },
+
+    session: {
+      acquire: async ({ accountKey, role, subjectId, tokenIdHash, expiresAt, absoluteExpiresAt, userAgent }) => {
+        const col = await getCollection("session");
+        const now = new Date();
+        // Immediately clear any expired lock before inserting so timed-out sessions never block login
+        await col.deleteOne({ accountKey, expiresAt: { $lte: now } }, opts);
+        const doc = {
+          accountKey,
+          role,
+          subjectId: subjectId ? String(subjectId) : null,
+          tokenIdHash,
+          userAgent: String(userAgent || "").slice(0, 240),
+          createdAt: now,
+          lastSeenAt: now,
+          expiresAt,
+          absoluteExpiresAt,
+        };
+        try {
+          const result = await col.insertOne(doc, opts);
+          return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      validateAndTouch: async ({ accountKey, tokenIdHash, idleMs = 0 }) => {
+        const col = await getCollection("session");
+        const now = new Date();
+        const existing = await col.findOne(
+          { accountKey, tokenIdHash, expiresAt: { $gt: now } },
+          opts
+        );
+        if (!existing) return null;
+
+        const lastSeenMs = existing.lastSeenAt instanceof Date ? existing.lastSeenAt.getTime() : 0;
+        const shouldTouch = now.getTime() - lastSeenMs > 30_000;
+        if (shouldTouch) {
+          const setFields = { lastSeenAt: now };
+          if (idleMs > 0) {
+            const maxExpiry =
+              existing.absoluteExpiresAt instanceof Date
+                ? existing.absoluteExpiresAt.getTime()
+                : now.getTime() + idleMs;
+            setFields.expiresAt = new Date(Math.min(now.getTime() + idleMs, maxExpiry));
+          }
+          await col.updateOne(
+            { _id: existing._id, tokenIdHash },
+            { $set: setFields },
+            opts
+          );
+          return serializeDoc({ ...existing, ...setFields });
+        }
+        return serializeDoc(existing);
+      },
+      release: async ({ accountKey, tokenIdHash }) => {
+        const col = await getCollection("session");
+        const result = await col.deleteOne({ accountKey, tokenIdHash }, opts);
+        return { released: result.deletedCount > 0 };
+      },
+      deleteByAccountKey: async (accountKey) => {
+        const col = await getCollection("session");
+        const result = await col.deleteMany({ accountKey }, opts);
+        return { count: result.deletedCount };
+      },
+      deleteByAccountKeys: async (accountKeys) => {
+        const col = await getCollection("session");
+        if (!Array.isArray(accountKeys) || !accountKeys.length) return { count: 0 };
+        const result = await col.deleteMany({ accountKey: { $in: accountKeys } }, opts);
+        return { count: result.deletedCount };
+      },
+      deleteByRole: async (role) => {
+        const col = await getCollection("session");
+        const result = await col.deleteMany({ role }, opts);
+        return { count: result.deletedCount };
       },
     },
 

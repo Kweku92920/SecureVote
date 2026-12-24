@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
 import { Pencil, Plus, Trash2, Upload, Users, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
+import ImportCandidatesModal from "../components/ImportCandidatesModal";
 import {
   Button,
   CandidateAvatar,
@@ -17,12 +19,14 @@ import {
 
 const pageSize = 12;
 
-const CandidatesManagement = () => {
+const CandidatesManagement = ({ user }) => {
+  const canDelete = hasPermission(user?.roleType, "candidates:delete");
   const [elections, setElections] = useState([]);
   const [candidates, setCandidates] = useState([]);
   const [selectedElectionId, setSelectedElectionId] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editingCandidate, setEditingCandidate] = useState(null);
   const [dragActive, setDragActive] = useState(false);
   const [form, setForm] = useState({ electionId: "", name: "", position: "", photoUrl: "", party: "Independent" });
@@ -121,7 +125,9 @@ const CandidatesManagement = () => {
     if (!payload.electionId) return toast.error("Select an election first.");
     if (!payload.name) return toast.error("Candidate name is required.");
     if (!payload.position) return toast.error("Position is required.");
-    if (!payload.photoUrl) return toast.error("Candidate photo URL or upload is required.");
+    if (!editingCandidate && !payload.photoUrl) {
+      return toast.error("Candidate photo URL or upload is required.");
+    }
 
     try {
       setSaving(true);
@@ -143,6 +149,22 @@ const CandidatesManagement = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleImportCandidates = async ({ electionId, candidates: rows, updateExisting }) => {
+    const result = await api.post("/candidates/import", {
+      electionId,
+      candidates: rows,
+      updateExisting,
+    });
+    const parts = [];
+    if (result.createdCount) parts.push(`${result.createdCount} added`);
+    if (result.updatedCount) parts.push(`${result.updatedCount} updated`);
+    if (result.skippedCount) parts.push(`${result.skippedCount} skipped`);
+    toast.success(parts.length ? `Candidates imported: ${parts.join(", ")}.` : "Import complete.");
+    setSelectedElectionId(electionId);
+    setPage(1);
+    await Promise.all([loadElections(), loadCandidates(electionId, 1)]);
   };
 
   const removeCandidate = async (candidateId) => {
@@ -194,10 +216,16 @@ const CandidatesManagement = () => {
         title="Candidates"
         description="Manage nominees, positions, and portraits associated with each election."
         actions={
-          <Button onClick={openCreateDrawer} disabled={!elections.length}>
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            Add candidate
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setImportOpen(true)} disabled={!elections.length}>
+              <Upload className="w-4 h-4" aria-hidden="true" />
+              Import CSV
+            </Button>
+            <Button onClick={openCreateDrawer} disabled={!elections.length}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Add candidate
+            </Button>
+          </>
         }
       />
 
@@ -314,17 +342,19 @@ const CandidatesManagement = () => {
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </Button>
-                        <Button
-                          variant="dangerGhost"
-                          size="icon"
-                          disabled={saving}
-                          onClick={() => removeCandidate(candidate.id)}
-                          title="Remove candidate"
-                          aria-label={`Remove ${candidate.name}`}
-                          className="h-8 w-8"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
+                        {canDelete && (
+                          <Button
+                            variant="dangerGhost"
+                            size="icon"
+                            disabled={saving}
+                            onClick={() => removeCandidate(candidate.id)}
+                            title="Remove candidate"
+                            aria-label={`Remove ${candidate.name}`}
+                            className="h-8 w-8"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -495,7 +525,7 @@ const CandidatesManagement = () => {
             </div>
             <Input
               id="cand-photo-url"
-              required
+              required={!editingCandidate}
               value={form.photoUrl}
               onChange={(e) => setForm((c) => ({ ...c, photoUrl: e.target.value }))}
               placeholder="Or paste an image URL (https://...)"
@@ -503,6 +533,14 @@ const CandidatesManagement = () => {
           </div>
         </form>
       </Drawer>
+
+      <ImportCandidatesModal
+        isOpen={importOpen}
+        onClose={() => setImportOpen(false)}
+        elections={elections}
+        defaultElectionId={selectedElectionId}
+        onImport={handleImportCandidates}
+      />
     </div>
   );
 };

@@ -93,16 +93,18 @@ const ElectionCard = ({
                   <Pencil className="w-4 h-4" />
                 </Button>
               )}
-              <Button
-                variant="dangerGhost"
-                size="icon"
-                onClick={onDelete}
-                aria-label={`Delete ${title}`}
-                title="Delete election"
-                className="h-8.5 w-8.5"
-              >
-                <Trash2 className="w-4 h-4" />
-              </Button>
+              {onDelete && (
+                <Button
+                  variant="dangerGhost"
+                  size="icon"
+                  onClick={onDelete}
+                  aria-label={`Delete ${title}`}
+                  title="Delete election"
+                  className="h-8.5 w-8.5"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              )}
             </div>
           </div>
         </div>

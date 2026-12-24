@@ -18,14 +18,16 @@ import AddVoterModal from "../components/AddVoterModal";
 import ImportCsvModal from "../components/ImportCsvModal";
 import StatCard from "../components/StatCard";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
 import { useLanguage } from "../context/LanguageContext";
 import { Button, Card, EmptyState, Input, Label, Modal, PageHeader, Select, Skeleton } from "../components/ui";
 
 const pageSize = 15;
 
-const VoterManagement = () => {
+const VoterManagement = ({ user }) => {
   const { t } = useLanguage();
+  const canDelete = hasPermission(user?.roleType, "voters:delete");
   const [filterType, setFilterType] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState("name");
@@ -318,10 +320,12 @@ const VoterManagement = () => {
               <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
               Edit selected
             </Button>
-            <Button variant="danger" size="sm" onClick={handleBulkDelete}>
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              {t("deleteSelected")}
-            </Button>
+            {canDelete && (
+              <Button variant="danger" size="sm" onClick={handleBulkDelete}>
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                {t("deleteSelected")}
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -410,7 +414,7 @@ const VoterManagement = () => {
                     onSelect={() => toggleVoterSelection(voter.id)}
                     onEdit={() => setEditingVoter(voter)}
                     onRegenerate={() => handleRegenerate(voter.id)}
-                    onDelete={() => handleDelete(voter.id)}
+                    onDelete={canDelete ? () => handleDelete(voter.id) : undefined}
                   />
                 ))}
               </tbody>
