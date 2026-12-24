@@ -12,17 +12,11 @@ import { submitFullBallot, getActivePositions } from "./ballotService.js";
 import { buildPodiumResults } from "./podiumService.js";
 import { asyncHandler, generateVoterCode, normalizeStatus, toElectionSummary } from "./utils.js";
 import {
-  ADMIN_SESSION_IDLE_TTL_MS,
-  adminAccountKey,
   hashPassword,
-  hashTokenId,
+  verifyPassword,
   sanitizeAdmin,
   signSessionToken,
-  signVoterSessionToken,
-  verifyPassword,
   verifySessionToken,
-  verifyVoterSessionToken,
-  voterAccountKey,
 } from "./authService.js";
 import { ROLES, VALID_ROLES, hasPermission, normalizeRole } from "./permissions.js";
 import { cached, cacheDelByPrefix } from "./cacheService.js";
@@ -105,39 +99,11 @@ const extractBearerToken = (req) => {
   return header.slice(7).trim() || null;
 };
 
-const ALREADY_LOGGED_IN_MESSAGE =
-  "This account is already logged in on another device. Please log out from the active device first.";
-
-const acquireSingleSession = async ({ role, subjectId, accountKey, tokenIdHash, expiresAt, absoluteExpiresAt, req }) => {
-  try {
-    await prisma.session.acquire({
-      accountKey,
-      role,
-      subjectId,
-      tokenIdHash,
-      expiresAt,
-      absoluteExpiresAt,
-      userAgent: req.headers["user-agent"] || "",
-    });
-    return true;
-  } catch (err) {
-    if (err?.code === "P2002") return false;
-    throw err;
-  }
-};
-
 const resolveAdminSession = async (req) => {
   const token = extractBearerToken(req);
   if (!token) return null;
   const payload = verifySessionToken(token);
   if (!payload) return null;
-
-  const activeSession = await prisma.session.validateAndTouch({
-    accountKey: payload.accountKey,
-    tokenIdHash: hashTokenId(payload.jti),
-    idleMs: ADMIN_SESSION_IDLE_TTL_MS,
-  });
-  if (!activeSession) return null;
 
   if (payload.isEnvAdmin) {
     const envAdmin = getEnvAdmin();
@@ -150,8 +116,6 @@ const resolveAdminSession = async (req) => {
       name: "Election Administrator",
       roleType: ROLES.SUPER_ADMIN,
       isEnvAdmin: true,
-      sessionAccountKey: payload.accountKey,
-      sessionTokenIdHash: hashTokenId(payload.jti),
     };
   }
 
@@ -164,52 +128,8 @@ const resolveAdminSession = async (req) => {
     name: dbAdmin.name,
     roleType: normalizeRole(dbAdmin.role),
     isEnvAdmin: false,
-    sessionAccountKey: payload.accountKey,
-    sessionTokenIdHash: hashTokenId(payload.jti),
   };
 };
-
-const resolveVoterSession = async (req) => {
-  const token = extractBearerToken(req);
-  if (!token) return null;
-  const payload = verifyVoterSessionToken(token);
-  if (!payload) return null;
-
-  const activeSession = await prisma.session.validateAndTouch({
-    accountKey: payload.accountKey,
-    tokenIdHash: hashTokenId(payload.jti),
-    idleMs: 0,
-  });
-  if (!activeSession) return null;
-
-  const voter = await prisma.voter.findUnique({ where: { id: payload.sub } });
-  if (!voter || voter.accessRevoked || voter.status !== "Verified") {
-    await prisma.session.release({
-      accountKey: payload.accountKey,
-      tokenIdHash: hashTokenId(payload.jti),
-    });
-    return null;
-  }
-
-  return {
-    voter,
-    accountKey: payload.accountKey,
-    tokenIdHash: hashTokenId(payload.jti),
-  };
-};
-
-const requireVoterSession = asyncHandler(async (req, res, next) => {
-  const session = await resolveVoterSession(req);
-  if (!session) {
-    return res.status(401).json({
-      message: "Your voting session has ended. Please sign in again.",
-      code: "VOTER_AUTH_REQUIRED",
-    });
-  }
-  req.voterUser = session.voter;
-  req.voterSession = session;
-  next();
-});
 
 const requirePermission = (permission) =>
   asyncHandler(async (req, res, next) => {
@@ -387,23 +307,8 @@ app.post("/api/auth/admin/setup", asyncHandler(async (req, res) => {
     name: admin.name,
     roleType: ROLES.SUPER_ADMIN,
   };
-  const session = signSessionToken({ ...user, isEnvAdmin: false });
-  const acquired = await acquireSingleSession({
-    role: "admin",
-    subjectId: admin.id,
-    accountKey: session.accountKey,
-    tokenIdHash: session.tokenIdHash,
-    expiresAt: session.expiresAt,
-    absoluteExpiresAt: session.absoluteExpiresAt,
-    req,
-  });
-  if (!acquired) {
-    return res.status(409).json({
-      message: ALREADY_LOGGED_IN_MESSAGE,
-      code: "SESSION_ALREADY_ACTIVE",
-    });
-  }
-  res.status(201).json({ user, token: session.token });
+  const token = signSessionToken({ ...user, isEnvAdmin: false });
+  res.status(201).json({ user, token });
 }));
 
 app.post("/api/auth/admin", asyncHandler(async (req, res) => {
@@ -417,6 +322,7 @@ app.post("/api/auth/admin", asyncHandler(async (req, res) => {
   const dbAdmin = await prisma.admin.findUnique({ where: { username } });
   if (dbAdmin && verifyPassword(password, dbAdmin.password)) {
     const roleType = normalizeRole(dbAdmin.role);
+    await logAudit("Admin login", `${dbAdmin.name} (${dbAdmin.username}) signed in as ${roleType}`);
     const user = {
       role: "admin",
       username: dbAdmin.username,
@@ -424,30 +330,14 @@ app.post("/api/auth/admin", asyncHandler(async (req, res) => {
       roleType,
       id: dbAdmin.id,
     };
-    const session = signSessionToken({ ...user, isEnvAdmin: false });
-    const acquired = await acquireSingleSession({
-      role: "admin",
-      subjectId: dbAdmin.id,
-      accountKey: session.accountKey,
-      tokenIdHash: session.tokenIdHash,
-      expiresAt: session.expiresAt,
-      absoluteExpiresAt: session.absoluteExpiresAt,
-      req,
-    });
-    if (!acquired) {
-      await logAudit("Blocked duplicate login", `Blocked concurrent admin sign-in for ${dbAdmin.username}`);
-      return res.status(409).json({
-        message: ALREADY_LOGGED_IN_MESSAGE,
-        code: "SESSION_ALREADY_ACTIVE",
-      });
-    }
-    await logAudit("Admin login", `${dbAdmin.name} (${dbAdmin.username}) signed in as ${roleType}`);
-    return res.json({ user, token: session.token });
+    const token = signSessionToken({ ...user, isEnvAdmin: false });
+    return res.json({ user, token });
   }
 
   // Optional environment-level super admin (only active when BOTH env vars are explicitly set)
   const envAdmin = getEnvAdmin();
   if (envAdmin && safeCompare(username, envAdmin.username) && safeCompare(password, envAdmin.password)) {
+    await logAudit("Admin login", `Administrator ${username} signed in as Super Admin`);
     const user = {
       role: "admin",
       username,
@@ -455,31 +345,8 @@ app.post("/api/auth/admin", asyncHandler(async (req, res) => {
       roleType: ROLES.SUPER_ADMIN,
       isEnvAdmin: true,
     };
-    const session = signSessionToken({
-      id: null,
-      username,
-      name: user.name,
-      roleType: ROLES.SUPER_ADMIN,
-      isEnvAdmin: true,
-    });
-    const acquired = await acquireSingleSession({
-      role: "admin",
-      subjectId: null,
-      accountKey: session.accountKey,
-      tokenIdHash: session.tokenIdHash,
-      expiresAt: session.expiresAt,
-      absoluteExpiresAt: session.absoluteExpiresAt,
-      req,
-    });
-    if (!acquired) {
-      await logAudit("Blocked duplicate login", `Blocked concurrent admin sign-in for ${username}`);
-      return res.status(409).json({
-        message: ALREADY_LOGGED_IN_MESSAGE,
-        code: "SESSION_ALREADY_ACTIVE",
-      });
-    }
-    await logAudit("Admin login", `Administrator ${username} signed in as Super Admin`);
-    return res.json({ user, token: session.token });
+    const token = signSessionToken({ id: null, username, name: user.name, roleType: ROLES.SUPER_ADMIN, isEnvAdmin: true });
+    return res.json({ user, token });
   }
 
   return res.status(401).json({ message: "Invalid administrator credentials." });
@@ -502,20 +369,6 @@ app.get("/api/auth/admin/me", asyncHandler(async (req, res) => {
   });
 }));
 
-app.post("/api/auth/logout", asyncHandler(async (req, res) => {
-  const token = extractBearerToken(req);
-  if (token) {
-    const payload = verifySessionToken(token) || verifyVoterSessionToken(token);
-    if (payload) {
-      await prisma.session.release({
-        accountKey: payload.accountKey,
-        tokenIdHash: hashTokenId(payload.jti),
-      });
-    }
-  }
-  res.json({ ok: true });
-}));
-
 app.post("/api/auth/voter", asyncHandler(async (req, res) => {
   const secretCode = String(req.body.secretCode || "").trim().toUpperCase();
   const voter = await prisma.voter.findUnique({ where: { secretCode } });
@@ -527,34 +380,13 @@ app.post("/api/auth/voter", asyncHandler(async (req, res) => {
   if (voter.status !== "Verified") return res.status(403).json({ message: "This voter is not verified yet." });
 
   const ballotSessionMinutes = await getBallotSessionMinutes();
-  const sessionTtlMs = ballotSessionMinutes * 60 * 1000;
-  const session = signVoterSessionToken({ id: voter.id, name: voter.name, sessionTtlMs });
+  const sessionExpiresAt = new Date(Date.now() + ballotSessionMinutes * 60 * 1000).toISOString();
 
-  const acquired = await acquireSingleSession({
-    role: "voter",
-    subjectId: voter.id,
-    accountKey: session.accountKey,
-    tokenIdHash: session.tokenIdHash,
-    expiresAt: session.expiresAt,
-    absoluteExpiresAt: session.absoluteExpiresAt,
-    req,
-  });
-  if (!acquired) {
-    await logAudit("Blocked duplicate login", `Blocked concurrent voter sign-in for ${voter.name}`);
-    return res.status(409).json({
-      message: ALREADY_LOGGED_IN_MESSAGE,
-      code: "SESSION_ALREADY_ACTIVE",
-    });
-  }
-
-  const sessionExpiresAt = session.expiresAt.toISOString();
   await logAudit("Voter login", `${voter.name} accessed voter dashboard`);
-  const { secretCode: _omitted, ...safeVoter } = voter;
   res.json({
-    token: session.token,
     user: {
       role: "voter",
-      ...safeVoter,
+      ...voter,
       sessionExpiresAt,
       ballotSessionMinutes,
     },
@@ -573,7 +405,6 @@ app.post("/api/auth/revoke-access", asyncHandler(async (req, res) => {
   }
 
   await revokeVoterSecret(voterId);
-  await prisma.session.deleteByAccountKey(voterAccountKey(voterId));
   await logAudit("Revoked voter access", `${voter.name} secret code retired after voting`);
   res.json({ ok: true });
 }));
@@ -690,9 +521,6 @@ app.patch("/api/admins/:id", requirePermission("admins:manage"), asyncHandler(as
   }
 
   const updated = await prisma.admin.update({ where: { id: req.params.id }, data });
-  if (password.trim()) {
-    await prisma.session.deleteByAccountKey(adminAccountKey(req.params.id));
-  }
   await logAudit("Updated admin", `${updated.name} (${updated.username}) set to ${updated.role} by ${req.adminUser.username}`);
   res.json(sanitizeAdmin(updated));
 }));
@@ -716,7 +544,6 @@ app.delete("/api/admins/:id", requirePermission("admins:manage"), asyncHandler(a
     }
   }
   await prisma.admin.delete({ where: { id: req.params.id } });
-  await prisma.session.deleteByAccountKey(adminAccountKey(req.params.id));
   await logAudit("Deleted admin", `${admin.name} (${admin.username}) removed by ${req.adminUser.username}`);
   res.status(204).end();
 }));
@@ -986,7 +813,6 @@ app.patch("/api/voters/:id/regenerate", requirePermission("voters:manage"), asyn
     where: { id: req.params.id },
     data: { secretCode: generateVoterCode(), accessRevoked: false },
   });
-  await prisma.session.deleteByAccountKey(voterAccountKey(req.params.id));
   await logAudit("Regenerated voter code", `${voter.name} received a new secret code`);
   res.json(voter);
 }));
@@ -1011,9 +837,6 @@ app.patch("/api/voters/:id", requirePermission("voters:manage"), asyncHandler(as
     where: { id: req.params.id },
     data: { name, phone, status },
   });
-  if (status !== "Verified") {
-    await prisma.session.deleteByAccountKey(voterAccountKey(req.params.id));
-  }
   await logAudit("Updated voter", `${updated.name} record updated`);
   res.json(updated);
 }));
@@ -1027,9 +850,6 @@ app.post("/api/voters/bulk-update", requirePermission("voters:manage"), asyncHan
   }
 
   const result = await prisma.voter.updateMany({ where: { id: { in: ids } }, data: { status } });
-  if (status !== "Verified") {
-    await prisma.session.deleteByAccountKeys(ids.map((id) => voterAccountKey(id)));
-  }
   await logAudit("Updated voters", `${result.count} voter records set to ${status}`);
   res.json({ updated: result.count, status });
 }));
@@ -1039,14 +859,12 @@ app.post("/api/voters/bulk-delete", requirePermission("voters:delete"), asyncHan
   if (!ids.length) return res.status(400).json({ message: "Select at least one voter to delete." });
 
   const result = await prisma.voter.deleteMany({ where: { id: { in: ids } } });
-  await prisma.session.deleteByAccountKeys(ids.map((id) => voterAccountKey(id)));
   await logAudit("Deleted voters", `${result.count} voter records deleted by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
 
 app.delete("/api/voters/:id", requirePermission("voters:delete"), asyncHandler(async (req, res) => {
   await prisma.voter.delete({ where: { id: req.params.id } });
-  await prisma.session.deleteByAccountKey(voterAccountKey(req.params.id));
   await logAudit("Deleted voter", `voter ${req.params.id} by ${req.adminUser.username}`);
   res.status(204).end();
 }));
@@ -1097,9 +915,9 @@ app.get("/api/results", requirePermission("results:view"), asyncHandler(async (r
   res.json(results);
 }));
 
-app.get("/api/positions/active", requireVoterSession, asyncHandler(async (req, res) => {
+app.get("/api/positions/active", asyncHandler(async (req, res) => {
   const positions = await getActivePositions(prisma);
-  const voterId = req.voterUser.id;
+  const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
   const existingVotes = voterId
     ? await prisma.vote.findMany({
         where: { voterId, electionId: { in: [...new Set(positions.map((position) => position.electionId))] } },
@@ -1126,9 +944,9 @@ app.get("/api/results/podium", requirePermission("results:view"), asyncHandler(a
   res.json(podium);
 }));
 
-app.post("/api/ballots/submit", requireVoterSession, asyncHandler(async (req, res) => {
-  const voterId = req.voterUser.id;
-  const { votes, revokeAfterSubmit = true } = req.body;
+app.post("/api/ballots/submit", asyncHandler(async (req, res) => {
+  const { voterId, votes, revokeAfterSubmit = true } = req.body;
+  if (!voterId) return res.status(400).json({ message: "voterId is required." });
 
   const result = await submitFullBallot(prisma, {
     voterId,
@@ -1140,12 +958,6 @@ app.post("/api/ballots/submit", requireVoterSession, asyncHandler(async (req, re
 
   if (!result.ok) return res.status(result.status).json({ message: result.message });
 
-  if (revokeAfterSubmit) {
-    await prisma.session.release({
-      accountKey: req.voterSession.accountKey,
-      tokenIdHash: req.voterSession.tokenIdHash,
-    });
-  }
   await cacheDelByPrefix("elections:");
   await cacheDelByPrefix("results:");
   await logAudit("Submitted full ballot", `${result.positionsSubmitted} position votes recorded`);
@@ -1156,9 +968,8 @@ app.post("/api/ballots/submit", requireVoterSession, asyncHandler(async (req, re
   });
 }));
 
-app.post("/api/votes", requireVoterSession, asyncHandler(async (req, res) => {
-  const voterId = req.voterUser.id;
-  const { electionId, candidateId } = req.body;
+app.post("/api/votes", asyncHandler(async (req, res) => {
+  const { voterId, electionId, candidateId } = req.body;
   const [voter, election] = await Promise.all([
     prisma.voter.findUnique({ where: { id: voterId } }),
     prisma.election.findUnique({ where: { id: electionId } }),
@@ -1212,7 +1023,6 @@ app.post("/api/settings/reset-elections", requirePermission("danger:reset"), asy
   await prisma.candidate.deleteMany();
   await prisma.election.deleteMany();
   await prisma.voter.updateMany({ data: { hasVoted: false, accessRevoked: false } });
-  await prisma.session.deleteByRole("voter");
   await invalidateCandidateCaches();
   await logAudit("Reset elections", `All election and vote data reset by ${req.adminUser.username}`);
   res.json({ ok: true });

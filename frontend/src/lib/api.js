@@ -13,42 +13,6 @@ export const setUnauthorizedHandler = (handler) => {
   unauthorizedHandler = typeof handler === "function" ? handler : null;
 };
 
-export const releaseSessionKeepalive = () => {
-  const token = memoryAuthToken;
-  if (!token) return;
-  try {
-    fetch(`${API_URL}/auth/logout`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: "{}",
-      keepalive: true,
-    }).catch(() => {});
-  } catch {
-    // ignore unload errors
-  }
-};
-
-export const logoutSession = async () => {
-  const token = memoryAuthToken;
-  memoryAuthToken = null;
-  if (!token) return;
-  try {
-    await fetch(`${API_URL}/auth/logout`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: "{}",
-    });
-  } catch {
-    // ensure client-side sign-out always completes even if offline
-  }
-};
-
 const parseResponse = async (response) => {
   const text = await response.text();
   let data = null;
@@ -69,16 +33,10 @@ const parseResponse = async (response) => {
   }
 
   if (!response.ok) {
-    if (
-      response.status === 401 &&
-      (data?.code === "AUTH_REQUIRED" || data?.code === "VOTER_AUTH_REQUIRED") &&
-      unauthorizedHandler
-    ) {
-      unauthorizedHandler(data.code);
+    if (response.status === 401 && data?.code === "AUTH_REQUIRED" && unauthorizedHandler) {
+      unauthorizedHandler();
     }
-    const err = new Error(data?.message || "Request failed. Please try again.");
-    if (data?.code) err.code = data.code;
-    throw err;
+    throw new Error(data?.message || "Request failed. Please try again.");
   }
 
   return data;
