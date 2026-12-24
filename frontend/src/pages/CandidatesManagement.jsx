@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import { Plus, Trash2, Upload, Users, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { Pencil, Plus, Trash2, Upload, Users, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { api } from "../lib/api";
 import {
   Button,
@@ -23,8 +23,9 @@ const CandidatesManagement = () => {
   const [selectedElectionId, setSelectedElectionId] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingCandidate, setEditingCandidate] = useState(null);
   const [dragActive, setDragActive] = useState(false);
-  const [form, setForm] = useState({ name: "", position: "", photoUrl: "", party: "Independent" });
+  const [form, setForm] = useState({ electionId: "", name: "", position: "", photoUrl: "", party: "Independent" });
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -90,9 +91,27 @@ const CandidatesManagement = () => {
     );
   }, [candidates, searchQuery]);
 
-  const addCandidate = async () => {
+  const openCreateDrawer = () => {
+    setEditingCandidate(null);
+    setForm({ electionId: selectedElectionId, name: "", position: "", photoUrl: "", party: "Independent" });
+    setDrawerOpen(true);
+  };
+
+  const openEditDrawer = (candidate) => {
+    setEditingCandidate(candidate);
+    setForm({
+      electionId: candidate.electionId || selectedElectionId,
+      name: candidate.name || "",
+      position: candidate.position || "",
+      photoUrl: candidate.photoUrl || "",
+      party: candidate.party || "Independent",
+    });
+    setDrawerOpen(true);
+  };
+
+  const saveCandidate = async () => {
     const payload = {
-      electionId: selectedElectionId,
+      electionId: form.electionId || selectedElectionId,
       name: form.name.trim(),
       position: form.position.trim(),
       photoUrl: form.photoUrl.trim(),
@@ -106,12 +125,19 @@ const CandidatesManagement = () => {
 
     try {
       setSaving(true);
-      await api.post("/candidates", payload);
-      toast.success("Candidate added.");
-      setForm({ name: "", position: "", photoUrl: "", party: "Independent" });
+      if (editingCandidate) {
+        await api.patch(`/candidates/${editingCandidate.id}`, payload);
+        toast.success("Candidate updated.");
+      } else {
+        await api.post("/candidates", payload);
+        toast.success("Candidate added.");
+      }
+      setForm({ electionId: selectedElectionId, name: "", position: "", photoUrl: "", party: "Independent" });
+      setEditingCandidate(null);
       setDrawerOpen(false);
-      await Promise.all([loadElections(), loadCandidates(selectedElectionId, 1)]);
-      setPage(1);
+      const targetPage = editingCandidate ? page : 1;
+      await Promise.all([loadElections(), loadCandidates(selectedElectionId, targetPage)]);
+      if (!editingCandidate) setPage(1);
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -168,7 +194,7 @@ const CandidatesManagement = () => {
         title="Candidates"
         description="Manage nominees, positions, and portraits associated with each election."
         actions={
-          <Button onClick={() => setDrawerOpen(true)} disabled={!elections.length}>
+          <Button onClick={openCreateDrawer} disabled={!elections.length}>
             <Plus className="w-4 h-4" aria-hidden="true" />
             Add candidate
           </Button>
@@ -228,7 +254,7 @@ const CandidatesManagement = () => {
               : "Add candidates to populate the ballot for the selected election."
           }
           action={
-            <Button onClick={() => setDrawerOpen(true)} disabled={!elections.length}>
+            <Button onClick={openCreateDrawer} disabled={!elections.length}>
               <Plus className="w-4 h-4" aria-hidden="true" />
               Add candidate
             </Button>
@@ -276,16 +302,30 @@ const CandidatesManagement = () => {
                       {electionById.get(candidate.electionId)?.title || candidate.electionId}
                     </td>
                     <td className="py-3 pl-4 pr-5 text-right">
-                      <Button
-                        variant="dangerGhost"
-                        size="icon"
-                        disabled={saving}
-                        onClick={() => removeCandidate(candidate.id)}
-                        aria-label={`Remove ${candidate.name}`}
-                        className="h-8 w-8"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          disabled={saving}
+                          onClick={() => openEditDrawer(candidate)}
+                          title="Edit candidate"
+                          aria-label={`Edit ${candidate.name}`}
+                          className="h-8 w-8"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          variant="dangerGhost"
+                          size="icon"
+                          disabled={saving}
+                          onClick={() => removeCandidate(candidate.id)}
+                          title="Remove candidate"
+                          aria-label={`Remove ${candidate.name}`}
+                          className="h-8 w-8"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -321,19 +361,34 @@ const CandidatesManagement = () => {
         </Card>
       )}
 
-      {/* Slide-over drawer for adding candidates with image preview */}
+      {/* Slide-over drawer for adding/editing candidates with image preview */}
       <Drawer
         open={drawerOpen}
-        onClose={() => !saving && setDrawerOpen(false)}
-        title="Add candidate"
-        description="Assign a nominee and portrait to an election position."
+        onClose={() => {
+          if (saving) return;
+          setDrawerOpen(false);
+          setEditingCandidate(null);
+        }}
+        title={editingCandidate ? "Edit candidate" : "Add candidate"}
+        description={
+          editingCandidate
+            ? "Update nominee details, assigned election, or portrait."
+            : "Assign a nominee and portrait to an election position."
+        }
         footer={
           <>
-            <Button variant="secondary" disabled={saving} onClick={() => setDrawerOpen(false)}>
+            <Button
+              variant="secondary"
+              disabled={saving}
+              onClick={() => {
+                setDrawerOpen(false);
+                setEditingCandidate(null);
+              }}
+            >
               Cancel
             </Button>
             <Button type="submit" form="add-candidate-form" loading={saving}>
-              Create candidate
+              {editingCandidate ? "Save changes" : "Create candidate"}
             </Button>
           </>
         }
@@ -342,7 +397,7 @@ const CandidatesManagement = () => {
           id="add-candidate-form"
           onSubmit={(event) => {
             event.preventDefault();
-            addCandidate();
+            saveCandidate();
           }}
           className="space-y-4"
         >
@@ -351,8 +406,8 @@ const CandidatesManagement = () => {
             <Select
               id="cand-election"
               required
-              value={selectedElectionId}
-              onChange={(e) => setSelectedElectionId(e.target.value)}
+              value={form.electionId || selectedElectionId}
+              onChange={(e) => setForm((c) => ({ ...c, electionId: e.target.value }))}
             >
               {elections.map((election) => (
                 <option key={election.id} value={election.id}>

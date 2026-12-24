@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import { Plus, Search, LayoutGrid, List, Vote, Trash2, Pause, Play, Square, RotateCcw } from "lucide-react";
+import { Pencil, Plus, Search, LayoutGrid, List, Vote, Trash2, Pause, Play, Square, RotateCcw } from "lucide-react";
 import ElectionCard from "../components/ElectionCard";
 import CreateElectionModal from "../components/CreateElectionModal";
 import { api, formatDateRange } from "../lib/api";
@@ -44,6 +44,7 @@ const ElectionsManagement = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState("table");
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingElection, setEditingElection] = useState(null);
   const [detailElection, setDetailElection] = useState(null);
   const [electionsDataset, setElectionsDataset] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -85,6 +86,20 @@ const ElectionsManagement = () => {
       toast.success("Election created.");
     } catch (error) {
       toast.error(error.message);
+    }
+  };
+
+  const handleUpdateElection = async (electionId, updatedData) => {
+    try {
+      const updated = await api.patch(`/elections/${electionId}`, updatedData);
+      setElectionsDataset((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item))
+      );
+      if (detailElection?.id === updated.id) setDetailElection(updated);
+      toast.success("Election updated.");
+    } catch (error) {
+      toast.error(error.message);
+      throw error;
     }
   };
 
@@ -243,6 +258,7 @@ const ElectionsManagement = () => {
               colorIndex={idx}
               onDetails={() => setDetailElection(election)}
               onStatusChange={() => handleStatusChange(election)}
+              onEdit={() => setEditingElection(election)}
               onDelete={() => handleDelete(election.id)}
             />
           ))}
@@ -309,9 +325,20 @@ const ElectionsManagement = () => {
                             {action.label}
                           </Button>
                           <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setEditingElection(election)}
+                            title="Edit election"
+                            aria-label={`Edit ${election.title}`}
+                            className="h-8 w-8"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
                             variant="dangerGhost"
                             size="icon"
                             onClick={() => handleDelete(election.id)}
+                            title="Delete election"
                             aria-label={`Delete ${election.title}`}
                             className="h-8 w-8"
                           >
@@ -329,12 +356,17 @@ const ElectionsManagement = () => {
       )}
 
       <CreateElectionModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        isOpen={isModalOpen || Boolean(editingElection)}
+        initialElection={editingElection}
+        onClose={() => {
+          setIsModalOpen(false);
+          setEditingElection(null);
+        }}
         onCreate={handleCreateElection}
+        onUpdate={handleUpdateElection}
       />
 
-      {/* Election Details Modal (previously dead button!) */}
+      {/* Election Details Modal */}
       <Modal
         open={Boolean(detailElection)}
         onClose={() => setDetailElection(null)}
@@ -345,6 +377,17 @@ const ElectionsManagement = () => {
             <>
               <Button variant="dangerGhost" onClick={() => handleDelete(detailElection.id)}>
                 Delete election
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const target = detailElection;
+                  setDetailElection(null);
+                  setEditingElection(target);
+                }}
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                Edit
               </Button>
               <Button variant="secondary" onClick={() => handleStatusChange(detailElection)}>
                 {(actionLabels[detailElection.status] || actionLabels.draft).label}

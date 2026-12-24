@@ -1,5 +1,5 @@
 import React from "react";
-import { Trash2, Pause, Play, Square, RotateCcw, Users, Vote } from "lucide-react";
+import { Pencil, Trash2, Pause, Play, Square, RotateCcw, Users, Vote } from "lucide-react";
 import { Badge, Button, Card, getAccentPalette, statusToTone } from "./ui";
 
 const statusActionMeta = {
@@ -26,6 +26,7 @@ const ElectionCard = ({
   colorIndex = 0,
   onDetails,
   onStatusChange,
+  onEdit,
   onDelete,
 }) => {
   const action = statusActionMeta[status] || statusActionMeta.draft;
@@ -79,16 +80,30 @@ const ElectionCard = ({
                 {action.label}
               </Button>
             </div>
-            <Button
-              variant="dangerGhost"
-              size="icon"
-              onClick={onDelete}
-              aria-label={`Delete ${title}`}
-              title="Delete election"
-              className="h-8.5 w-8.5"
-            >
-              <Trash2 className="w-4 h-4" />
-            </Button>
+            <div className="inline-flex items-center gap-1 shrink-0">
+              {onEdit && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={onEdit}
+                  aria-label={`Edit ${title}`}
+                  title="Edit election"
+                  className="h-8.5 w-8.5"
+                >
+                  <Pencil className="w-4 h-4" />
+                </Button>
+              )}
+              <Button
+                variant="dangerGhost"
+                size="icon"
+                onClick={onDelete}
+                aria-label={`Delete ${title}`}
+                title="Delete election"
+                className="h-8.5 w-8.5"
+              >
+                <Trash2 className="w-4 h-4" />
+              </Button>
+            </div>
           </div>
         </div>
       </div>

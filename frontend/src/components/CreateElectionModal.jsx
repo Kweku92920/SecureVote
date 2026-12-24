@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Button, Drawer, FieldError, Input, Label, Textarea } from "./ui";
 
 const initialState = {
@@ -10,10 +10,36 @@ const initialState = {
   allowWriteIn: false,
 };
 
-const CreateElectionModal = ({ isOpen, onClose, onCreate }) => {
+const toDateTimeLocal = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+const CreateElectionModal = ({ isOpen, onClose, onCreate, initialElection = null, onUpdate }) => {
+  const isEditing = Boolean(initialElection);
   const [formData, setFormData] = useState(initialState);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setError("");
+    if (initialElection) {
+      setFormData({
+        title: initialElection.title || "",
+        description: initialElection.description === "No description provided." ? "" : (initialElection.description || ""),
+        startTime: toDateTimeLocal(initialElection.startTime),
+        endTime: toDateTimeLocal(initialElection.endTime),
+        maxVotes: String(initialElection.maxVotes ?? 1),
+        allowWriteIn: Boolean(initialElection.allowWriteIn),
+      });
+    } else {
+      setFormData(initialState);
+    }
+  }, [isOpen, initialElection]);
 
   const handleClose = () => {
     setError("");
@@ -29,8 +55,12 @@ const CreateElectionModal = ({ isOpen, onClose, onCreate }) => {
     setError("");
     setSubmitting(true);
     try {
-      await onCreate(formData);
-      setFormData(initialState);
+      if (isEditing) {
+        await onUpdate?.(initialElection.id, formData);
+      } else {
+        await onCreate?.(formData);
+        setFormData(initialState);
+      }
       onClose?.();
     } finally {
       setSubmitting(false);
@@ -41,15 +71,19 @@ const CreateElectionModal = ({ isOpen, onClose, onCreate }) => {
     <Drawer
       open={isOpen}
       onClose={handleClose}
-      title="Create election"
-      description="Configure schedule, ballot limits, and voting rules. New elections start as Draft."
+      title={isEditing ? "Edit election" : "Create election"}
+      description={
+        isEditing
+          ? "Update election title, description, schedule, and ballot rules."
+          : "Configure schedule, ballot limits, and voting rules. New elections start as Draft."
+      }
       footer={
         <>
           <Button variant="secondary" onClick={handleClose} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" form="create-election-form" loading={submitting}>
-            Create election
+            {isEditing ? "Save changes" : "Create election"}
           </Button>
         </>
       }

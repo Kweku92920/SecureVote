@@ -1,12 +1,28 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Info } from "lucide-react";
-import { Button, FieldError, Input, Label, Modal } from "./ui";
+import { Button, FieldError, Input, Label, Modal, Select } from "./ui";
 
-const AddVoterModal = ({ isOpen, onClose, onAdd }) => {
+const AddVoterModal = ({ isOpen, onClose, onAdd, initialVoter = null, onUpdate }) => {
+  const isEditing = Boolean(initialVoter);
   const [voterName, setVoterName] = useState("");
   const [voterPhone, setVoterPhone] = useState("");
+  const [voterStatus, setVoterStatus] = useState("Verified");
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setErrors({});
+    if (initialVoter) {
+      setVoterName(initialVoter.name || "");
+      setVoterPhone(initialVoter.phone || "");
+      setVoterStatus(initialVoter.status === "Pending" ? "Pending" : "Verified");
+    } else {
+      setVoterName("");
+      setVoterPhone("");
+      setVoterStatus("Verified");
+    }
+  }, [isOpen, initialVoter]);
 
   const handleClose = () => {
     setErrors({});
@@ -26,9 +42,19 @@ const AddVoterModal = ({ isOpen, onClose, onAdd }) => {
     setErrors({});
     setSubmitting(true);
     try {
-      await onAdd({ name: voterName.trim(), phone: voterPhone.trim() });
-      setVoterName("");
-      setVoterPhone("");
+      const payload = {
+        name: voterName.trim(),
+        phone: voterPhone.trim(),
+        status: voterStatus,
+      };
+      if (isEditing) {
+        await onUpdate?.(initialVoter.id, payload);
+      } else {
+        await onAdd?.(payload);
+        setVoterName("");
+        setVoterPhone("");
+        setVoterStatus("Verified");
+      }
       onClose?.();
     } finally {
       setSubmitting(false);
@@ -39,8 +65,12 @@ const AddVoterModal = ({ isOpen, onClose, onAdd }) => {
     <Modal
       open={isOpen}
       onClose={handleClose}
-      title="Add voter"
-      description="Register an eligible voter and issue a unique access code."
+      title={isEditing ? "Edit voter" : "Add voter"}
+      description={
+        isEditing
+          ? "Update voter name, phone number, or verification status."
+          : "Register an eligible voter and issue a unique access code."
+      }
       size="sm"
       footer={
         <>
@@ -48,7 +78,7 @@ const AddVoterModal = ({ isOpen, onClose, onAdd }) => {
             Cancel
           </Button>
           <Button type="submit" form="add-voter-form" loading={submitting}>
-            Create voter
+            {isEditing ? "Save changes" : "Create voter"}
           </Button>
         </>
       }
@@ -81,12 +111,26 @@ const AddVoterModal = ({ isOpen, onClose, onAdd }) => {
           <FieldError>{errors.phone}</FieldError>
         </div>
 
-        <div className="flex gap-2.5 p-3 rounded-[var(--sv-radius-md)] bg-[var(--sv-surface-subtle)] border border-[var(--sv-border)]">
-          <Info className="w-4 h-4 text-[var(--sv-accent)] shrink-0 mt-0.5" aria-hidden="true" />
-          <p className="text-[12.5px] text-[var(--sv-text-secondary)] leading-relaxed">
-            A one-time secret code will be generated automatically so the voter can sign in and cast their ballot.
-          </p>
+        <div>
+          <Label htmlFor="voter-status">Status</Label>
+          <Select
+            id="voter-status"
+            value={voterStatus}
+            onChange={(e) => setVoterStatus(e.target.value)}
+          >
+            <option value="Verified">Verified</option>
+            <option value="Pending">Pending</option>
+          </Select>
         </div>
+
+        {!isEditing && (
+          <div className="flex gap-2.5 p-3 rounded-[var(--sv-radius-md)] bg-[var(--sv-surface-subtle)] border border-[var(--sv-border)]">
+            <Info className="w-4 h-4 text-[var(--sv-accent)] shrink-0 mt-0.5" aria-hidden="true" />
+            <p className="text-[12.5px] text-[var(--sv-text-secondary)] leading-relaxed">
+              A one-time secret code will be generated automatically so the voter can sign in and cast their ballot.
+            </p>
+          </div>
+        )}
       </form>
     </Modal>
   );

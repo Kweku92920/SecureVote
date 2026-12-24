@@ -7,7 +7,7 @@ import cors from "cors";
 import compression from "compression";
 import express from "express";
 import morgan from "morgan";
-import { prisma, isDatabaseConfigured } from "./prisma.js";
+import { prisma, isDatabaseConfigured, diagnoseDatabaseUri } from "./prisma.js";
 import { submitFullBallot, getActivePositions } from "./ballotService.js";
 import { buildPodiumResults } from "./podiumService.js";
 import { asyncHandler, generateVoterCode, normalizeStatus, toElectionSummary } from "./utils.js";
@@ -15,6 +15,7 @@ import { hashPassword, verifyPassword, sanitizeAdmin } from "./authService.js";
 import { cached, cacheDelByPrefix } from "./cacheService.js";
 import {
   createCandidate,
+  updateCandidate,
   deleteCandidate,
   hydrateElectionsWithCandidates,
   invalidateCandidateCaches,
@@ -104,9 +105,12 @@ const classifyMongoError = (err) => {
   const code = err?.code;
   const msg = String(err?.message || "");
   if (name === "MongoParseError" || /Invalid scheme|expected connection string/i.test(msg)) {
+    const diag = diagnoseDatabaseUri(err);
     return {
       code: "DB_INVALID_URI",
-      message: "DATABASE_URL format is invalid. It must start with mongodb+srv:// or mongodb:// with no extra text or quotes.",
+      reason: diag.reason,
+      source: diag.source,
+      message: diag.hint,
     };
   }
   if (code === 18 || code === 8000 || /auth(?:entication)? failed|bad auth/i.test(msg)) {
@@ -165,13 +169,19 @@ app.get("/api/auth/admin/setup-status", asyncHandler(async (_req, res) => {
     });
   } catch (err) {
     const info = classifyMongoError(err);
-    console.error("MongoDB setup-status check failed:", info.code, String(err?.name || ""));
+    console.error(
+      "MongoDB setup-status check failed:",
+      info.code,
+      info.reason || String(err?.name || "")
+    );
     return res.json({
       dbConfigured: true,
       dbReachable: false,
       envAdminConfigured,
       needsSetup: false,
       errorCode: info.code,
+      ...(info.reason ? { reason: info.reason } : {}),
+      ...(info.source ? { source: info.source } : {}),
       message: info.message,
     });
   }
@@ -361,6 +371,42 @@ app.post("/api/admins", asyncHandler(async (req, res) => {
   res.status(201).json(sanitizeAdmin(admin));
 }));
 
+app.patch("/api/admins/:id", asyncHandler(async (req, res) => {
+  const existing = await prisma.admin.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: "Admin not found." });
+
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : existing.name;
+  const username = typeof req.body?.username === "string" ? req.body.username.trim() : existing.username;
+  const role = typeof req.body?.role === "string" && req.body.role.trim() ? req.body.role.trim() : existing.role;
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+
+  if (!name || !username) {
+    return res.status(400).json({ message: "Name and username are required." });
+  }
+  const allowedRoles = ["Admin", "Super Admin", "Viewer"];
+  if (!allowedRoles.includes(role)) {
+    return res.status(400).json({ message: "Invalid admin role." });
+  }
+  if (password.trim() && password.trim().length < 8) {
+    return res.status(400).json({ message: "Password must be at least 8 characters." });
+  }
+  if (username !== existing.username) {
+    const duplicate = await prisma.admin.findUnique({ where: { username } });
+    if (duplicate && duplicate.id !== existing.id) {
+      return res.status(409).json({ message: "An admin with this username already exists." });
+    }
+  }
+
+  const data = { name, username, role };
+  if (password.trim()) {
+    data.password = hashPassword(password.trim());
+  }
+
+  const updated = await prisma.admin.update({ where: { id: req.params.id }, data });
+  await logAudit("Updated admin", `${updated.name} (${updated.username}) updated`);
+  res.json(sanitizeAdmin(updated));
+}));
+
 app.delete("/api/admins/:id", asyncHandler(async (req, res) => {
   const admin = await prisma.admin.findUnique({ where: { id: req.params.id } });
   if (!admin) return res.status(404).json({ message: "Admin not found." });
@@ -472,6 +518,30 @@ app.post("/api/candidates", asyncHandler(async (req, res) => {
   res.status(201).json(candidate);
 }));
 
+app.patch("/api/candidates/:id", asyncHandler(async (req, res) => {
+  const existing = await prisma.candidate.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: "Candidate not found." });
+
+  const electionId = typeof req.body?.electionId === "string" && req.body.electionId.trim()
+    ? req.body.electionId.trim()
+    : existing.electionId;
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : existing.name;
+  const position = typeof req.body?.position === "string" ? req.body.position.trim() : existing.position;
+  const photoUrl = typeof req.body?.photoUrl === "string" ? req.body.photoUrl.trim() : existing.photoUrl;
+  const party = typeof req.body?.party === "string" ? req.body.party.trim() || "Independent" : existing.party;
+
+  if (!name) return res.status(400).json({ message: "Candidate name is required." });
+  if (!position) return res.status(400).json({ message: "Position is required." });
+  if (!photoUrl) return res.status(400).json({ message: "Candidate photo is required." });
+
+  const election = await prisma.election.findUnique({ where: { id: electionId } });
+  if (!election) return res.status(404).json({ message: "Election not found." });
+
+  const candidate = await updateCandidate(prisma, req.params.id, { electionId, name, position, photoUrl, party });
+  await logAudit("Updated candidate", `${candidate.name} updated in ${election.title}`);
+  res.json(candidate);
+}));
+
 app.delete("/api/candidates/:id", asyncHandler(async (req, res) => {
   await deleteCandidate(prisma, req.params.id);
   await logAudit("Deleted candidate", `candidate ${req.params.id}`);
@@ -489,6 +559,40 @@ app.patch("/api/elections/:id/status", asyncHandler(async (req, res) => {
   await logAudit("Updated election", `${election.title} changed to ${status}`);
   const voteCount = await prisma.vote.count({ where: { electionId: election.id } });
   res.json(toElectionSummary(election, voteCount));
+}));
+
+app.patch("/api/elections/:id", asyncHandler(async (req, res) => {
+  const existing = await prisma.election.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: "Election not found." });
+
+  const title = typeof req.body?.title === "string" ? req.body.title.trim() : existing.title;
+  if (!title) return res.status(400).json({ message: "Election title is required." });
+
+  const description = typeof req.body?.description === "string"
+    ? (req.body.description.trim() || "No description provided.")
+    : existing.description;
+  const startTime = req.body?.startTime !== undefined
+    ? (req.body.startTime ? new Date(req.body.startTime) : null)
+    : existing.startTime;
+  const endTime = req.body?.endTime !== undefined
+    ? (req.body.endTime ? new Date(req.body.endTime) : null)
+    : existing.endTime;
+  const maxVotes = req.body?.maxVotes !== undefined
+    ? Math.max(Number(req.body.maxVotes) || 1, 1)
+    : existing.maxVotes;
+  const allowWriteIn = req.body?.allowWriteIn !== undefined
+    ? Boolean(req.body.allowWriteIn)
+    : existing.allowWriteIn;
+
+  const updated = await prisma.election.update({
+    where: { id: req.params.id },
+    data: { title, description, startTime, endTime, maxVotes, allowWriteIn },
+  });
+  await invalidateCandidateCaches();
+  const hydrated = (await hydrateElectionsWithCandidates(prisma, [updated]))[0];
+  await logAudit("Updated election", `election - ${updated.title}`);
+  const voteCount = await prisma.vote.count({ where: { electionId: updated.id } });
+  res.json(toElectionSummary(hydrated, voteCount));
 }));
 
 app.delete("/api/elections/:id", asyncHandler(async (req, res) => {
@@ -557,6 +661,43 @@ app.patch("/api/voters/:id/regenerate", asyncHandler(async (req, res) => {
   });
   await logAudit("Regenerated voter code", `${voter.name} received a new secret code`);
   res.json(voter);
+}));
+
+app.patch("/api/voters/:id", asyncHandler(async (req, res) => {
+  const existing = await prisma.voter.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: "Voter not found." });
+
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : existing.name;
+  const phone = typeof req.body?.phone === "string" ? req.body.phone.trim() : existing.phone;
+  const status = typeof req.body?.status === "string" ? req.body.status.trim() : existing.status;
+
+  if (!name || !phone) {
+    return res.status(400).json({ message: "Name and phone are required." });
+  }
+  const allowedStatuses = ["Verified", "Pending"];
+  if (!allowedStatuses.includes(status)) {
+    return res.status(400).json({ message: "Invalid voter status." });
+  }
+
+  const updated = await prisma.voter.update({
+    where: { id: req.params.id },
+    data: { name, phone, status },
+  });
+  await logAudit("Updated voter", `${updated.name} record updated`);
+  res.json(updated);
+}));
+
+app.post("/api/voters/bulk-update", asyncHandler(async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter(Boolean) : [];
+  const status = typeof req.body?.status === "string" ? req.body.status.trim() : "";
+  if (!ids.length) return res.status(400).json({ message: "Select at least one voter to update." });
+  if (!["Verified", "Pending"].includes(status)) {
+    return res.status(400).json({ message: "Invalid voter status." });
+  }
+
+  const result = await prisma.voter.updateMany({ where: { id: { in: ids } }, data: { status } });
+  await logAudit("Updated voters", `${result.count} voter records set to ${status}`);
+  res.json({ updated: result.count, status });
 }));
 
 app.post("/api/voters/bulk-delete", asyncHandler(async (req, res) => {

@@ -1,5 +1,5 @@
 import React from "react";
-import { RefreshCw, Trash2, CheckCircle2, Clock } from "lucide-react";
+import { Pencil, RefreshCw, Trash2, CheckCircle2, Clock } from "lucide-react";
 import { Badge, Button, getAccentPalette, statusToTone } from "./ui";
 
 const VoterRow = ({
@@ -11,6 +11,7 @@ const VoterRow = ({
   selected,
   onSelect,
   onRegenerate,
+  onEdit,
   onDelete,
   rowIndex = 0,
 }) => {
@@ -80,6 +81,18 @@ const VoterRow = ({
       </td>
       <td className="py-3.5 px-4 pr-5 text-right">
         <div className="inline-flex items-center gap-1">
+          {onEdit && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onEdit}
+              title="Edit voter"
+              aria-label={`Edit ${name}`}
+              className="h-8.5 w-8.5"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"

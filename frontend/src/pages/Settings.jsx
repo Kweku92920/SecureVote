@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { toast } from "react-toastify";
-import { Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useConfirm } from "../context/ConfirmContext";
 import { useTheme } from "../context/ThemeContext";
@@ -38,6 +38,7 @@ const ToggleRow = ({ id, label, description, checked, onToggle }) => (
 const Settings = () => {
   const [admins, setAdmins] = useState([]);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingAdmin, setEditingAdmin] = useState(null);
   const [loadingAdmins, setLoadingAdmins] = useState(true);
   const [preferences, setPreferences] = useState({
     darkMode: false,
@@ -98,6 +99,11 @@ const Settings = () => {
   const handleAdminCreated = (admin) => {
     setAdmins((prev) => [admin, ...prev]);
     setShowAddModal(false);
+  };
+
+  const handleAdminUpdated = (updated) => {
+    setAdmins((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    setEditingAdmin(null);
   };
 
   const handleDeleteAdmin = async (admin) => {
@@ -205,15 +211,28 @@ const Settings = () => {
                     </p>
                   </div>
                 </div>
-                <Button
-                  variant="dangerGhost"
-                  size="icon"
-                  onClick={() => handleDeleteAdmin(admin)}
-                  aria-label={`Remove ${admin.name}`}
-                  className="h-8 w-8"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </Button>
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setEditingAdmin(admin)}
+                    title="Edit administrator"
+                    aria-label={`Edit ${admin.name}`}
+                    className="h-8 w-8"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </Button>
+                  <Button
+                    variant="dangerGhost"
+                    size="icon"
+                    onClick={() => handleDeleteAdmin(admin)}
+                    title="Remove administrator"
+                    aria-label={`Remove ${admin.name}`}
+                    className="h-8 w-8"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
               </div>
               );
             })
@@ -290,6 +309,14 @@ const Settings = () => {
 
       {showAddModal && (
         <AddAdminModal onClose={() => setShowAddModal(false)} onCreated={handleAdminCreated} />
+      )}
+      {editingAdmin && (
+        <AddAdminModal
+          key={editingAdmin.id}
+          initialAdmin={editingAdmin}
+          onClose={() => setEditingAdmin(null)}
+          onUpdated={handleAdminUpdated}
+        />
       )}
     </div>
   );

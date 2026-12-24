@@ -67,6 +67,22 @@ export const createCandidate = async (prisma, data) => {
   return normalizeCandidate(candidate);
 };
 
+export const updateCandidate = async (prisma, id, data) => {
+  const payload = {};
+  if (data.electionId !== undefined) payload.electionId = data.electionId;
+  if (data.name !== undefined) payload.name = data.name.trim();
+  if (data.position !== undefined) payload.position = data.position.trim();
+  if (data.photoUrl !== undefined) payload.photoUrl = data.photoUrl.trim();
+  if (data.party !== undefined) payload.party = data.party?.trim() || "Independent";
+  if (data.color !== undefined) payload.color = data.color;
+  const candidate = await prisma.candidate.update({
+    where: { id },
+    data: payload,
+  });
+  await invalidateCandidateCaches();
+  return normalizeCandidate(candidate);
+};
+
 export const deleteCandidate = async (prisma, id) => {
   await prisma.candidate.delete({ where: { id } });
   await invalidateCandidateCaches();

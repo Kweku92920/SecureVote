@@ -4,6 +4,7 @@ import {
   UserPlus,
   Upload,
   Search,
+  Pencil,
   Trash2,
   ArrowUpDown,
   Users,
@@ -19,7 +20,7 @@ import StatCard from "../components/StatCard";
 import { api } from "../lib/api";
 import { useConfirm } from "../context/ConfirmContext";
 import { useLanguage } from "../context/LanguageContext";
-import { Button, Card, EmptyState, Input, PageHeader, Skeleton } from "../components/ui";
+import { Button, Card, EmptyState, Input, Label, Modal, PageHeader, Select, Skeleton } from "../components/ui";
 
 const pageSize = 15;
 
@@ -31,6 +32,10 @@ const VoterManagement = () => {
   const [sortDir, setSortDir] = useState("asc");
   const [page, setPage] = useState(1);
   const [isAddVoterOpen, setIsAddVoterOpen] = useState(false);
+  const [editingVoter, setEditingVoter] = useState(null);
+  const [isBulkEditOpen, setIsBulkEditOpen] = useState(false);
+  const [bulkStatus, setBulkStatus] = useState("Verified");
+  const [isBulkUpdating, setIsBulkUpdating] = useState(false);
   const [isImportCsvOpen, setIsImportCsvOpen] = useState(false);
   const [voters, setVoters] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -59,6 +64,18 @@ const VoterManagement = () => {
       toast.success("Voter created with a one-time access code.");
     } catch (error) {
       toast.error(error.message);
+      throw error;
+    }
+  };
+
+  const handleUpdateVoter = async (voterId, updatedData) => {
+    try {
+      const updated = await api.patch(`/voters/${voterId}`, updatedData);
+      setVoters((prev) => prev.map((voter) => (voter.id === updated.id ? updated : voter)));
+      toast.success("Voter updated.");
+    } catch (error) {
+      toast.error(error.message);
+      throw error;
     }
   };
 
@@ -147,6 +164,42 @@ const VoterManagement = () => {
       if (allSelected) return current.filter((id) => !pageIds.includes(id));
       return Array.from(new Set([...current, ...pageIds]));
     });
+  };
+
+  const handleBulkEditOpen = () => {
+    if (selectedVoters.length === 1) {
+      const target = voters.find((v) => v.id === selectedVoters[0]);
+      if (target) {
+        setEditingVoter(target);
+        return;
+      }
+    }
+    setBulkStatus("Verified");
+    setIsBulkEditOpen(true);
+  };
+
+  const handleBulkUpdate = async (e) => {
+    e.preventDefault();
+    if (!selectedVoters.length) return;
+    try {
+      setIsBulkUpdating(true);
+      const result = await api.post("/voters/bulk-update", {
+        ids: selectedVoters,
+        status: bulkStatus,
+      });
+      setVoters((prev) =>
+        prev.map((voter) =>
+          selectedVoters.includes(voter.id) ? { ...voter, status: bulkStatus } : voter
+        )
+      );
+      setIsBulkEditOpen(false);
+      setSelectedVoters([]);
+      toast.success(`${result.updated} voter records updated to ${bulkStatus}.`);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setIsBulkUpdating(false);
+    }
   };
 
   const handleBulkDelete = async () => {
@@ -260,10 +313,16 @@ const VoterManagement = () => {
           <p className="text-[13px] font-medium text-[var(--sv-text)] tabular-nums">
             {selectedVoters.length} {t("selectedVoters")}
           </p>
-          <Button variant="danger" size="sm" onClick={handleBulkDelete}>
-            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-            {t("deleteSelected")}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={handleBulkEditOpen}>
+              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+              Edit selected
+            </Button>
+            <Button variant="danger" size="sm" onClick={handleBulkDelete}>
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              {t("deleteSelected")}
+            </Button>
+          </div>
         </div>
       )}
 
@@ -349,6 +408,7 @@ const VoterManagement = () => {
                     rowIndex={idx}
                     selected={selectedVoters.includes(voter.id)}
                     onSelect={() => toggleVoterSelection(voter.id)}
+                    onEdit={() => setEditingVoter(voter)}
                     onRegenerate={() => handleRegenerate(voter.id)}
                     onDelete={() => handleDelete(voter.id)}
                   />
@@ -386,10 +446,50 @@ const VoterManagement = () => {
       )}
 
       <AddVoterModal
-        isOpen={isAddVoterOpen}
-        onClose={() => setIsAddVoterOpen(false)}
+        isOpen={isAddVoterOpen || Boolean(editingVoter)}
+        initialVoter={editingVoter}
+        onClose={() => {
+          setIsAddVoterOpen(false);
+          setEditingVoter(null);
+        }}
         onAdd={handleAddVoter}
+        onUpdate={handleUpdateVoter}
       />
+      <Modal
+        open={isBulkEditOpen}
+        onClose={() => !isBulkUpdating && setIsBulkEditOpen(false)}
+        title="Edit selected voters"
+        description={`Update verification status for ${selectedVoters.length} selected voter${selectedVoters.length === 1 ? "" : "s"}.`}
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setIsBulkEditOpen(false)}
+              disabled={isBulkUpdating}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" form="bulk-edit-voters-form" loading={isBulkUpdating}>
+              Save changes
+            </Button>
+          </>
+        }
+      >
+        <form id="bulk-edit-voters-form" onSubmit={handleBulkUpdate} className="space-y-4">
+          <div>
+            <Label htmlFor="bulk-voter-status">Status</Label>
+            <Select
+              id="bulk-voter-status"
+              value={bulkStatus}
+              onChange={(e) => setBulkStatus(e.target.value)}
+            >
+              <option value="Verified">Verified</option>
+              <option value="Pending">Pending</option>
+            </Select>
+          </div>
+        </form>
+      </Modal>
       <ImportCsvModal
         isOpen={isImportCsvOpen}
         onClose={() => setIsImportCsvOpen(false)}

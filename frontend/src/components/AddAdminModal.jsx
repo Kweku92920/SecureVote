@@ -4,12 +4,13 @@ import { toast } from "react-toastify";
 import { api } from "../lib/api";
 import { Button, FieldError, Input, Label, Modal, Select } from "./ui";
 
-const AddAdminModal = ({ onClose, onCreated }) => {
-  const [name, setName] = useState("");
-  const [username, setUsername] = useState("");
+const AddAdminModal = ({ onClose, onCreated, initialAdmin = null, onUpdated }) => {
+  const isEditing = Boolean(initialAdmin);
+  const [name, setName] = useState(initialAdmin?.name || "");
+  const [username, setUsername] = useState(initialAdmin?.username || "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [role, setRole] = useState("Admin");
+  const [role, setRole] = useState(initialAdmin?.role || "Admin");
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -18,7 +19,11 @@ const AddAdminModal = ({ onClose, onCreated }) => {
     const nextErrors = {};
     if (!name.trim()) nextErrors.name = "Full name is required.";
     if (!username.trim()) nextErrors.username = "Username is required.";
-    if (!password.trim() || password.length < 8) {
+    if (!isEditing) {
+      if (!password.trim() || password.length < 8) {
+        nextErrors.password = "Password must be at least 8 characters.";
+      }
+    } else if (password.trim() && password.trim().length < 8) {
       nextErrors.password = "Password must be at least 8 characters.";
     }
     if (Object.keys(nextErrors).length) {
@@ -29,9 +34,26 @@ const AddAdminModal = ({ onClose, onCreated }) => {
     setErrors({});
     setSubmitting(true);
     try {
-      const admin = await api.post("/admins", { name, username, password, role });
-      toast.success(`${admin.name} added as ${admin.role}.`);
-      onCreated(admin);
+      if (isEditing) {
+        const payload = {
+          name: name.trim(),
+          username: username.trim(),
+          role,
+        };
+        if (password.trim()) payload.password = password.trim();
+        const admin = await api.patch(`/admins/${initialAdmin.id}`, payload);
+        toast.success(`${admin.name} updated.`);
+        onUpdated?.(admin);
+      } else {
+        const admin = await api.post("/admins", {
+          name: name.trim(),
+          username: username.trim(),
+          password,
+          role,
+        });
+        toast.success(`${admin.name} added as ${admin.role}.`);
+        onCreated?.(admin);
+      }
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -43,8 +65,12 @@ const AddAdminModal = ({ onClose, onCreated }) => {
     <Modal
       open
       onClose={onClose}
-      title="Add administrator"
-      description="Grant console access with role-scoped permissions."
+      title={isEditing ? "Edit administrator" : "Add administrator"}
+      description={
+        isEditing
+          ? "Update account details, role permissions, or reset password."
+          : "Grant console access with role-scoped permissions."
+      }
       size="sm"
       footer={
         <>
@@ -52,7 +78,7 @@ const AddAdminModal = ({ onClose, onCreated }) => {
             Cancel
           </Button>
           <Button type="submit" form="add-admin-form" loading={submitting}>
-            Add administrator
+            {isEditing ? "Save changes" : "Add administrator"}
           </Button>
         </>
       }
@@ -86,7 +112,9 @@ const AddAdminModal = ({ onClose, onCreated }) => {
         </div>
 
         <div>
-          <Label htmlFor="admin-password">Password</Label>
+          <Label htmlFor="admin-password">
+            {isEditing ? "New password (optional)" : "Password"}
+          </Label>
           <div className="relative">
             <Input
               id="admin-password"
@@ -94,7 +122,7 @@ const AddAdminModal = ({ onClose, onCreated }) => {
               value={password}
               invalid={Boolean(errors.password)}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 8 characters"
+              placeholder={isEditing ? "Leave blank to keep current password" : "Minimum 8 characters"}
               className="pr-10"
               autoComplete="new-password"
             />

@@ -10,12 +10,122 @@ const COLLECTIONS = {
   setting: "Setting",
 };
 
-const getDatabaseUrl = () => {
-  const raw = String(process.env.DATABASE_URL || process.env.MONGODB_URI || "").trim();
-  return raw.replace(/^["']|["']$/g, "").trim();
+const normalizeMongoUri = (rawValue) => {
+  let value = String(rawValue || "").trim();
+  // Strip repeated surrounding quotes (e.g. "mongodb+srv://..." or '"..."')
+  while (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  // Handle accidental copy-paste like "DATABASE_URL=mongodb+srv://..." or "MONGODB_URI=..."
+  value = value.replace(/^(?:DATABASE_URL|MONGODB_URI)\s*=\s*/i, "").trim();
+  while (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
 };
 
+const hasMongoScheme = (uri) => /^mongodb(?:\+srv)?:\/\//i.test(uri);
+
+const getDatabaseUrlInfo = () => {
+  const candidates = [
+    { key: "DATABASE_URL", raw: process.env.DATABASE_URL },
+    { key: "MONGODB_URI", raw: process.env.MONGODB_URI },
+  ]
+    .map(({ key, raw }) => ({ key, uri: normalizeMongoUri(raw) }))
+    .filter((entry) => Boolean(entry.uri));
+
+  if (!candidates.length) {
+    return { key: null, uri: "", rawCount: 0 };
+  }
+
+  const validScheme = candidates.find((entry) => hasMongoScheme(entry.uri));
+  const chosen = validScheme || candidates[0];
+  return { ...chosen, rawCount: candidates.length };
+};
+
+const getDatabaseUrl = () => getDatabaseUrlInfo().uri;
+
 export const isDatabaseConfigured = () => Boolean(getDatabaseUrl());
+
+export const diagnoseDatabaseUri = (err) => {
+  const { key, uri } = getDatabaseUrlInfo();
+  if (!uri) {
+    return {
+      source: null,
+      reason: "MISSING",
+      hint: "No DATABASE_URL or MONGODB_URI value is set.",
+    };
+  }
+
+  const msg = String(err?.message || "");
+  if (!hasMongoScheme(uri)) {
+    const schemeHint = uri.includes("://")
+      ? `The ${key} value uses an unsupported scheme (must start with mongodb+srv:// or mongodb://).`
+      : `The ${key} value is missing the mongodb+srv:// or mongodb:// prefix.`;
+    return {
+      source: key,
+      reason: "INVALID_SCHEME",
+      hint: `${schemeHint} Check the ${key} secret in your environment settings.`,
+    };
+  }
+
+  if (/<[^>]+>/.test(uri)) {
+    return {
+      source: key,
+      reason: "PLACEHOLDER_BRACKETS",
+      hint: `Your ${key} secret still contains angle-bracket placeholder text (like <password>). Replace it with your actual URL-encoded database password.`,
+    };
+  }
+
+  if (/\s/.test(uri)) {
+    return {
+      source: key,
+      reason: "CONTAINS_WHITESPACE",
+      hint: `Your ${key} secret contains spaces or line breaks. Paste the connection string on a single line with no spaces.`,
+    };
+  }
+
+  const afterScheme = uri.replace(/^mongodb(?:\+srv)?:\/\//i, "");
+  const authorityPart = afterScheme.split(/[/?#]/)[0] || "";
+  const atCount = (authorityPart.match(/@/g) || []).length;
+  if (atCount > 1) {
+    return {
+      source: key,
+      reason: "UNENCODED_AT_SIGN",
+      hint: `Your ${key} password appears to contain an unencoded '@' character. Replace '@' in the password with '%40'.`,
+    };
+  }
+
+  if (/URI malformed|unescaped|invalid port|invalid connection string|cannot contain/i.test(msg)) {
+    return {
+      source: key,
+      reason: "MALFORMED_URI",
+      hint: `Your ${key} connection string could not be parsed. URL-encode any special characters in the password (such as @, :, /, ?, #, %, [, ]) and remove any extra text.`,
+    };
+  }
+
+  if (/option .* is not supported|invalid .* option|srv uri does not support/i.test(msg)) {
+    return {
+      source: key,
+      reason: "UNSUPPORTED_OPTION",
+      hint: `Your ${key} connection string includes an unsupported query parameter or option for this MongoDB driver.`,
+    };
+  }
+
+  return {
+    source: key,
+    reason: "PARSE_ERROR",
+    hint: `Your ${key} format is invalid. It must be a valid mongodb+srv:// or mongodb:// connection string with no extra text or quotes.`,
+  };
+};
 
 const createError = (code, message, status) => {
   const error = new Error(message);
@@ -92,18 +202,28 @@ const getConnection = async () => {
     }
     globalStore.clientPromise = null;
     globalStore.indexesReady = false;
+    globalStore.uri = null;
   }
 
   if (!globalStore.clientPromise) {
+    let client;
+    try {
+      client = new MongoClient(uri, {
+        maxPoolSize: 10,
+        minPoolSize: 0,
+        serverSelectionTimeoutMS: 8000,
+        connectTimeoutMS: 8000,
+      });
+    } catch (err) {
+      globalStore.uri = null;
+      globalStore.clientPromise = null;
+      globalStore.indexesReady = false;
+      throw err;
+    }
     globalStore.uri = uri;
     globalStore.dbName = extractDbName(uri);
-    const client = new MongoClient(uri, {
-      maxPoolSize: 10,
-      minPoolSize: 0,
-      serverSelectionTimeoutMS: 8000,
-      connectTimeoutMS: 8000,
-    });
     globalStore.clientPromise = client.connect().catch((err) => {
+      globalStore.uri = null;
       globalStore.clientPromise = null;
       globalStore.indexesReady = false;
       throw err;
@@ -455,6 +575,25 @@ const makeCrudClient = (session = null) => {
         const result = await col.insertOne(doc, opts);
         return serializeDoc({ _id: result.insertedId, ...doc });
       },
+      update: async ({ where, data }) => {
+        const col = await getCollection("candidate");
+        const sanitized = sanitizeDataForWrite(data);
+        if (sanitized.electionId !== undefined) {
+          const electionOid = toObjectIdFilterValue(sanitized.electionId);
+          if (!electionOid) throw createError("P2003", "Election not found", 400);
+          const electionCol = await getCollection("election");
+          const exists = await electionCol.findOne({ _id: electionOid }, { projection: { _id: 1 }, ...opts });
+          if (!exists) throw createError("P2003", "Election not found", 400);
+          sanitized.electionId = String(sanitized.electionId);
+        }
+        const result = await col.findOneAndUpdate(
+          toMongoFilter(where),
+          { $set: { ...sanitized, updatedAt: new Date() } },
+          { returnDocument: "after", ...opts }
+        );
+        if (!result) throw createError("P2025", "Candidate not found", 404);
+        return serializeDoc(result);
+      },
       delete: async ({ where }) => {
         const col = await getCollection("candidate");
         const doc = await col.findOneAndDelete(toMongoFilter(where), opts);
@@ -551,6 +690,20 @@ const makeCrudClient = (session = null) => {
         try {
           const result = await col.insertOne(doc, opts);
           return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("admin");
+        try {
+          const result = await col.findOneAndUpdate(
+            toMongoFilter(where),
+            { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+            { returnDocument: "after", ...opts }
+          );
+          if (!result) throw createError("P2025", "Admin not found", 404);
+          return serializeDoc(result);
         } catch (err) {
           throw mapMongoError(err);
         }
