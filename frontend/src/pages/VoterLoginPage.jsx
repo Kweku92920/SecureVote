@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
-  ShieldCheck,
   KeyRound,
   ArrowRight,
   Globe,
@@ -15,6 +14,7 @@ import {
 import { languages, useLanguage } from "../context/LanguageContext";
 import { api } from "../lib/api";
 import { Button, FieldError, Input, Label, Select } from "../components/ui";
+import BrandLogo from "../components/BrandLogo";
 
 /**
  * Dedicated Voter-only sign-in page (/login, /login/voter).
@@ -33,7 +33,7 @@ const VoterLoginPage = ({ onLogin }) => {
     setFormError("");
 
     if (!secretCode.trim()) {
-      setFormError("Please enter your one-time voter secret code.");
+      setFormError(t("secretCodeRequired"));
       return;
     }
 
@@ -41,7 +41,7 @@ const VoterLoginPage = ({ onLogin }) => {
     try {
       const response = await api.post("/auth/voter", { secretCode: secretCode.trim() });
       onLogin(response.user);
-      toast.success("Welcome! Your ballot is ready.");
+      toast.success(t("welcomeBallotReady"));
       navigate("/voter");
     } catch (error) {
       setFormError(error.message);
@@ -70,53 +70,49 @@ const VoterLoginPage = ({ onLogin }) => {
           onClick={() => navigate("/")}
           className="relative z-10 inline-flex items-center gap-2.5 text-[17px] font-extrabold tracking-[-0.025em] text-white self-start"
         >
-          <span className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-cyan-400 to-emerald-400 text-indigo-950 flex items-center justify-center shrink-0 shadow-md">
-            <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
-          </span>
+          <BrandLogo size="md" />
           SecureVote
         </button>
 
         <div className="relative z-10 space-y-5 max-w-sm">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-sm border border-white/20 text-[12px] font-semibold text-cyan-200">
             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            Official Voter Portal
+            {t("officialVoterPortal")}
           </span>
           <h2 className="text-[32px] xl:text-[36px] font-extrabold leading-[1.1] tracking-[-0.03em] text-white">
-            Your voice makes the future happen.
+            {t("voterHeroTitle")}
           </h2>
           <p className="text-[15px] text-indigo-100/90 leading-relaxed">
-            Every ballot is private, fast, and shows a clear summary of your choices the moment you finish.
+            {t("voterHeroDesc")}
           </p>
 
           <ul className="space-y-3 pt-2 text-[13.5px] text-indigo-100">
             <li className="flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Cast your vote in under a minute on any device</span>
+              <span>{t("voterBullet1")}</span>
             </li>
             <li className="flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-cyan-300 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Single-use access code locks automatically after voting</span>
+              <span>{t("voterBullet2")}</span>
             </li>
             <li className="flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Instant summary showing every position you voted for</span>
+              <span>{t("voterBullet3")}</span>
             </li>
           </ul>
         </div>
 
         <div className="relative z-10 flex items-center gap-2 text-[12.5px] text-indigo-200/80">
           <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Private, encrypted ballot session</span>
+          <span>{t("privateEncryptedSession")}</span>
         </div>
       </aside>
 
       {/* Right Voter Sign-In Form */}
       <main className="lg:col-span-7 flex flex-col min-h-screen sv-hero-mesh">
-        <header className="h-16 px-5 sm:px-8 flex items-center justify-between gap-4 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]/80 backdrop-blur-md">
+        <header className="h-16 px-4 sm:px-8 flex items-center justify-between gap-4 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]/80 backdrop-blur-md">
           <div className="flex items-center gap-2.5">
-            <span className="lg:hidden w-8 h-8 rounded-[10px] bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-              <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
-            </span>
+            <BrandLogo size="sm" className="lg:hidden" />
             <span className="text-[16px] font-extrabold tracking-[-0.025em] text-[var(--sv-text)] lg:invisible">
               SecureVote
             </span>
@@ -141,25 +137,25 @@ const VoterLoginPage = ({ onLogin }) => {
 
         <div className="flex-1 flex items-center justify-center p-5 sm:p-8">
           <div className="w-full max-w-[440px] space-y-6 sv-animate-slide-up">
-            <div className="space-y-2 text-left">
+            <div className="space-y-2 text-start">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-[12px] font-bold">
-                Voter Check-In
+                {t("voterCheckIn")}
               </span>
               <h1 className="text-[28px] sm:text-[32px] font-extrabold tracking-[-0.03em] text-[var(--sv-text)] leading-tight">
-                Ready to cast your vote?
+                {t("readyToCastTitle")}
               </h1>
               <p className="text-[15px] text-[var(--sv-text-secondary)]">
-                Enter your personal secret code to unlock your active ballot.
+                {t("readyToCastDesc")}
               </p>
             </div>
 
             <div className="bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[20px] p-6 sm:p-7 shadow-[var(--sv-shadow-card-hover)]">
-              <form onSubmit={handleSubmit} className="space-y-5 text-left" noValidate>
+              <form onSubmit={handleSubmit} className="space-y-5 text-start" noValidate>
                 <div>
                   <Label htmlFor="voter-secret-code">{t("secretCode")}</Label>
                   <div className="relative">
                     <KeyRound
-                      className="w-4 h-4 text-[var(--sv-indigo)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      className="w-4 h-4 text-[var(--sv-indigo)] absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                       aria-hidden="true"
                     />
                     <Input
@@ -173,19 +169,19 @@ const VoterLoginPage = ({ onLogin }) => {
                         setSecretCode(e.target.value.toUpperCase());
                         if (formError) setFormError("");
                       }}
-                      className="h-12 pl-10 pr-11 font-mono text-[15px] font-semibold tracking-wider tabular-nums uppercase"
+                      className="h-12 ps-10 pe-11 font-mono text-[15px] font-semibold tracking-wider tabular-nums uppercase"
                     />
                     <button
                       type="button"
                       onClick={() => setShowCode((v) => !v)}
-                      aria-label={showCode ? "Hide access code" : "Show access code"}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                      aria-label={showCode ? t("hideAccessCode") : t("showAccessCode")}
+                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
                     >
                       {showCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                   <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-2.5 leading-relaxed">
-                    Find this code on your printed voter card or invitation message.
+                    {t("secretCodeHelp")}
                   </p>
                 </div>
 
@@ -196,15 +192,15 @@ const VoterLoginPage = ({ onLogin }) => {
                 )}
 
                 <Button type="submit" size="lg" loading={isSubmitting} className="w-full">
-                  {isSubmitting ? t("signingIn") : "Unlock my ballot"}
-                  {!isSubmitting && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
+                  {isSubmitting ? t("signingIn") : t("unlockMyBallot")}
+                  {!isSubmitting && <ArrowRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />}
                 </Button>
               </form>
             </div>
 
             <div className="flex items-center justify-center gap-2 text-[12.5px] text-[var(--sv-text-muted)]">
               <Lock className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
-              <span>Your choices remain strictly confidential</span>
+              <span>{t("confidentialFooter")}</span>
             </div>
           </div>
         </div>

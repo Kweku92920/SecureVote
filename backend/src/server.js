@@ -99,6 +99,34 @@ const sanitizeSettingsInput = (body = {}) => {
   return allowed;
 };
 
+const classifyMongoError = (err) => {
+  const name = String(err?.name || "");
+  const code = err?.code;
+  const msg = String(err?.message || "");
+  if (name === "MongoParseError" || /Invalid scheme|expected connection string/i.test(msg)) {
+    return {
+      code: "DB_INVALID_URI",
+      message: "DATABASE_URL format is invalid. It must start with mongodb+srv:// or mongodb:// with no extra text or quotes.",
+    };
+  }
+  if (code === 18 || code === 8000 || /auth(?:entication)? failed|bad auth/i.test(msg)) {
+    return {
+      code: "DB_AUTH_FAILED",
+      message: "MongoDB authentication failed. Double-check the database username and password in DATABASE_URL (and URL-encode special characters).",
+    };
+  }
+  if (/whitelist|not allowed|ECONNREFUSED|ENOTFOUND|ESERVFAIL|ETIMEDOUT|SSL|TLS|alert internal error/i.test(msg)) {
+    return {
+      code: "DB_NETWORK_BLOCKED",
+      message: "MongoDB Atlas rejected or timed out the connection. In Atlas -> Network Access, add 0.0.0.0/0 (Allow Access from Anywhere).",
+    };
+  }
+  return {
+    code: "DB_UNAVAILABLE",
+    message: "Could not reach MongoDB. Verify DATABASE_URL and Atlas Network Access rules.",
+  };
+};
+
 app.get("/api/health", asyncHandler(async (_req, res) => {
   if (!isDatabaseConfigured()) {
     return res.status(503).json({
@@ -136,13 +164,15 @@ app.get("/api/auth/admin/setup-status", asyncHandler(async (_req, res) => {
       needsSetup: !envAdminConfigured && adminCount === 0,
     });
   } catch (err) {
-    console.error("MongoDB setup-status check failed:", err?.message || err);
+    const info = classifyMongoError(err);
+    console.error("MongoDB setup-status check failed:", info.code, String(err?.name || ""));
     return res.json({
       dbConfigured: true,
       dbReachable: false,
       envAdminConfigured,
       needsSetup: false,
-      message: "Could not reach MongoDB. Verify DATABASE_URL and Atlas Network Access rules.",
+      errorCode: info.code,
+      message: info.message,
     });
   }
 }));
@@ -726,12 +756,14 @@ app.use((error, _req, res, _next) => {
   if (
     error.name === "MongoServerSelectionError" ||
     error.name === "MongoNetworkError" ||
-    error.name === "MongoParseError"
+    error.name === "MongoParseError" ||
+    error.name === "MongoServerError"
   ) {
-    console.error("MongoDB connection error:", error.message);
+    const info = classifyMongoError(error);
+    console.error("MongoDB error:", info.code, error.name);
     return res.status(503).json({
-      message: "Unable to connect to cloud MongoDB. Verify DATABASE_URL and network access rules.",
-      code: "DB_UNAVAILABLE",
+      message: info.message,
+      code: info.code,
     });
   }
   if (error.code === "P2002") {

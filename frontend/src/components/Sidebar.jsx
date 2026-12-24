@@ -13,9 +13,9 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
-  ShieldCheck,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
+import BrandLogo from "./BrandLogo";
 
 const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogout, user }) => {
   const location = useLocation();
@@ -25,14 +25,14 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
 
   const sections = [
     {
-      label: "Overview",
+      label: t("overview"),
       items: [
         { id: "dashboard", path: "/admin", label: t("dashboard"), icon: LayoutDashboard, viewerAllowed: false },
-        { id: "results", path: "/admin/results", label: "Live Results", icon: BarChart3, viewerAllowed: true },
+        { id: "results", path: "/admin/results", label: t("liveResults"), icon: BarChart3, viewerAllowed: true },
       ],
     },
     {
-      label: "Management",
+      label: t("management"),
       items: [
         { id: "elections", path: "/admin/elections", label: t("elections"), icon: Vote, viewerAllowed: false },
         { id: "candidates", path: "/admin/candidates", label: t("candidates"), icon: Users, viewerAllowed: false },
@@ -41,9 +41,9 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
       ],
     },
     {
-      label: "Governance",
+      label: t("governance"),
       items: [
-        { id: "audit", path: "/admin/audit-logs", label: "Audit Logs", icon: FileText, viewerAllowed: false },
+        { id: "audit", path: "/admin/audit-logs", label: t("auditLogs"), icon: FileText, viewerAllowed: false },
         { id: "settings", path: "/admin/settings", label: t("settings"), icon: Settings, viewerAllowed: false },
       ],
     },
@@ -73,9 +73,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
           className="flex items-center gap-2.5 min-w-0 focus-visible:outline-offset-4 rounded-lg"
           title="SecureVote Admin"
         >
-          <span className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0 shadow-[0_6px_14px_-6px_rgba(79,70,229,0.65)]">
-            <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
-          </span>
+          <BrandLogo size="sm" />
           <span
             className={`flex flex-col items-start leading-none ${collapsed ? "lg:hidden" : ""}`}
           >
@@ -83,7 +81,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
               SecureVote
             </span>
             <span className="text-[10.5px] font-bold text-indigo-600 dark:text-indigo-400 mt-0.5 whitespace-nowrap">
-              Admin Console
+              {t("adminConsole")}
             </span>
           </span>
         </button>
@@ -151,8 +149,8 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
           <button
             type="button"
             onClick={onToggleCollapse}
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? t("expandSidebar") : t("collapseSidebar")}
+            aria-label={collapsed ? t("expandSidebar") : t("collapseSidebar")}
             className={`hidden lg:flex w-full items-center h-9.5 rounded-[12px] text-[13px] font-semibold text-[var(--sv-text-muted)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors ${
               collapsed ? "justify-center px-0" : "px-3 gap-2.5"
             }`}
@@ -162,7 +160,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
             ) : (
               <>
                 <PanelLeftClose className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">Collapse</span>
+                <span className="truncate">{t("collapse")}</span>
               </>
             )}
           </button>

@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { Check } from "lucide-react";
 import CandidateAvatar from "./CandidateAvatar";
 import { getAccentPalette } from "./status";
+import { useLanguage } from "../../context/LanguageContext";
 
 export const CandidateCard = ({
   candidate,
@@ -13,6 +14,7 @@ export const CandidateCard = ({
   onSelect,
 }) => {
   const palette = getAccentPalette(colorIndex);
+  const { t } = useLanguage();
 
   return (
     <motion.button
@@ -71,7 +73,7 @@ export const CandidateCard = ({
                 {candidate.name}
               </p>
               <p className={`text-[12.5px] font-semibold mt-0.5 truncate ${palette.softText}`}>
-                {candidate.party || "Independent"}
+                {candidate.party || t("independent")}
               </p>
             </div>
 
@@ -98,7 +100,7 @@ export const CandidateCard = ({
           <p className="text-[13px] text-[var(--sv-text-secondary)] leading-relaxed line-clamp-2 pt-0.5">
             {candidate.manifesto ||
               candidate.bio ||
-              `Standing for ${positionTitle} with a focus on transparency, inclusion, and measurable progress.`}
+              t("candidateFallbackBio", { position: positionTitle })}
           </p>
 
           {selected && (
@@ -109,7 +111,7 @@ export const CandidateCard = ({
               className={`text-[12px] font-bold pt-1 flex items-center gap-1.5 ${palette.softText}`}
             >
               <span className="inline-block w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true" />
-              Your pick for {positionTitle}
+              {t("yourPickFor", { position: positionTitle })}
             </motion.p>
           )}
         </div>

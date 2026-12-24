@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { toast } from "react-toastify";
 import {
-  ShieldCheck,
   Clock,
   Check,
   CheckCircle2,
@@ -35,14 +34,15 @@ import {
   Skeleton,
   getAccentPalette,
 } from "../components/ui";
+import BrandLogo from "../components/BrandLogo";
 
-const getEncouragement = (selectedCount, totalCount) => {
-  if (totalCount === 0) return "No open ballots right now";
-  if (selectedCount === 0) return "Pick your favorite candidate to get started";
-  if (selectedCount === totalCount) return "Every position picked — you're ready to cast!";
-  if (selectedCount === totalCount - 1) return "Just one more position to go!";
-  if (selectedCount >= Math.ceil(totalCount / 2)) return "Over halfway there — great picks!";
-  return "Nice choice! Keep going";
+const getEncouragement = (selectedCount, totalCount, t) => {
+  if (totalCount === 0) return t("encourageNone");
+  if (selectedCount === 0) return t("encourageStart");
+  if (selectedCount === totalCount) return t("encourageAll");
+  if (selectedCount === totalCount - 1) return t("encourageOneLeft");
+  if (selectedCount >= Math.ceil(totalCount / 2)) return t("encourageHalf");
+  return t("encourageKeepGoing");
 };
 
 const VoterDashboard = ({ user, onLogout }) => {
@@ -179,11 +179,7 @@ const VoterDashboard = ({ user, onLogout }) => {
         });
         setShowConfirm(false);
         setBallotOpen(false);
-        toast.success(
-          auto
-            ? "Session ended — your completed ballot was submitted automatically."
-            : "Your vote is in! Thank you for making your voice heard."
-        );
+        toast.success(auto ? t("autoSubmitToast") : t("voteSubmittedToast"));
       } catch (error) {
         if (auto) {
           setSessionLocked(true);
@@ -204,6 +200,7 @@ const VoterDashboard = ({ user, onLogout }) => {
       selectedCandidates,
       selectedSummary,
       onLogout,
+      t,
     ]
   );
 
@@ -214,9 +211,9 @@ const VoterDashboard = ({ user, onLogout }) => {
       return;
     }
     setSessionLocked(true);
-    toast.error("Voting session expired. Your access has been locked.");
+    toast.error(t("sessionExpiredToast"));
     onLogout?.();
-  }, [voteSummary, ballotComplete, submitBallot, onLogout]);
+  }, [voteSummary, ballotComplete, submitBallot, onLogout, t]);
 
   const { formatted, remainingMs, isExpired, isLocked } = useTimer(sessionExpiresAt, {
     enabled: Boolean(sessionExpiresAt) && !sessionLocked && !voteSummary,
@@ -313,14 +310,12 @@ const VoterDashboard = ({ user, onLogout }) => {
 
           <header className="h-15 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]/90 backdrop-blur-md px-5 sm:px-8 flex items-center justify-between">
             <div className="flex items-center gap-2.5 text-[16px] font-extrabold tracking-[-0.025em]">
-              <span className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-sm">
-                <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
-              </span>
+              <BrandLogo size="sm" />
               SecureVote
             </div>
             <Badge tone="success">
               <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-              Ballot Complete
+              {t("ballotComplete")}
             </Badge>
           </header>
 
@@ -362,27 +357,27 @@ const VoterDashboard = ({ user, onLogout }) => {
                   >
                     <p className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-amber-200">
                       <PartyPopper className="w-4 h-4" aria-hidden="true" />
-                      I voted today!
+                      {t("iVotedToday")}
                     </p>
                     <h1 className="text-[30px] sm:text-[34px] font-extrabold tracking-[-0.03em] leading-tight">
-                      Woohoo, {user?.name?.split(" ")[0] || "voter"} — your vote is in!
+                      {t("woohooVoted", { name: user?.name?.split(" ")[0] || "" })}
                     </h1>
                     <p className="text-[14.5px] text-white/90 max-w-md mx-auto">
-                      Thank you for showing up and having your say. Your choices have been safely recorded and your access code is now retired.
+                      {t("thankYouVoted")}
                     </p>
                   </motion.div>
                 </div>
 
                 {/* Positions & Voted Candidates Summary */}
-                <div className="p-6 sm:p-8 space-y-6 text-left">
+                <div className="p-6 sm:p-8 space-y-6 text-start">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
                     <h2 className="text-[15px] font-extrabold text-[var(--sv-text)] tracking-[-0.015em]">
-                      Your voting summary
+                      {t("yourVotingSummary")}
                     </h2>
                     <div className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--sv-text-muted)] tabular-nums">
                       <span>
                         {voteSummary.positionsSubmitted}{" "}
-                        {voteSummary.positionsSubmitted === 1 ? "position" : "positions"}
+                        {voteSummary.positionsSubmitted === 1 ? t("positionSingular") : t("positionPlural")}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{new Date(voteSummary.submittedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
@@ -422,7 +417,7 @@ const VoterDashboard = ({ user, onLogout }) => {
 
                           <span className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
                             <Check className="w-4 h-4 stroke-[2.8]" aria-hidden="true" />
-                            Recorded
+                            {t("recorded")}
                           </span>
                         </motion.li>
                       );
@@ -431,8 +426,8 @@ const VoterDashboard = ({ user, onLogout }) => {
 
                   <div className="pt-2 flex justify-end">
                     <Button onClick={onLogout} className="w-full sm:w-auto justify-center">
-                      Done &amp; sign out
-                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      {t("doneAndSignOut")}
+                      <ArrowRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
                     </Button>
                   </div>
                 </div>
@@ -464,12 +459,12 @@ const VoterDashboard = ({ user, onLogout }) => {
               onClick={() => setBallotOpen(false)}
               className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[var(--sv-text-secondary)] hover:text-[var(--sv-indigo)] transition-colors whitespace-nowrap"
             >
-              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-              Exit booth
+              <ChevronLeft className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
+              {t("exitBooth")}
             </button>
 
             <p className="text-[13px] font-bold text-[var(--sv-text)] tabular-nums hidden sm:block">
-              Race {currentStep + 1} of {pendingPositions.length}
+              {t("raceOf", { current: currentStep + 1, total: pendingPositions.length })}
             </p>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -477,7 +472,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                 <Badge tone={isLocked || isExpired ? "danger" : isClosingSoon ? "warning" : "cyan"}>
                   <Clock className="w-3.5 h-3.5" aria-hidden="true" />
                   <span className="tabular-nums font-mono text-[12px] font-bold">
-                    {isLocked || isExpired ? "Expired" : formatted}
+                    {isLocked || isExpired ? t("expired") : formatted}
                   </span>
                 </Badge>
               )}
@@ -489,10 +484,10 @@ const VoterDashboard = ({ user, onLogout }) => {
             <div className="max-w-4xl mx-auto px-4 sm:px-8 py-3.5 space-y-3">
               <div className="flex items-center justify-between gap-3 text-[12.5px]">
                 <span className="font-semibold text-[var(--sv-text-secondary)] truncate">
-                  {getEncouragement(selectedCount, pendingPositions.length)}
+                  {getEncouragement(selectedCount, pendingPositions.length, t)}
                 </span>
                 <span className="font-bold text-indigo-600 dark:text-indigo-400 tabular-nums shrink-0">
-                  {selectedCount}/{pendingPositions.length} picked ({progressPct}%)
+                  {t("pickedOf", { selected: selectedCount, total: pendingPositions.length, pct: progressPct })}
                 </span>
               </div>
 
@@ -553,7 +548,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                 >
                   <div className="space-y-2">
                     <p className={`text-[12.5px] font-bold ${stepPalette.softText}`}>
-                      Step {currentStep + 1} of {pendingPositions.length} · Pick 1 candidate
+                      {t("stepOfPickOne", { current: currentStep + 1, total: pendingPositions.length })}
                     </p>
                     <h1 className="text-[28px] sm:text-[36px] font-extrabold tracking-[-0.03em] text-[var(--sv-text)] leading-tight">
                       {currentPosition.title}
@@ -586,7 +581,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                   </div>
 
                   <p className="hidden sm:block text-[12px] text-[var(--sv-text-muted)]">
-                    Tip: Press keys <span className="font-mono font-semibold text-[var(--sv-text-secondary)]">1–{(currentPosition.candidates || []).length}</span> to pick quickly, and <span className="font-mono font-semibold text-[var(--sv-text-secondary)]">Enter</span> to continue.
+                    {t("tipKeys", { count: (currentPosition.candidates || []).length })}
                   </p>
                 </motion.section>
               )}
@@ -607,7 +602,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                     />
                     <div className="min-w-0">
                       <p className="text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-400">
-                        Picked for {currentPosition?.title}
+                        {t("pickedFor", { position: currentPosition?.title || "" })}
                       </p>
                       <p className="text-[14px] font-bold text-[var(--sv-text)] truncate">
                         {chosenCandidate.name}
@@ -620,7 +615,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                       {currentPosition?.title}
                     </p>
                     <p className="text-[14px] font-semibold text-[var(--sv-text-secondary)]">
-                      Tap a candidate card above
+                      {t("tapCandidateAbove")}
                     </p>
                   </div>
                 )}
@@ -632,8 +627,8 @@ const VoterDashboard = ({ user, onLogout }) => {
                   disabled={currentStep === 0}
                   onClick={() => goToStep(currentStep - 1)}
                 >
-                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-                  Back
+                  <ChevronLeft className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
+                  {t("back")}
                 </Button>
 
                 {isLastStep ? (
@@ -642,16 +637,16 @@ const VoterDashboard = ({ user, onLogout }) => {
                     disabled={!ballotComplete || isVoting}
                     onClick={() => setShowConfirm(true)}
                   >
-                    Review &amp; cast ballot
-                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                    {t("reviewAndCast")}
+                    <ChevronRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
                   </Button>
                 ) : (
                   <Button
                     disabled={!canAdvance}
                     onClick={() => goToStep(currentStep + 1)}
                   >
-                    Next position
-                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                    {t("nextPosition")}
+                    <ChevronRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
                   </Button>
                 )}
               </div>
@@ -662,14 +657,14 @@ const VoterDashboard = ({ user, onLogout }) => {
           <Modal
             open={showConfirm}
             onClose={() => !isVoting && setShowConfirm(false)}
-            title="Review your picks"
-            description="Check every position and candidate below. Once cast, your ballot is locked in and cannot be changed."
+            title={t("reviewYourPicks")}
+            description={t("reviewDesc")}
             size="md"
             zIndex="z-[120]"
             footer={
               <>
                 <Button variant="secondary" disabled={isVoting} onClick={() => setShowConfirm(false)}>
-                  Keep editing
+                  {t("keepEditing")}
                 </Button>
                 <Button
                   variant="success"
@@ -677,7 +672,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                   disabled={isVoting || !ballotComplete}
                   onClick={() => submitBallot()}
                 >
-                  {isVoting ? "Casting ballot..." : "Cast my ballot"}
+                  {isVoting ? t("castingBallot") : t("castMyBallot")}
                 </Button>
               </>
             }
@@ -719,7 +714,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-[var(--sv-text-secondary)] hover:bg-white/70 dark:hover:bg-white/10 transition-colors shrink-0"
                     >
                       <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      Change
+                      {t("change")}
                     </button>
                   </li>
                 );
@@ -743,18 +738,16 @@ const VoterDashboard = ({ user, onLogout }) => {
         <header className="sticky top-0 z-30 h-15 bg-[var(--sv-surface)]/95 backdrop-blur-md border-b border-[var(--sv-border)]">
           <div className="max-w-5xl mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-4">
             <div className="flex items-center gap-2.5 text-[16px] font-extrabold tracking-[-0.025em] shrink-0 whitespace-nowrap">
-              <span className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-sm">
-                <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
-              </span>
+              <BrandLogo size="sm" />
               <span>SecureVote</span>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               {sessionExpiresAt && (
                 <Badge tone={isLocked || isExpired ? "danger" : isClosingSoon ? "warning" : "cyan"}>
                   <Clock className="w-3.5 h-3.5" aria-hidden="true" />
                   <span className="font-mono text-[12px] font-bold tabular-nums">
-                    {isLocked || isExpired ? "Expired" : formatted}
+                    {isLocked || isExpired ? t("expired") : formatted}
                   </span>
                 </Badge>
               )}
@@ -763,7 +756,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                 value={language}
                 onChange={(event) => setLanguage(event.target.value)}
                 aria-label={t("language")}
-                className="h-9 text-[12.5px] w-auto pr-7 hidden sm:block"
+                className="h-9 text-[12px] sm:text-[12.5px] w-auto pr-7"
               >
                 {languages.map((item) => (
                   <option key={item.code} value={item.code}>
@@ -817,15 +810,18 @@ const VoterDashboard = ({ user, onLogout }) => {
             <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
               <div className="space-y-2.5 max-w-xl">
                 <p className="text-[12.5px] font-semibold text-indigo-100">
-                  Verified voter · Single-session ballot
+                  {t("verifiedVoterBadge")}
                 </p>
                 <h1 className="text-[28px] sm:text-[36px] font-extrabold tracking-[-0.03em] leading-tight">
                   {t("welcome")}, {user?.name}!
                 </h1>
                 <p className="text-[14.5px] sm:text-[15.5px] text-indigo-50/95 leading-relaxed">
                   {pendingPositions.length > 0
-                    ? `You have ${pendingPositions.length} open ${pendingPositions.length === 1 ? "position" : "positions"} ready for your vote. Step into the booth, pick your favorites, and make it count!`
-                    : "You've completed all open ballots for this cycle. Thank you for participating!"}
+                    ? t("openPositionsReady", {
+                        count: pendingPositions.length,
+                        positionsWord: pendingPositions.length === 1 ? t("positionSingular") : t("positionPlural"),
+                      })
+                    : t("allBallotsCompleted")}
                 </p>
               </div>
 
@@ -839,11 +835,11 @@ const VoterDashboard = ({ user, onLogout }) => {
                   className="h-12 px-6 rounded-[14px] bg-white text-indigo-700 text-[14.5px] font-bold hover:bg-indigo-50 transition-colors inline-flex items-center justify-center gap-2 shrink-0 shadow-lg disabled:opacity-60 cursor-pointer whitespace-nowrap"
                 >
                   {ballotComplete
-                    ? "Review & cast ballot"
+                    ? t("reviewAndCast")
                     : selectedCount > 0
-                      ? "Continue my ballot"
-                      : "Enter voting booth"}
-                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                      ? t("continueMyBallot")
+                      : t("enterVotingBooth")}
+                  <ChevronRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
                 </motion.button>
               )}
             </div>
@@ -851,9 +847,9 @@ const VoterDashboard = ({ user, onLogout }) => {
             {pendingPositions.length > 0 && selectedCount > 0 && (
               <div className="relative z-10 mt-6 pt-5 border-t border-white/20 space-y-2">
                 <div className="flex items-center justify-between text-[12.5px] font-semibold text-indigo-50 tabular-nums">
-                  <span>{getEncouragement(selectedCount, pendingPositions.length)}</span>
+                  <span>{getEncouragement(selectedCount, pendingPositions.length, t)}</span>
                   <span>
-                    {selectedCount} of {pendingPositions.length} picked ({readyPct}%)
+                    {t("pickedOf", { selected: selectedCount, total: pendingPositions.length, pct: readyPct })}
                   </span>
                 </div>
                 <div className="h-2 rounded-full bg-white/20 overflow-hidden">
@@ -871,25 +867,25 @@ const VoterDashboard = ({ user, onLogout }) => {
           {/* Summary KPIs */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <StatCard
-              label="Open elections"
+              label={t("openElections")}
               value={pendingPositions.length}
               tone={pendingPositions.length > 0 ? "indigo" : "success"}
               icon={Vote}
-              hint={pendingPositions.length > 0 ? "Ready for your vote" : "All caught up"}
+              hint={pendingPositions.length > 0 ? t("readyForVote") : t("allCaughtUp")}
             />
             <StatCard
-              label="Votes cast"
+              label={t("votesCast")}
               value={completedCount}
               tone="success"
               icon={CheckCircle2}
-              hint="Recorded this cycle"
+              hint={t("recordedThisCycle")}
             />
             <StatCard
-              label="Ballot positions"
+              label={t("ballotPositions")}
               value={positions.length}
               tone={isClosingSoon ? "warning" : "cyan"}
               icon={CalendarClock}
-              hint={isClosingSoon ? "Closing soon — finish up" : "Eligible races"}
+              hint={isClosingSoon ? t("closingSoonHint") : t("eligibleRaces")}
             />
           </div>
 
@@ -901,7 +897,7 @@ const VoterDashboard = ({ user, onLogout }) => {
               </h2>
               {selectedCount > 0 && pendingPositions.length > 0 && (
                 <span className="text-[13px] font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
-                  {selectedCount} of {pendingPositions.length} selected
+                  {t("selectedOf", { selected: selectedCount, total: pendingPositions.length })}
                 </span>
               )}
             </div>
@@ -915,15 +911,15 @@ const VoterDashboard = ({ user, onLogout }) => {
             ) : loadError ? (
               <EmptyState
                 icon={AlertCircle}
-                title="Unable to load active positions"
+                title={t("unableToLoadPositions")}
                 description={loadError}
-                action={<Button variant="secondary" onClick={loadPositions}>Retry</Button>}
+                action={<Button variant="secondary" onClick={loadPositions}>{t("retry")}</Button>}
               />
             ) : positions.length === 0 ? (
               <EmptyState
                 icon={Vote}
-                title="No active elections right now"
-                description="Check back once new polls open — your verified account will be ready."
+                title={t("noActiveElectionsTitle")}
+                description={t("noActiveElectionsDesc")}
               />
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -959,10 +955,10 @@ const VoterDashboard = ({ user, onLogout }) => {
                               }`}
                             >
                               {position.hasVoted
-                                ? "Voted"
+                                ? t("voted")
                                 : isClosingSoon
-                                  ? "Closing soon"
-                                  : "Open now"}
+                                  ? t("closingSoon")
+                                  : t("openNow")}
                             </span>
                           </div>
 
@@ -973,7 +969,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                           <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-[var(--sv-text-muted)] tabular-nums pt-0.5">
                             <span className="inline-flex items-center gap-1">
                               <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                              {(position.candidates || []).length} candidates
+                              {t("candidatesCount", { count: (position.candidates || []).length })}
                             </span>
                             {position.electionTitle && (
                               <>
@@ -992,7 +988,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                                 colorIndex={idx}
                               />
                               <div className="min-w-0">
-                                <p className={`text-[11px] font-bold ${palette.softText}`}>Your current pick</p>
+                                <p className={`text-[11px] font-bold ${palette.softText}`}>{t("yourCurrentPick")}</p>
                                 <p className="text-[13.5px] font-bold text-[var(--sv-text)] truncate">{chosen.name}</p>
                               </div>
                             </div>
@@ -1003,12 +999,12 @@ const VoterDashboard = ({ user, onLogout }) => {
                           {position.hasVoted ? (
                             <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-emerald-600 dark:text-emerald-400">
                               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                              Submitted
+                              {t("submitted")}
                             </span>
                           ) : (
                             <>
                               <span className="text-[12px] font-medium text-[var(--sv-text-muted)]">
-                                {chosen ? "Tap to swap your pick" : "Step in & pick"}
+                                {chosen ? t("tapToSwapPick") : t("stepInAndPick")}
                               </span>
                               <Button
                                 size="sm"
@@ -1016,8 +1012,8 @@ const VoterDashboard = ({ user, onLogout }) => {
                                 disabled={sessionLocked || isExpired}
                                 onClick={() => openBallot(Math.max(pendingIndex, 0))}
                               >
-                                {chosen ? "Change pick" : "Choose candidate"}
-                                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                {chosen ? t("changePick") : t("chooseCandidate")}
+                                <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" aria-hidden="true" />
                               </Button>
                             </>
                           )}
@@ -1032,7 +1028,7 @@ const VoterDashboard = ({ user, onLogout }) => {
 
           <div className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--sv-text-muted)]">
             <Lock className="w-3.5 h-3.5 shrink-0 text-indigo-500" aria-hidden="true" />
-            <span>Partial ballots cannot be submitted. Your access code retires automatically once your full ballot is cast.</span>
+            <span>{t("privacyNote")}</span>
           </div>
         </main>
       </div>

@@ -12,6 +12,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Button } from "../components/ui";
+import BrandLogo from "../components/BrandLogo";
 
 const features = [
   {
@@ -84,9 +85,7 @@ const SecureVoteLandingPage = ({ onGetStarted }) => {
             href="/"
             className="flex items-center gap-2.5 text-[17px] font-extrabold tracking-[-0.03em] text-[var(--sv-text)] whitespace-nowrap shrink-0"
           >
-            <span className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0 shadow-[0_6px_16px_-6px_rgba(79,70,229,0.65)]">
-              <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
-            </span>
+            <BrandLogo size="sm" />
             SecureVote
           </a>
 

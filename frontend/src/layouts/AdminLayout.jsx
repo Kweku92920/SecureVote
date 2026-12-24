@@ -2,21 +2,23 @@ import React, { useState, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import Header from "../components/Header";
+import { useLanguage } from "../context/LanguageContext";
 
-const titleByPath = {
-  "/admin": "Dashboard",
-  "/admin/elections": "Elections",
-  "/admin/candidates": "Candidates",
-  "/admin/voters": "Voters",
-  "/admin/cards": "Voter Cards",
-  "/admin/results": "Live Results",
-  "/admin/audit-logs": "Audit Logs",
-  "/admin/settings": "Settings",
+const titleKeyByPath = {
+  "/admin": "dashboard",
+  "/admin/elections": "elections",
+  "/admin/candidates": "candidates",
+  "/admin/voters": "voters",
+  "/admin/cards": "voterCards",
+  "/admin/results": "liveResults",
+  "/admin/audit-logs": "auditLogs",
+  "/admin/settings": "settings",
 };
 
 const AdminLayout = ({ children, onLogout, user }) => {
   const location = useLocation();
-  const title = titleByPath[location.pathname] || "Dashboard";
+  const { t } = useLanguage();
+  const title = t(titleKeyByPath[location.pathname] || "dashboard");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 

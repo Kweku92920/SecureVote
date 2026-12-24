@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Menu, ChevronRight, ChevronDown, LogOut, Sun, Moon } from "lucide-react";
+import { Menu, ChevronRight, ChevronDown, LogOut, Sun, Moon, Globe } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 import { useTheme } from "../context/ThemeContext";
 
 const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed = false }) => {
   const [profileOpen, setProfileOpen] = useState(false);
   const menuRef = useRef(null);
-  const { t } = useLanguage();
+  const { language, setLanguage, languages, t } = useLanguage();
   const { isDark, toggleTheme } = useTheme();
 
   useEffect(() => {
@@ -54,24 +54,40 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
 
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13.5px] min-w-0">
           <span className="text-[var(--sv-text-muted)] font-semibold hidden sm:inline whitespace-nowrap">
-            Admin
+            {t("admin")}
           </span>
           <ChevronRight className="w-3.5 h-3.5 text-[var(--sv-text-muted)] hidden sm:inline shrink-0" aria-hidden="true" />
           <span className="font-bold text-[var(--sv-text)] truncate">{title}</span>
         </nav>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1">
+          <Globe className="w-3.5 h-3.5 text-[var(--sv-text-muted)] hidden sm:block" aria-hidden="true" />
+          <select
+            aria-label={t("language")}
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            className="h-8.5 rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] px-2 text-[12px] font-semibold text-[var(--sv-text)] focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+          >
+            {languages.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <button
           type="button"
           onClick={toggleTheme}
-          aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+          aria-label={isDark ? t("lightMode") : t("darkMode")}
           className="h-9 w-9 rounded-[10px] flex items-center justify-center text-[var(--sv-text-muted)] hover:text-[var(--sv-indigo)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
         >
           {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
 
-        <div className="w-px h-5 bg-[var(--sv-border)] mx-1" aria-hidden="true" />
+        <div className="w-px h-5 bg-[var(--sv-border)] mx-0.5 sm:mx-1" aria-hidden="true" />
 
         <div className="relative" ref={menuRef}>
           <button

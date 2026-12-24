@@ -10,8 +10,10 @@ const COLLECTIONS = {
   setting: "Setting",
 };
 
-const getDatabaseUrl = () =>
-  String(process.env.DATABASE_URL || process.env.MONGODB_URI || "").trim();
+const getDatabaseUrl = () => {
+  const raw = String(process.env.DATABASE_URL || process.env.MONGODB_URI || "").trim();
+  return raw.replace(/^["']|["']$/g, "").trim();
+};
 
 export const isDatabaseConfigured = () => Boolean(getDatabaseUrl());
 
