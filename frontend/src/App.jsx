@@ -18,59 +18,53 @@ import AdminLayout from "./layouts/AdminLayout";
 import { ConfirmProvider } from "./context/ConfirmContext";
 import { LanguageProvider } from "./context/LanguageContext";
 import { ThemeProvider } from "./context/ThemeContext";
-import {
-  getAuthToken,
-  logoutSession,
-  releaseSessionKeepalive,
-  setAuthToken,
-  setUnauthorizedHandler,
-} from "./lib/api";
+import { getAuthToken, setAuthToken, setUnauthorizedHandler } from "./lib/api";
 import { getRoleHomePath, hasPermission } from "./lib/permissions";
 
+const storedUser = () => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem("securevote_user"));
+    // Admin sessions require an in-memory Bearer token and must re-authenticate after a full reload.
+    if (parsed?.role === "admin" && !getAuthToken()) {
+      localStorage.removeItem("securevote_user");
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
 const AppRoutes = () => {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(storedUser);
   const navigate = useNavigate();
 
   useEffect(() => {
-    // Purge any legacy client-side stored user objects so sessions remain strictly in memory.
-    try {
+    if (user?.role === "voter") {
+      localStorage.setItem("securevote_user", JSON.stringify(user));
+    } else if (!user) {
       localStorage.removeItem("securevote_user");
-    } catch {
-      // ignore storage errors
+    } else if (user?.role === "admin") {
+      // Keep admin session exclusively in memory rather than localStorage.
+      localStorage.removeItem("securevote_user");
     }
-  }, []);
-
-  useEffect(() => {
-    if (!user) return undefined;
-    const handlePageHide = (event) => {
-      if (!event.persisted) {
-        releaseSessionKeepalive();
-      }
-    };
-    window.addEventListener("pagehide", handlePageHide);
-    return () => window.removeEventListener("pagehide", handlePageHide);
   }, [user]);
 
-  const handleVoterLogout = useCallback(async () => {
-    await logoutSession();
+  const handleVoterLogout = useCallback(() => {
+    setAuthToken(null);
     setUser(null);
     navigate("/login/voter");
   }, [navigate]);
 
-  const handleAdminLogout = useCallback(async () => {
-    await logoutSession();
+  const handleAdminLogout = useCallback(() => {
+    setAuthToken(null);
     setUser(null);
     navigate("/login/admin");
   }, [navigate]);
 
   useEffect(() => {
-    setUnauthorizedHandler((code) => {
+    setUnauthorizedHandler(() => {
       setAuthToken(null);
-      if (code === "VOTER_AUTH_REQUIRED") {
-        setUser((current) => (current?.role === "voter" ? null : current));
-        navigate("/login/voter");
-        return;
-      }
       setUser((current) => (current?.role === "admin" ? null : current));
       navigate("/login/admin");
     });
@@ -102,7 +96,7 @@ const AppRoutes = () => {
   };
 
   const requireVoter = (element) =>
-    user?.role === "voter" && getAuthToken() ? element : <Navigate to="/login/voter" replace />;
+    user?.role === "voter" ? element : <Navigate to="/login/voter" replace />;
 
   return (
     <>

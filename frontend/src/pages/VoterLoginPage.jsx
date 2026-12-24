@@ -12,7 +12,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { languages, useLanguage } from "../context/LanguageContext";
-import { api, setAuthToken } from "../lib/api";
+import { api } from "../lib/api";
 import { Button, FieldError, Input, Label, Select } from "../components/ui";
 import BrandLogo from "../components/BrandLogo";
 
@@ -40,7 +40,6 @@ const VoterLoginPage = ({ onLogin }) => {
     setIsSubmitting(true);
     try {
       const response = await api.post("/auth/voter", { secretCode: secretCode.trim() });
-      setAuthToken(response.token);
       onLogin(response.user);
       toast.success(t("welcomeBallotReady"));
       navigate("/voter");
