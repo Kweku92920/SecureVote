@@ -445,6 +445,9 @@ app.post("/api/admins", requirePermission("admins:manage"), asyncHandler(async (
   if (!VALID_ROLES.includes(role)) {
     return res.status(400).json({ message: "Invalid admin role." });
   }
+  if (req.adminUser.roleType !== ROLES.SUPER_ADMIN) {
+    return res.status(403).json({ message: "Only a Super Admin can create administrator accounts." });
+  }
   if (!password.trim() || password.length < 8) {
     return res.status(400).json({ message: "Password is required (minimum 8 characters)." });
   }
@@ -486,6 +489,16 @@ app.patch("/api/admins/:id", requirePermission("admins:manage"), asyncHandler(as
   if (!VALID_ROLES.includes(role)) {
     return res.status(400).json({ message: "Invalid admin role." });
   }
+  if (req.adminUser.roleType !== ROLES.SUPER_ADMIN) {
+    if (role === ROLES.SUPER_ADMIN || existing.role === ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        message: "Only a Super Admin can assign or modify the Super Admin role.",
+      });
+    }
+    return res.status(403).json({
+      message: "Only a Super Admin can update administrator accounts.",
+    });
+  }
   if (password.trim() && password.trim().length < 8) {
     return res.status(400).json({ message: "Password must be at least 8 characters." });
   }
@@ -513,8 +526,14 @@ app.patch("/api/admins/:id", requirePermission("admins:manage"), asyncHandler(as
 }));
 
 app.delete("/api/admins/:id", requirePermission("admins:manage"), asyncHandler(async (req, res) => {
+  if (req.adminUser.roleType !== ROLES.SUPER_ADMIN) {
+    return res.status(403).json({ message: "Only a Super Admin can delete administrator accounts." });
+  }
   const admin = await prisma.admin.findUnique({ where: { id: req.params.id } });
   if (!admin) return res.status(404).json({ message: "Admin not found." });
+  if (admin.role === ROLES.SUPER_ADMIN && req.adminUser.roleType !== ROLES.SUPER_ADMIN) {
+    return res.status(403).json({ message: "An Admin cannot delete a Super Admin account." });
+  }
   if (req.adminUser.id && req.adminUser.id === admin.id) {
     return res.status(400).json({ message: "You cannot delete the account you are currently signed in with." });
   }

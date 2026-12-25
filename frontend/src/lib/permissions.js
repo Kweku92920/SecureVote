@@ -47,15 +47,3 @@ export const getRoleTone = (roleType) => {
   if (roleType === ROLES.ADMIN) return "info";
   return "neutral";
 };
-
-export const PERMISSION_MATRIX = [
-  { label: "Command Center & Overview", superAdmin: true, admin: true, viewer: false },
-  { label: "Live Results & Broadcast Mode", superAdmin: true, admin: true, viewer: true },
-  { label: "Create, edit & control elections", superAdmin: true, admin: true, viewer: false },
-  { label: "Add, edit & import candidates", superAdmin: true, admin: true, viewer: false },
-  { label: "Add, edit, import voters & voter cards", superAdmin: true, admin: true, viewer: false },
-  { label: "Permanently delete elections, candidates & voters", superAdmin: true, admin: false, viewer: false },
-  { label: "View Audit Logs & login history", superAdmin: true, admin: false, viewer: false },
-  { label: "System Settings & administrator accounts", superAdmin: true, admin: false, viewer: false },
-  { label: "Reset all elections & purge logs", superAdmin: true, admin: false, viewer: false },
-];
