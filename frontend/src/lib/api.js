@@ -13,7 +13,7 @@ export const setUnauthorizedHandler = (handler) => {
   unauthorizedHandler = typeof handler === "function" ? handler : null;
 };
 
-const parseResponse = async (response) => {
+const parseResponse = async (response, { skipAuthRedirect = false, requestToken = null } = {}) => {
   const text = await response.text();
   let data = null;
 
@@ -33,7 +33,14 @@ const parseResponse = async (response) => {
   }
 
   if (!response.ok) {
-    if (response.status === 401 && data?.code === "AUTH_REQUIRED" && unauthorizedHandler) {
+    const tokenChangedSinceRequest = requestToken !== memoryAuthToken;
+    if (
+      response.status === 401 &&
+      data?.code === "AUTH_REQUIRED" &&
+      !skipAuthRedirect &&
+      !tokenChangedSinceRequest &&
+      unauthorizedHandler
+    ) {
       unauthorizedHandler();
     }
     throw new Error(data?.message || "Request failed. Please try again.");
@@ -44,30 +51,34 @@ const parseResponse = async (response) => {
 
 export const api = {
   request(path, options = {}) {
-    const authHeader = memoryAuthToken ? { Authorization: `Bearer ${memoryAuthToken}` } : {};
+    const { skipAuthRedirect = false, headers = {}, ...fetchOptions } = options;
+    const requestToken = memoryAuthToken;
+    const authHeader = requestToken ? { Authorization: `Bearer ${requestToken}` } : {};
     return fetch(`${API_URL}${path}`, {
-      ...options,
+      credentials: "include",
+      ...fetchOptions,
       headers: {
         "Content-Type": "application/json",
+        "X-Requested-With": "SecureVote",
         ...authHeader,
-        ...(options.headers || {}),
+        ...headers,
       },
-    }).then(parseResponse);
+    }).then((response) => parseResponse(response, { skipAuthRedirect, requestToken }));
   },
-  get(path) {
-    return this.request(path);
+  get(path, options = {}) {
+    return this.request(path, options);
   },
-  post(path, body) {
-    return this.request(path, { method: "POST", body: JSON.stringify(body) });
+  post(path, body, options = {}) {
+    return this.request(path, { method: "POST", body: JSON.stringify(body), ...options });
   },
-  patch(path, body) {
-    return this.request(path, { method: "PATCH", body: JSON.stringify(body) });
+  patch(path, body, options = {}) {
+    return this.request(path, { method: "PATCH", body: JSON.stringify(body), ...options });
   },
-  put(path, body) {
-    return this.request(path, { method: "PUT", body: JSON.stringify(body) });
+  put(path, body, options = {}) {
+    return this.request(path, { method: "PUT", body: JSON.stringify(body), ...options });
   },
-  delete(path) {
-    return this.request(path, { method: "DELETE" });
+  delete(path, options = {}) {
+    return this.request(path, { method: "DELETE", ...options });
   },
 };
 
@@ -78,3 +89,4 @@ export const formatDateRange = (startTime, endTime) => {
   };
   return `${format(startTime)} - ${format(endTime)}`;
 };
+

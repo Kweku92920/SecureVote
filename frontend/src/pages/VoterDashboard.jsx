@@ -305,13 +305,13 @@ const VoterDashboard = ({ user, onLogout }) => {
   if (voteSummary) {
     return (
       <MotionConfig reducedMotion="user">
-        <div className="min-h-screen sv-hero-mesh text-[var(--sv-text)] flex flex-col">
+        <div className="min-h-[100dvh] sv-hero-mesh text-[var(--sv-text)] flex flex-col">
           <ConfettiBurst active count={56} />
 
-          <header className="h-15 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]/90 backdrop-blur-md px-5 sm:px-8 flex items-center justify-between">
-            <div className="flex items-center gap-2.5 text-[16px] font-extrabold tracking-[-0.025em]">
+          <header className="h-15 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]/90 backdrop-blur-md px-3.5 sm:px-8 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[15px] sm:text-[16px] font-extrabold tracking-[-0.025em] min-w-0 truncate">
               <BrandLogo size="sm" />
-              SecureVote
+              <span className="truncate">SecureVote</span>
             </div>
             <Badge tone="success">
               <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -449,11 +449,11 @@ const VoterDashboard = ({ user, onLogout }) => {
 
     return (
       <MotionConfig reducedMotion="user">
-        <div className="min-h-screen bg-[var(--sv-bg)] text-[var(--sv-text)] flex flex-col">
+        <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] flex flex-col">
           {/* Mini celebration burst when a candidate is tapped */}
           {pickBurstKey > 0 && <ConfettiBurst key={pickBurstKey} active count={18} />}
 
-          <header className="sticky top-0 z-30 h-15 bg-[var(--sv-surface)]/95 backdrop-blur-md border-b border-[var(--sv-border)] px-4 sm:px-8 flex items-center justify-between gap-4">
+          <header className="sticky top-0 z-30 h-15 bg-[var(--sv-surface)]/95 backdrop-blur-md border-b border-[var(--sv-border)] px-3 sm:px-8 flex items-center justify-between gap-2 sm:gap-4">
             <button
               type="button"
               onClick={() => setBallotOpen(false)}
@@ -491,7 +491,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                 </span>
               </div>
 
-              <div className="flex items-center gap-2" role="tablist" aria-label="Ballot positions">
+              <div className="flex items-center gap-2 overflow-x-auto pb-0.5" role="tablist" aria-label="Ballot positions">
                 {pendingPositions.map((position, index) => {
                   const answeredCandidate = (position.candidates || []).find(
                     (c) => c.id === selectedCandidates[position.positionId]
@@ -505,7 +505,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                       role="tab"
                       aria-selected={active}
                       onClick={() => goToStep(index)}
-                      className={`group flex-1 min-w-0 flex flex-col gap-1.5 text-left transition-opacity ${
+                      className={`group flex-1 min-w-[28px] sm:min-w-0 flex flex-col gap-1.5 text-left transition-opacity ${
                         active ? "opacity-100" : "opacity-75 hover:opacity-100"
                       }`}
                     >
@@ -534,7 +534,7 @@ const VoterDashboard = ({ user, onLogout }) => {
           </div>
 
           {/* Animated Candidate Deck */}
-          <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-8 py-8 pb-32 overflow-x-clip">
+          <main className="flex-1 max-w-4xl w-full mx-auto px-3.5 sm:px-8 py-6 sm:py-8 pb-28 sm:pb-32 overflow-x-clip">
             <AnimatePresence mode="wait" custom={stepDirection}>
               {currentPosition && (
                 <motion.section
@@ -590,7 +590,7 @@ const VoterDashboard = ({ user, onLogout }) => {
 
           {/* Sticky Bottom Selection Summary Bar */}
           <footer className="fixed bottom-0 inset-x-0 z-30 bg-[var(--sv-surface)]/95 backdrop-blur-md border-t border-[var(--sv-border)] shadow-[0_-8px_28px_-14px_rgba(15,23,42,0.16)]">
-            <div className="max-w-4xl mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between gap-3">
+            <div className="max-w-4xl mx-auto px-3.5 sm:px-8 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:py-3.5 flex items-center justify-between gap-3">
               <div className="min-w-0 text-left hidden sm:flex items-center gap-3">
                 {chosenCandidate ? (
                   <>
@@ -733,20 +733,20 @@ const VoterDashboard = ({ user, onLogout }) => {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen bg-[var(--sv-bg)] text-[var(--sv-text)] flex flex-col">
+      <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] flex flex-col">
         {/* Voter-Only Header */}
         <header className="sticky top-0 z-30 h-15 bg-[var(--sv-surface)]/95 backdrop-blur-md border-b border-[var(--sv-border)]">
-          <div className="max-w-5xl mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5 text-[16px] font-extrabold tracking-[-0.025em] shrink-0 whitespace-nowrap">
+          <div className="max-w-5xl mx-auto h-full px-3 sm:px-8 flex items-center justify-between gap-2 sm:gap-4">
+            <div className="flex items-center gap-2 text-[16px] font-extrabold tracking-[-0.025em] shrink-0 whitespace-nowrap">
               <BrandLogo size="sm" />
-              <span>SecureVote</span>
+              <span className="hidden sm:inline">SecureVote</span>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
               {sessionExpiresAt && (
                 <Badge tone={isLocked || isExpired ? "danger" : isClosingSoon ? "warning" : "cyan"}>
                   <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="font-mono text-[12px] font-bold tabular-nums">
+                  <span className="font-mono text-[11.5px] sm:text-[12px] font-bold tabular-nums">
                     {isLocked || isExpired ? t("expired") : formatted}
                   </span>
                 </Badge>
@@ -756,7 +756,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                 value={language}
                 onChange={(event) => setLanguage(event.target.value)}
                 aria-label={t("language")}
-                className="h-9 text-[12px] sm:text-[12.5px] w-auto pr-7"
+                className="h-9 text-[12px] sm:text-[12.5px] w-auto max-w-[92px] sm:max-w-none pr-6 sm:pr-7"
               >
                 {languages.map((item) => (
                   <option key={item.code} value={item.code}>
@@ -770,7 +770,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                   type="button"
                   onClick={() => setProfileOpen((v) => !v)}
                   aria-expanded={profileOpen}
-                  className="flex items-center gap-2 h-9 px-2.5 rounded-full hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                  className="flex items-center gap-2 h-9 px-1.5 sm:px-2.5 rounded-full hover:bg-[var(--sv-surface-subtle)] transition-colors"
                 >
                   <span className="w-7 h-7 rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center text-[11.5px] font-bold shadow-sm">
                     {(user?.name || "V").charAt(0).toUpperCase()}
@@ -782,7 +782,7 @@ const VoterDashboard = ({ user, onLogout }) => {
 
                 {profileOpen && (
                   <div
-                    className="absolute right-0 mt-2 w-56 bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] overflow-hidden z-40 sv-animate-modal"
+                    className="absolute right-0 mt-2 w-56 max-w-[calc(100vw-1.5rem)] bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] overflow-hidden z-40 sv-animate-modal"
                     style={{ boxShadow: "var(--sv-shadow-popover)" }}
                   >
                     <div className="px-4 py-3 border-b border-[var(--sv-border)] text-left">

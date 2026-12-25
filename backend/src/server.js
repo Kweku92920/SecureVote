@@ -12,11 +12,17 @@ import { submitFullBallot, getActivePositions } from "./ballotService.js";
 import { buildPodiumResults } from "./podiumService.js";
 import { asyncHandler, generateVoterCode, normalizeStatus, toElectionSummary } from "./utils.js";
 import {
+  SESSION_COOKIE_NAME,
+  buildClearSessionCookie,
+  buildSessionCookie,
+  createAdminSession,
+  findActiveAdminSession,
   hashPassword,
-  verifyPassword,
+  parseCookieHeader,
+  revokeAdminSession,
+  revokeAllSessionsForAdmin,
   sanitizeAdmin,
-  signSessionToken,
-  verifySessionToken,
+  verifyPassword,
 } from "./authService.js";
 import { ROLES, VALID_ROLES, hasPermission, normalizeRole } from "./permissions.js";
 import { cached, cacheDelByPrefix } from "./cacheService.js";
@@ -38,10 +44,61 @@ const frontendDist = path.resolve(__dirname, "../../frontend/dist");
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
-const allowedOrigin = process.env.CLIENT_URL || true;
+app.set("trust proxy", 1);
+
+const configuredOrigins = String(process.env.CLIENT_URL || "")
+  .split(",")
+  .map((s) => s.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+if (process.env.VERCEL_URL) {
+  configuredOrigins.push(`https://${String(process.env.VERCEL_URL).trim().replace(/\/+$/, "")}`);
+}
+
+const getRequestHosts = (req) => {
+  const hosts = new Set();
+  for (const raw of [req.headers["x-forwarded-host"], req.headers.host]) {
+    if (!raw) continue;
+    for (const part of String(raw).split(",")) {
+      const cleaned = part.trim().toLowerCase();
+      if (cleaned) hosts.add(cleaned);
+    }
+  }
+  return hosts;
+};
+
+const isOriginAllowedForRequest = (origin, req) => {
+  if (!origin) return true;
+  const normalized = String(origin).trim().replace(/\/+$/, "");
+  if (configuredOrigins.includes(normalized)) return true;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const hosts = getRequestHosts(req);
+    return hosts.has(parsed.host.toLowerCase());
+  } catch {
+    return false;
+  }
+};
 
 app.use(compression());
-app.use(cors({ origin: allowedOrigin, credentials: true }));
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  cors({
+    origin: (reqOrigin, callback) => {
+      if (!reqOrigin || isOriginAllowedForRequest(reqOrigin, req)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+    credentials: true,
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  })(req, res, (err) => {
+    if (err) return next(err);
+    if (origin) res.setHeader("Vary", "Origin");
+    return next();
+  });
+});
 app.use(express.json({ limit: "2mb" }));
 if (process.env.NODE_ENV !== "production") {
   app.use(morgan("dev"));
@@ -93,47 +150,86 @@ const getEnvAdmin = () => {
   return { username, password };
 };
 
-const extractBearerToken = (req) => {
+const extractAuthCredentials = (req) => {
   const header = String(req.headers.authorization || "");
-  if (!header.startsWith("Bearer ")) return null;
-  return header.slice(7).trim() || null;
+  if (header.startsWith("Bearer ")) {
+    const token = header.slice(7).trim();
+    if (token) return { token, source: "bearer" };
+  }
+  const cookieToken = parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
+  if (cookieToken) return { token: cookieToken, source: "cookie" };
+  return { token: null, source: null };
+};
+
+const isStateChangingMethod = (method) => {
+  const upper = String(method || "").toUpperCase();
+  return upper === "POST" || upper === "PUT" || upper === "PATCH" || upper === "DELETE";
+};
+
+const passesCsrfCheck = (req) => {
+  const customHeader = String(req.headers["x-requested-with"] || "").trim();
+  if (customHeader === "SecureVote") return true;
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  return isOriginAllowedForRequest(origin, req);
 };
 
 const resolveAdminSession = async (req) => {
-  const token = extractBearerToken(req);
-  if (!token) return null;
-  const payload = verifySessionToken(token);
-  if (!payload) return null;
+  const { token, source } = extractAuthCredentials(req);
+  if (!token) return { admin: null, csrfFailed: false };
 
-  if (payload.isEnvAdmin) {
+  if (source === "cookie" && isStateChangingMethod(req.method) && !passesCsrfCheck(req)) {
+    return { admin: null, csrfFailed: true };
+  }
+
+  const session = await findActiveAdminSession(prisma, token);
+  if (!session) return { admin: null, csrfFailed: false };
+
+  if (session.isEnvAdmin) {
     const envAdmin = getEnvAdmin();
-    if (!envAdmin || !safeCompare(payload.username, envAdmin.username)) {
-      return null;
+    if (!envAdmin || !safeCompare(session.username, envAdmin.username)) {
+      await revokeAdminSession(prisma, token);
+      return { admin: null, csrfFailed: false };
     }
     return {
-      id: null,
-      username: envAdmin.username,
-      name: "Election Administrator",
-      roleType: ROLES.SUPER_ADMIN,
-      isEnvAdmin: true,
+      admin: {
+        id: null,
+        username: envAdmin.username,
+        name: "Election Administrator",
+        roleType: ROLES.SUPER_ADMIN,
+        isEnvAdmin: true,
+      },
+      csrfFailed: false,
     };
   }
 
-  if (!payload.sub) return null;
-  const dbAdmin = await prisma.admin.findUnique({ where: { id: payload.sub } });
-  if (!dbAdmin) return null;
+  if (!session.adminId) return { admin: null, csrfFailed: false };
+  const dbAdmin = await prisma.admin.findUnique({ where: { id: session.adminId } });
+  if (!dbAdmin) {
+    await revokeAdminSession(prisma, token);
+    return { admin: null, csrfFailed: false };
+  }
   return {
-    id: dbAdmin.id,
-    username: dbAdmin.username,
-    name: dbAdmin.name,
-    roleType: normalizeRole(dbAdmin.role),
-    isEnvAdmin: false,
+    admin: {
+      id: dbAdmin.id,
+      username: dbAdmin.username,
+      name: dbAdmin.name,
+      roleType: normalizeRole(dbAdmin.role),
+      isEnvAdmin: false,
+    },
+    csrfFailed: false,
   };
 };
 
 const requirePermission = (permission) =>
   asyncHandler(async (req, res, next) => {
-    const admin = await resolveAdminSession(req);
+    const { admin, csrfFailed } = await resolveAdminSession(req);
+    if (csrfFailed) {
+      return res.status(403).json({
+        message: "Request origin could not be verified. Please refresh and try again.",
+        code: "CSRF_REJECTED",
+      });
+    }
     if (!admin) {
       return res.status(401).json({
         message: "Your administrator session has expired. Please sign in again.",
@@ -306,8 +402,10 @@ app.post("/api/auth/admin/setup", asyncHandler(async (req, res) => {
     username: admin.username,
     name: admin.name,
     roleType: ROLES.SUPER_ADMIN,
+    isEnvAdmin: false,
   };
-  const token = signSessionToken({ ...user, isEnvAdmin: false });
+  const { token } = await createAdminSession(prisma, user);
+  res.setHeader("Set-Cookie", buildSessionCookie(req, token));
   res.status(201).json({ user, token });
 }));
 
@@ -329,8 +427,10 @@ app.post("/api/auth/admin", asyncHandler(async (req, res) => {
       name: dbAdmin.name,
       roleType,
       id: dbAdmin.id,
+      isEnvAdmin: false,
     };
-    const token = signSessionToken({ ...user, isEnvAdmin: false });
+    const { token } = await createAdminSession(prisma, user);
+    res.setHeader("Set-Cookie", buildSessionCookie(req, token));
     return res.json({ user, token });
   }
 
@@ -340,20 +440,40 @@ app.post("/api/auth/admin", asyncHandler(async (req, res) => {
     await logAudit("Admin login", `Administrator ${username} signed in as Super Admin`);
     const user = {
       role: "admin",
+      id: null,
       username,
       name: "Election Administrator",
       roleType: ROLES.SUPER_ADMIN,
       isEnvAdmin: true,
     };
-    const token = signSessionToken({ id: null, username, name: user.name, roleType: ROLES.SUPER_ADMIN, isEnvAdmin: true });
+    const { token } = await createAdminSession(prisma, user);
+    res.setHeader("Set-Cookie", buildSessionCookie(req, token));
     return res.json({ user, token });
   }
 
   return res.status(401).json({ message: "Invalid administrator credentials." });
 }));
 
+app.post("/api/auth/admin/logout", asyncHandler(async (req, res) => {
+  const header = String(req.headers.authorization || "");
+  const bearerToken = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
+  const cookieToken = parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
+  if (cookieToken && !bearerToken && !passesCsrfCheck(req)) {
+    return res.status(403).json({
+      message: "Request origin could not be verified.",
+      code: "CSRF_REJECTED",
+    });
+  }
+  const tokensToRevoke = new Set([bearerToken, cookieToken].filter(Boolean));
+  for (const token of tokensToRevoke) {
+    await revokeAdminSession(prisma, token);
+  }
+  res.setHeader("Set-Cookie", buildClearSessionCookie(req));
+  res.json({ ok: true });
+}));
+
 app.get("/api/auth/admin/me", asyncHandler(async (req, res) => {
-  const admin = await resolveAdminSession(req);
+  const { admin } = await resolveAdminSession(req);
   if (!admin) {
     return res.status(401).json({ message: "Session expired.", code: "AUTH_REQUIRED" });
   }
@@ -521,6 +641,9 @@ app.patch("/api/admins/:id", requirePermission("admins:manage"), asyncHandler(as
   }
 
   const updated = await prisma.admin.update({ where: { id: req.params.id }, data });
+  if (password.trim()) {
+    await revokeAllSessionsForAdmin(prisma, req.params.id);
+  }
   await logAudit("Updated admin", `${updated.name} (${updated.username}) set to ${updated.role} by ${req.adminUser.username}`);
   res.json(sanitizeAdmin(updated));
 }));
@@ -544,6 +667,7 @@ app.delete("/api/admins/:id", requirePermission("admins:manage"), asyncHandler(a
     }
   }
   await prisma.admin.delete({ where: { id: req.params.id } });
+  await revokeAllSessionsForAdmin(prisma, req.params.id);
   await logAudit("Deleted admin", `${admin.name} (${admin.username}) removed by ${req.adminUser.username}`);
   res.status(204).end();
 }));

@@ -1,57 +1,133 @@
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
-const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
-const EPHEMERAL_SECRET = randomBytes(32).toString("hex");
-const getSessionSecret = () => String(process.env.SESSION_SECRET || "").trim() || EPHEMERAL_SECRET;
-
-const toBase64Url = (input) => Buffer.from(input).toString("base64url");
-
-const signPayload = (encodedPayload) =>
-  createHmac("sha256", getSessionSecret()).update(encodedPayload).digest("base64url");
+export const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+export const SESSION_COOKIE_NAME = "sv_admin_session";
 
 /**
- * Create a short-lived signed session token for an authenticated admin user.
+ * Hash a raw opaque session token with SHA-256 before storing or querying in MongoDB.
  */
-export const signSessionToken = ({ id = null, username, name, roleType, isEnvAdmin = false }) => {
-  const payload = {
-    sub: id,
-    username,
-    name,
-    roleType,
-    isEnvAdmin: Boolean(isEnvAdmin),
-    exp: Date.now() + SESSION_TTL_MS,
-  };
-  const encoded = toBase64Url(JSON.stringify(payload));
-  const signature = signPayload(encoded);
-  return `${encoded}.${signature}`;
+export const hashSessionToken = (token) => {
+  if (!token || typeof token !== "string") return "";
+  return createHash("sha256").update(token).digest("hex");
 };
 
 /**
- * Verify a signed session token and return its decoded payload, or null if invalid/expired.
+ * Determine whether the incoming request arrived over HTTPS (directly or via proxy).
  */
-export const verifySessionToken = (token) => {
-  if (!token || typeof token !== "string") return null;
-  const parts = token.split(".");
-  if (parts.length !== 2) return null;
-  const [encoded, signature] = parts;
-  if (!encoded || !signature) return null;
+export const isHttpsRequest = (req) => {
+  const forwardedProto = String(req?.headers?.["x-forwarded-proto"] || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  if (forwardedProto === "https") return true;
+  if (req?.secure) return true;
+  return process.env.NODE_ENV === "production";
+};
 
-  const expected = signPayload(encoded);
-  const sigBuf = Buffer.from(signature, "utf8");
-  const expBuf = Buffer.from(expected, "utf8");
-  if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+/**
+ * Parse a specific cookie value from the Cookie header without external dependencies.
+ */
+export const parseCookieHeader = (cookieHeader, name) => {
+  if (!cookieHeader || typeof cookieHeader !== "string" || !name) return null;
+  const pairs = cookieHeader.split(";");
+  for (const pair of pairs) {
+    const eqIndex = pair.indexOf("=");
+    if (eqIndex < 0) continue;
+    const key = pair.slice(0, eqIndex).trim();
+    if (key !== name) continue;
+    const rawVal = pair.slice(eqIndex + 1).trim();
+    if (!rawVal) return null;
+    try {
+      return decodeURIComponent(rawVal);
+    } catch {
+      return rawVal;
+    }
+  }
+  return null;
+};
+
+/**
+ * Build an iframe-compatible HttpOnly Set-Cookie header for the admin session.
+ * Uses SameSite=None; Secure; Partitioned over HTTPS so sessions persist across
+ * embedded preview frames and full page reloads.
+ */
+export const buildSessionCookie = (req, token, maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000)) => {
+  const secure = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
+  ];
+  if (secure) {
+    parts.push("SameSite=None", "Secure", "Partitioned");
+  } else {
+    parts.push("SameSite=Lax");
+  }
+  return parts.join("; ");
+};
+
+export const buildClearSessionCookie = (req) => buildSessionCookie(req, "", 0);
+
+/**
+ * Create a persistent, cryptographically random opaque session stored (hashed) in MongoDB.
+ */
+export const createAdminSession = async (
+  prisma,
+  { id = null, username, name, roleType, isEnvAdmin = false }
+) => {
+  const token = randomBytes(32).toString("base64url");
+  const tokenHash = hashSessionToken(token);
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+
+  await prisma.adminSession.create({
+    data: {
+      tokenHash,
+      adminId: id ? String(id) : null,
+      username: String(username || "").trim(),
+      name: String(name || "").trim(),
+      roleType: String(roleType || "").trim(),
+      isEnvAdmin: Boolean(isEnvAdmin),
+      expiresAt,
+    },
+  });
+
+  return { token, expiresAt };
+};
+
+/**
+ * Look up an active, non-expired admin session record by its raw token.
+ */
+export const findActiveAdminSession = async (prisma, token) => {
+  if (!token || typeof token !== "string" || token.length < 20) return null;
+  const tokenHash = hashSessionToken(token);
+  if (!tokenHash) return null;
+  const session = await prisma.adminSession.findUnique({ where: { tokenHash } });
+  if (!session) return null;
+  const expiresAt = session.expiresAt instanceof Date ? session.expiresAt : new Date(session.expiresAt);
+  if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+    await prisma.adminSession.deleteMany({ where: { tokenHash } }).catch(() => {});
     return null;
   }
+  return session;
+};
 
-  try {
-    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-    if (!payload || typeof payload !== "object") return null;
-    if (typeof payload.exp !== "number" || Date.now() > payload.exp) return null;
-    if (!payload.username || !payload.roleType) return null;
-    return payload;
-  } catch {
-    return null;
-  }
+/**
+ * Revoke a single admin session token from MongoDB.
+ */
+export const revokeAdminSession = async (prisma, token) => {
+  if (!token || typeof token !== "string") return;
+  const tokenHash = hashSessionToken(token);
+  if (!tokenHash) return;
+  await prisma.adminSession.deleteMany({ where: { tokenHash } }).catch(() => {});
+};
+
+/**
+ * Revoke all active sessions for a specific DB admin account (e.g., on deletion or password reset).
+ */
+export const revokeAllSessionsForAdmin = async (prisma, adminId) => {
+  if (!adminId) return;
+  await prisma.adminSession.deleteMany({ where: { adminId: String(adminId) } }).catch(() => {});
 };
 
 /**
@@ -86,3 +162,4 @@ export const sanitizeAdmin = (admin) => {
   const { password, ...safe } = admin;
   return safe;
 };
+

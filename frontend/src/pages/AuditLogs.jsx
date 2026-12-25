@@ -74,7 +74,7 @@ const AuditLogs = () => {
         <div
           role="tablist"
           aria-label="Audit log category"
-          className="inline-flex items-center gap-1.5 self-start"
+          className="inline-flex flex-wrap items-center gap-1.5 self-start max-w-full"
         >
           {tabs.map((tab) => (
             <button
@@ -94,7 +94,7 @@ const AuditLogs = () => {
           ))}
         </div>
 
-        <div className="relative flex-1 max-w-xs">
+        <div className="relative w-full sm:flex-1 sm:max-w-xs">
           <Search
             className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"

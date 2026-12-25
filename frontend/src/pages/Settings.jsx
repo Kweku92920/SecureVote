@@ -10,7 +10,7 @@ import AddAdminModal from "../components/AddAdminModal";
 import { Badge, Button, Card, PageHeader, Skeleton, getAccentPalette } from "../components/ui";
 
 const ToggleRow = ({ id, label, description, checked, onToggle }) => (
-  <div className="py-4 flex items-center justify-between gap-6">
+  <div className="py-4 flex items-center justify-between gap-4 sm:gap-6">
     <div className="min-w-0">
       <label htmlFor={id} className="block text-[14px] font-medium text-[var(--sv-text)] cursor-pointer">
         {label}
@@ -194,8 +194,8 @@ const SettingsContent = ({ user }) => {
             admins.map((admin, idx) => {
               const palette = getAccentPalette(idx);
               return (
-              <div key={admin.id} className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
+              <div key={admin.id} className="p-4 sm:px-5 sm:py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
                   <span className={`w-9 h-9 rounded-[11px] bg-gradient-to-br ${palette.avatar} text-white flex items-center justify-center text-[12.5px] font-bold shrink-0 shadow-sm`}>
                     {(admin.name || "?").charAt(0).toUpperCase()}
                   </span>
@@ -245,7 +245,7 @@ const SettingsContent = ({ user }) => {
       </Card>
 
       {/* Preferences */}
-      <Card className="px-5 py-2 divide-y divide-[var(--sv-border)]">
+      <Card className="px-4 sm:px-5 py-2 divide-y divide-[var(--sv-border)]">
         <ToggleRow
           id="pref-dark-mode"
           label="Dark mode"
@@ -278,7 +278,7 @@ const SettingsContent = ({ user }) => {
 
       {/* Danger Zone */}
       <Card className="overflow-hidden border-[var(--sv-danger-border)]">
-        <div className="px-5 py-4 border-b border-[var(--sv-danger-border)] bg-[var(--sv-danger-soft)]">
+        <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-danger-border)] bg-[var(--sv-danger-soft)]">
           <h2 className="text-[15px] font-semibold text-[var(--sv-danger-text)]">Danger zone</h2>
           <p className="text-[12.5px] text-[var(--sv-danger-text)]/80 mt-0.5">
             Irreversible actions affecting live election data and historical logs.
@@ -286,25 +286,25 @@ const SettingsContent = ({ user }) => {
         </div>
 
         <div className="divide-y divide-[var(--sv-border)]">
-          <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
+          <div className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="min-w-0">
               <p className="text-[14px] font-medium text-[var(--sv-text)]">Reset all elections</p>
               <p className="text-[13px] text-[var(--sv-text-muted)]">
                 Delete every election, candidate, and cast vote while keeping voter accounts.
               </p>
             </div>
-            <Button variant="danger" size="sm" onClick={handleResetElections}>
+            <Button variant="danger" size="sm" onClick={handleResetElections} className="self-start sm:self-auto shrink-0">
               Reset elections
             </Button>
           </div>
-          <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
+          <div className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="min-w-0">
               <p className="text-[14px] font-medium text-[var(--sv-text)]">Purge old audit logs</p>
               <p className="text-[13px] text-[var(--sv-text-muted)]">
                 Remove audit entries older than 90 days.
               </p>
             </div>
-            <Button variant="danger" size="sm" onClick={handlePurgeLogs}>
+            <Button variant="danger" size="sm" onClick={handlePurgeLogs} className="self-start sm:self-auto shrink-0">
               Purge logs
             </Button>
           </div>

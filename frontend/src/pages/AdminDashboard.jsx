@@ -227,7 +227,7 @@ const AdminDashboard = ({ user }) => {
                           </span>
                         </p>
                       </div>
-                      <span className={`text-[15px] font-extrabold tabular-nums ${palette.softText}`}>
+                      <span className={`text-[15px] font-extrabold tabular-nums shrink-0 ${palette.softText}`}>
                         <AnimatedNumber value={share} decimals={1} suffix="%" />
                       </span>
                     </div>
@@ -246,8 +246,8 @@ const AdminDashboard = ({ user }) => {
 
         {/* Turnout Ring + Quick Actions */}
         <div className="lg:col-span-4 space-y-5 flex flex-col">
-          <Card className="p-5 flex items-center justify-between gap-4 bg-gradient-to-br from-indigo-50/80 via-white to-cyan-50/70 dark:from-indigo-950/50 dark:via-[#121830] dark:to-cyan-950/30">
-            <div className="space-y-1">
+          <Card className="p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4 bg-gradient-to-br from-indigo-50/80 via-white to-cyan-50/70 dark:from-indigo-950/50 dark:via-[#121830] dark:to-cyan-950/30">
+            <div className="space-y-1 min-w-0">
               <p className="text-[12px] font-bold text-indigo-600 dark:text-indigo-400">
                 Overall turnout
               </p>
@@ -258,7 +258,7 @@ const AdminDashboard = ({ user }) => {
                 {stats.totalVotes ?? 0} votes recorded
               </p>
             </div>
-            <TurnoutRing percentage={turnoutPct} size={98} strokeWidth={9} />
+            <TurnoutRing percentage={turnoutPct} size={92} strokeWidth={9} />
           </Card>
 
           <Card className="overflow-hidden flex-1 flex flex-col">

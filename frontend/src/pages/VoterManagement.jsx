@@ -266,7 +266,7 @@ const VoterManagement = ({ user }) => {
 
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-xs">
+        <div className="relative w-full sm:flex-1 sm:max-w-xs">
           <Search
             className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
@@ -286,7 +286,7 @@ const VoterManagement = ({ user }) => {
         <div
           role="tablist"
           aria-label="Filter voters by status"
-          className="inline-flex items-center gap-1.5 self-start sm:self-auto"
+          className="inline-flex flex-wrap items-center gap-1.5 self-start sm:self-auto max-w-full"
         >
           {["all", "verified", "pending"].map((type) => (
             <button
@@ -315,7 +315,7 @@ const VoterManagement = ({ user }) => {
           <p className="text-[13px] font-medium text-[var(--sv-text)] tabular-nums">
             {selectedVoters.length} {t("selectedVoters")}
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" size="sm" onClick={handleBulkEditOpen}>
               <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
               Edit selected

@@ -127,7 +127,7 @@ const LiveBroadcastDashboard = () => {
                   : "PAUSED"}
             </span>
 
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] border border-white/10 text-[12px] font-bold text-cyan-300 whitespace-nowrap tabular-nums">
+            <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-white/[0.06] border border-white/10 text-[12px] font-bold text-cyan-300 whitespace-nowrap tabular-nums">
               <Activity className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
               <RollingNumber value={velocity} />
               <span className="text-slate-300 font-semibold">votes/min</span>
@@ -140,12 +140,12 @@ const LiveBroadcastDashboard = () => {
               {activeRace?.electionTitle || "SecureVote Live Broadcast"}
             </p>
             {races.length > 0 && (
-              <div className="relative inline-flex items-center">
+              <div className="relative inline-flex items-center max-w-full">
                 <select
                   aria-label="Select open broadcast race"
                   value={activeRaceId}
                   onChange={(e) => setActiveRaceId(e.target.value)}
-                  className="appearance-none bg-transparent text-white text-[18px] sm:text-[22px] lg:text-[24px] font-black tracking-[-0.025em] pr-7 pl-2 cursor-pointer focus:outline-none text-center"
+                  className="appearance-none bg-transparent text-white text-[18px] sm:text-[22px] lg:text-[24px] font-black tracking-[-0.025em] pr-7 pl-2 cursor-pointer focus:outline-none text-center max-w-[85vw] sm:max-w-full truncate"
                 >
                   {races.map((r) => (
                     <option key={r.positionId} value={r.positionId} className="bg-slate-900 text-white text-[15px]">

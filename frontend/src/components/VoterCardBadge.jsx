@@ -37,14 +37,14 @@ const VoterCardBadge = ({ name, secretCode, phone, index = 0 }) => {
           <div>
             <p className="text-[11px] font-semibold text-[var(--sv-text-muted)]">{t("oneTimeAccessCode")}</p>
             <p
-              className={`mt-1 inline-block px-3 py-1.5 rounded-[10px] border font-mono text-[14px] font-bold tracking-wider tabular-nums ${palette.softBg} ${palette.softText} ${palette.border}`}
+              className={`mt-1 inline-block px-3 py-1.5 rounded-[10px] border font-mono text-[14px] font-bold tracking-wider tabular-nums break-all sm:break-normal max-w-full ${palette.softBg} ${palette.softText} ${palette.border}`}
             >
               {secretCode}
             </p>
           </div>
         </div>
 
-        <div className="pt-3 border-t border-[var(--sv-border)] flex items-center justify-between text-[11.5px] font-semibold text-[var(--sv-text-muted)]">
+        <div className="pt-3 border-t border-[var(--sv-border)] flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-semibold text-[var(--sv-text-muted)]">
           <span className="tabular-nums">{phone}</span>
           <span>{t("keepConfidential")}</span>
         </div>

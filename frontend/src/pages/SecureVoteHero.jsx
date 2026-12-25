@@ -77,10 +77,10 @@ const SecureVoteLandingPage = ({ onGetStarted }) => {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-screen bg-[var(--sv-bg)] text-[var(--sv-text)] flex flex-col">
+    <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] flex flex-col">
       {/* Crisp 3-zone Top Navigation */}
       <header className="sticky top-0 z-40 h-16 bg-[var(--sv-surface)]/90 backdrop-blur-md border-b border-[var(--sv-border)]">
-        <div className="max-w-6xl mx-auto h-full px-5 sm:px-8 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-3 sm:gap-8">
           <a
             href="/"
             className="flex items-center gap-2.5 text-[17px] font-extrabold tracking-[-0.03em] text-[var(--sv-text)] whitespace-nowrap shrink-0"
@@ -118,7 +118,7 @@ const SecureVoteLandingPage = ({ onGetStarted }) => {
                 Trusted, joyful digital elections
               </span>
 
-              <h1 className="text-[clamp(2.4rem,5vw,3.75rem)] font-extrabold leading-[1.06] tracking-[-0.035em] text-[var(--sv-text)] max-w-xl">
+              <h1 className="text-[clamp(2rem,5vw,3.75rem)] font-extrabold leading-[1.06] tracking-[-0.035em] text-[var(--sv-text)] max-w-xl">
                 Every voice counts. Make yours{" "}
                 <span className="sv-gradient-text">impossible to miss.</span>
               </h1>

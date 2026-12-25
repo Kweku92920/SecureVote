@@ -40,15 +40,15 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
 
   return (
     <header
-      className={`h-15 bg-[var(--sv-surface)]/90 backdrop-blur-md border-b border-[var(--sv-border)] fixed top-0 right-0 left-0 z-40 flex items-center justify-between px-4 sm:px-6 transition-[left] duration-200 ease-out no-print ${
+      className={`h-15 bg-[var(--sv-surface)]/90 backdrop-blur-md border-b border-[var(--sv-border)] fixed top-0 right-0 left-0 z-40 flex items-center justify-between gap-2 px-3 sm:px-6 transition-[left] duration-200 ease-out no-print ${
         collapsed ? "lg:left-[72px]" : "lg:left-64"
       }`}
     >
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-2 min-w-0">
         <button
           type="button"
           onClick={onMenuToggle}
-          className="lg:hidden p-1.5 -ml-1 rounded-[10px] text-[var(--sv-text-secondary)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors"
+          className="lg:hidden p-1.5 -ml-1 rounded-[10px] text-[var(--sv-text-secondary)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors shrink-0"
           aria-label="Open navigation menu"
         >
           <Menu className="w-5 h-5" />
@@ -63,14 +63,14 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
         </nav>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-2 shrink-0">
         <div className="flex items-center gap-1">
-          <Globe className="w-3.5 h-3.5 text-[var(--sv-text-muted)] hidden sm:block" aria-hidden="true" />
+          <Globe className="w-3.5 h-3.5 text-[var(--sv-text-muted)] hidden sm:block shrink-0" aria-hidden="true" />
           <select
             aria-label={t("language")}
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="h-8.5 rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] px-2 text-[12px] font-semibold text-[var(--sv-text)] focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+            className="h-8.5 rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] px-1.5 sm:px-2 text-[12px] font-semibold text-[var(--sv-text)] max-w-[92px] sm:max-w-none focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
           >
             {languages.map((lang) => (
               <option key={lang.code} value={lang.code}>
@@ -116,7 +116,7 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
           {profileOpen && (
             <div
               role="menu"
-              className="absolute right-0 mt-2 w-56 bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] overflow-hidden z-50 sv-animate-modal"
+              className="absolute right-0 mt-2 w-56 max-w-[calc(100vw-1.5rem)] bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] overflow-hidden z-50 sv-animate-modal"
               style={{ boxShadow: "var(--sv-shadow-popover)" }}
             >
               <div className="px-4 py-3 border-b border-[var(--sv-border)] space-y-1.5">

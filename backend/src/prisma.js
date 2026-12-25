@@ -6,6 +6,7 @@ const COLLECTIONS = {
   candidate: "Candidate",
   vote: "Vote",
   admin: "Admin",
+  adminSession: "AdminSession",
   auditLog: "AuditLog",
   setting: "Setting",
 };
@@ -215,6 +216,9 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.vote).createIndex({ electionId: 1, candidateId: 1, position: 1 }),
     db.collection(COLLECTIONS.vote).createIndex({ voterId: 1, electionId: 1 }),
     db.collection(COLLECTIONS.admin).createIndex({ username: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.adminSession).createIndex({ tokenHash: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.adminSession).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    db.collection(COLLECTIONS.adminSession).createIndex({ adminId: 1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ createdAt: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ event: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.setting).createIndex({ singleton: 1 }, { unique: true }),
@@ -765,6 +769,33 @@ const makeCrudClient = (session = null) => {
       },
       deleteMany: async ({ where } = {}) => {
         const col = await getCollection("admin");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
+    adminSession: {
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("adminSession");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("adminSession");
+        const now = new Date();
+        const doc = {
+          ...sanitizeDataForWrite(data),
+          createdAt: now,
+        };
+        try {
+          const result = await col.insertOne(doc, opts);
+          return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("adminSession");
         const result = await col.deleteMany(toMongoFilter(where), opts);
         return { count: result.deletedCount };
       },

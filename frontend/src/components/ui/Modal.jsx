@@ -79,7 +79,7 @@ export const Modal = ({
         <div className="px-4 sm:px-6 py-4 sm:py-5 overflow-y-auto flex-1 min-h-0">{children}</div>
 
         {footer && (
-          <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 shrink-0">
+          <div className="px-4 sm:px-6 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 shrink-0">
             {footer}
           </div>
         )}
@@ -144,7 +144,7 @@ export const Drawer = ({
         </div>
         <div className="px-4 sm:px-6 py-4 sm:py-5 overflow-y-auto flex-1 min-h-0">{children}</div>
         {footer && (
-          <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 shrink-0">
+          <div className="px-4 sm:px-6 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 shrink-0">
             {footer}
           </div>
         )}

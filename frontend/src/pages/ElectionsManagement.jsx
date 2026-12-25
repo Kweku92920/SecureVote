@@ -153,8 +153,8 @@ const ElectionsManagement = ({ user }) => {
 
       {/* Filter & search toolbar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-          <div className="relative flex-1 max-w-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
+          <div className="relative w-full sm:flex-1 sm:max-w-xs">
             <Search
               className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
@@ -172,7 +172,7 @@ const ElectionsManagement = ({ user }) => {
           <div
             role="tablist"
             aria-label="Filter elections by status"
-            className="inline-flex items-center gap-1.5 overflow-x-auto pb-0.5"
+            className="inline-flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5"
           >
             {filterTabs.map((tab) => (
               <button
@@ -405,18 +405,18 @@ const ElectionsManagement = ({ user }) => {
       >
         {detailElection && (
           <div className="space-y-4 text-left">
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <Badge tone={statusToTone(detailElection.status)}>
                 {statusLabels[detailElection.status] || detailElection.status}
               </Badge>
-              <span className="text-[12.5px] font-mono text-[var(--sv-text-muted)] tabular-nums">
+              <span className="text-[12.5px] font-mono text-[var(--sv-text-muted)] tabular-nums break-all">
                 {detailElection.id}
               </span>
             </div>
             <p className="text-[14px] text-[var(--sv-text-secondary)] leading-relaxed">
               {detailElection.description}
             </p>
-            <dl className="grid grid-cols-2 gap-4 pt-3 border-t border-[var(--sv-border)] text-[13px]">
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[var(--sv-border)] text-[13px]">
               <div>
                 <dt className="text-[var(--sv-text-muted)]">Schedule</dt>
                 <dd className="font-medium text-[var(--sv-text)] mt-0.5 tabular-nums">

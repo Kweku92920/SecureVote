@@ -18,14 +18,14 @@ import AdminLayout from "./layouts/AdminLayout";
 import { ConfirmProvider } from "./context/ConfirmContext";
 import { LanguageProvider } from "./context/LanguageContext";
 import { ThemeProvider } from "./context/ThemeContext";
-import { getAuthToken, setAuthToken, setUnauthorizedHandler } from "./lib/api";
+import { api, setAuthToken, setUnauthorizedHandler } from "./lib/api";
 import { getRoleHomePath, hasPermission } from "./lib/permissions";
 
 const storedUser = () => {
   try {
     const parsed = JSON.parse(localStorage.getItem("securevote_user"));
-    // Admin sessions require an in-memory Bearer token and must re-authenticate after a full reload.
-    if (parsed?.role === "admin" && !getAuthToken()) {
+    // Never restore admin identity from localStorage; admin sessions are verified server-side.
+    if (parsed?.role === "admin") {
       localStorage.removeItem("securevote_user");
       return null;
     }
@@ -35,8 +35,18 @@ const storedUser = () => {
   }
 };
 
+const SessionCheckScreen = () => (
+  <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] flex items-center justify-center p-6">
+    <div className="flex flex-col items-center gap-3 text-center">
+      <div className="w-9 h-9 rounded-full border-2 border-indigo-500/25 border-t-indigo-600 animate-spin" />
+      <p className="text-[13.5px] font-semibold text-[var(--sv-text-muted)]">Verifying session...</p>
+    </div>
+  </div>
+);
+
 const AppRoutes = () => {
   const [user, setUser] = useState(storedUser);
+  const [authReady, setAuthReady] = useState(() => Boolean(storedUser()?.role === "voter"));
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -45,10 +55,33 @@ const AppRoutes = () => {
     } else if (!user) {
       localStorage.removeItem("securevote_user");
     } else if (user?.role === "admin") {
-      // Keep admin session exclusively in memory rather than localStorage.
       localStorage.removeItem("securevote_user");
     }
   }, [user]);
+
+  useEffect(() => {
+    let active = true;
+    if (authReady) return undefined;
+
+    api
+      .get("/auth/admin/me", { skipAuthRedirect: true })
+      .then((data) => {
+        if (!active) return;
+        if (data?.user?.role === "admin") {
+          setUser((current) => current || data.user);
+        }
+      })
+      .catch(() => {
+        // No active cookie session; leave user unauthenticated.
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authReady]);
 
   const handleVoterLogout = useCallback(() => {
     setAuthToken(null);
@@ -56,23 +89,34 @@ const AppRoutes = () => {
     navigate("/login/voter");
   }, [navigate]);
 
-  const handleAdminLogout = useCallback(() => {
+  const handleAdminLogout = useCallback(async () => {
+    try {
+      await api.post("/auth/admin/logout", {}, { skipAuthRedirect: true });
+    } catch {
+      // Clear local state even if network logout fails.
+    }
     setAuthToken(null);
     setUser(null);
-    navigate("/login/admin");
+    navigate("/login/admin", { replace: true });
   }, [navigate]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAuthToken(null);
-      setUser((current) => (current?.role === "admin" ? null : current));
-      navigate("/login/admin");
+      setUser((current) => {
+        if (current?.role === "admin") {
+          navigate("/login/admin", { replace: true });
+          return null;
+        }
+        return current;
+      });
     });
     return () => setUnauthorizedHandler(null);
   }, [navigate]);
 
   const requireAdmin = (element, permission) => {
-    if (user?.role !== "admin" || !getAuthToken()) {
+    if (!authReady) return <SessionCheckScreen />;
+    if (user?.role !== "admin") {
       return <Navigate to="/login/admin" replace />;
     }
     if (permission && !hasPermission(user.roleType, permission)) {
@@ -86,7 +130,8 @@ const AppRoutes = () => {
   };
 
   const requireAdminBare = (element, permission) => {
-    if (user?.role !== "admin" || !getAuthToken()) {
+    if (!authReady) return <SessionCheckScreen />;
+    if (user?.role !== "admin") {
       return <Navigate to="/login/admin" replace />;
     }
     if (permission && !hasPermission(user.roleType, permission)) {
@@ -98,6 +143,11 @@ const AppRoutes = () => {
   const requireVoter = (element) =>
     user?.role === "voter" ? element : <Navigate to="/login/voter" replace />;
 
+  const handleAdminLogin = useCallback((loggedInUser) => {
+    setUser(loggedInUser);
+    setAuthReady(true);
+  }, []);
+
   return (
     <>
       <Routes>
@@ -106,7 +156,18 @@ const AppRoutes = () => {
         <Route path="/login" element={<VoterLoginPage onLogin={setUser} />} />
         <Route path="/login/voter" element={<VoterLoginPage onLogin={setUser} />} />
         {/* Admin login route (separate from Voter) */}
-        <Route path="/login/admin" element={<AdminLoginPage onLogin={setUser} />} />
+        <Route
+          path="/login/admin"
+          element={
+            !authReady ? (
+              <SessionCheckScreen />
+            ) : user?.role === "admin" ? (
+              <Navigate to={getRoleHomePath(user.roleType)} replace />
+            ) : (
+              <AdminLoginPage onLogin={handleAdminLogin} />
+            )
+          }
+        />
         {/* Full-screen Broadcast Live Results (no sidebar/header clutter) */}
         <Route
           path="/admin/results/live"

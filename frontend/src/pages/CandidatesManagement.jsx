@@ -231,8 +231,8 @@ const CandidatesManagement = ({ user }) => {
 
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-          <div className="sm:w-72">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
+          <div className="w-full sm:w-72">
             <Select
               aria-label="Filter by election"
               value={selectedElectionId}
@@ -246,7 +246,7 @@ const CandidatesManagement = ({ user }) => {
               ))}
             </Select>
           </div>
-          <div className="relative flex-1 max-w-xs">
+          <div className="relative w-full sm:flex-1 sm:max-w-xs">
             <Search
               className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
@@ -496,7 +496,7 @@ const CandidatesManagement = ({ user }) => {
                 setDragActive(false);
                 handleFile(e.dataTransfer.files?.[0]);
               }}
-              className={`border border-dashed rounded-[var(--sv-radius-lg)] p-4 flex items-center gap-4 transition-colors ${
+              className={`border border-dashed rounded-[var(--sv-radius-lg)] p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 transition-colors ${
                 dragActive
                   ? "border-[var(--sv-accent)] bg-[var(--sv-accent-soft)]"
                   : "border-[var(--sv-border-strong)] bg-[var(--sv-surface-hover)]"

@@ -58,9 +58,9 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
   return (
     <aside
       aria-label="Admin navigation"
-      className={`fixed top-0 bottom-0 left-0 bg-[var(--sv-surface)] border-r border-[var(--sv-border)] flex flex-col h-screen z-50 transition-[width,transform] duration-200 ease-out lg:translate-x-0 lg:z-30 no-print shadow-[4px_0_24px_-12px_rgba(79,70,229,0.08)] ${
+      className={`fixed top-0 bottom-0 left-0 bg-[var(--sv-surface)] border-r border-[var(--sv-border)] flex flex-col h-[100dvh] z-50 transition-[width,transform] duration-200 ease-out lg:translate-x-0 lg:z-30 no-print shadow-[4px_0_24px_-12px_rgba(79,70,229,0.08)] ${
         collapsed ? "lg:w-[72px]" : "lg:w-64"
-      } w-64 ${isOpen ? "translate-x-0" : "-translate-x-full"}`}
+      } w-64 max-w-[85vw] ${isOpen ? "translate-x-0" : "-translate-x-full"}`}
     >
       {/* Brand header */}
       <div

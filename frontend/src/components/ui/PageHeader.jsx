@@ -13,7 +13,7 @@ export const PageHeader = ({ title, description, badge, actions, className = "" 
         </p>
       )}
     </div>
-    {actions && <div className="flex flex-wrap items-center gap-2.5 shrink-0">{actions}</div>}
+    {actions && <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto sm:shrink-0">{actions}</div>}
   </div>
 );
 

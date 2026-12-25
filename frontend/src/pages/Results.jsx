@@ -97,7 +97,7 @@ const LiveRaceChart = ({ rankings }) => {
                 </div>
               </div>
 
-              <div className="text-right shrink-0 tabular-nums">
+              <div className="text-left sm:text-right shrink-0 tabular-nums">
                 <p className="text-[20px] font-extrabold text-[var(--sv-text)] leading-none">
                   <AnimatedNumber value={candidate.votes ?? 0} />
                 </p>
@@ -256,8 +256,8 @@ export default function Results() {
 
       {/* Controls Bar */}
       <Card className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-          <div className="sm:w-64">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
+          <div className="w-full sm:w-64">
             <Select
               aria-label="Select election"
               value={selectedElectionTitle}
@@ -276,7 +276,7 @@ export default function Results() {
             </Select>
           </div>
 
-          <div className="sm:w-72">
+          <div className="w-full sm:w-72">
             <Select
               aria-label="Select position"
               value={selectedPositionId}
@@ -293,7 +293,7 @@ export default function Results() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between sm:justify-start gap-2">
           <span className="text-[12px] font-semibold text-[var(--sv-text-muted)] whitespace-nowrap">
             Auto-poll
           </span>
@@ -356,14 +356,14 @@ export default function Results() {
               />
             </div>
 
-            <Card className="lg:col-span-4 p-5 flex items-center justify-between gap-4">
-              <div className="space-y-1">
+            <Card className="lg:col-span-4 p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4">
+              <div className="space-y-1 min-w-0">
                 <p className="text-[13px] font-bold text-[var(--sv-text-muted)]">Average turnout</p>
                 <p className="text-[14px] font-semibold text-[var(--sv-text-secondary)] leading-snug">
                   Participation across {filteredResults.length} {filteredResults.length === 1 ? "race" : "races"}.
                 </p>
               </div>
-              <TurnoutRing percentage={aggregateStats.avgTurnout} size={104} strokeWidth={10} />
+              <TurnoutRing percentage={aggregateStats.avgTurnout} size={92} strokeWidth={9} />
             </Card>
           </div>
 
@@ -471,10 +471,10 @@ export default function Results() {
               />
             </div>
 
-            <Card className="lg:col-span-4 p-5 flex items-center justify-between gap-4">
-              <div className="space-y-1">
+            <Card className="lg:col-span-4 p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4">
+              <div className="space-y-1 min-w-0">
                 <p className="text-[13px] font-bold text-[var(--sv-text-muted)] inline-flex items-center gap-1.5">
-                  <TrendingUp className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                  <TrendingUp className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
                   Live turnout
                 </p>
                 <p className="text-[14px] font-semibold text-[var(--sv-text)] tabular-nums">
@@ -482,7 +482,7 @@ export default function Results() {
                   <AnimatedNumber value={position.totalVoters ?? 0} /> voted
                 </p>
               </div>
-              <TurnoutRing percentage={position.turnoutPct ?? 0} size={104} strokeWidth={10} />
+              <TurnoutRing percentage={position.turnoutPct ?? 0} size={92} strokeWidth={9} />
             </Card>
           </div>
 

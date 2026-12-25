@@ -81,11 +81,19 @@ const AdminLoginPage = ({ onLogin }) => {
 
     setIsSubmitting(true);
     try {
-      const response = await api.post("/auth/admin", { username: username.trim(), password });
+      const response = await api.post(
+        "/auth/admin",
+        { username: username.trim(), password },
+        { skipAuthRedirect: true }
+      );
+      if (!response?.user || !response?.token) {
+        setFormError("Unable to establish administrator session. Please try again.");
+        return;
+      }
       setAuthToken(response.token);
       onLogin(response.user);
       toast.success("Signed in to Election Command Center.");
-      navigate(response.user?.roleType === "Viewer" ? "/admin/results" : "/admin");
+      navigate(response.user?.roleType === "Viewer" ? "/admin/results" : "/admin", { replace: true });
     } catch (error) {
       setFormError(error.message);
     } finally {
@@ -116,15 +124,23 @@ const AdminLoginPage = ({ onLogin }) => {
 
     setIsSubmitting(true);
     try {
-      const response = await api.post("/auth/admin/setup", {
-        name: fullName.trim(),
-        username: username.trim(),
-        password,
-      });
+      const response = await api.post(
+        "/auth/admin/setup",
+        {
+          name: fullName.trim(),
+          username: username.trim(),
+          password,
+        },
+        { skipAuthRedirect: true }
+      );
+      if (!response?.user || !response?.token) {
+        setFormError("Account created, but session could not start. Please sign in.");
+        return;
+      }
       setAuthToken(response.token);
       onLogin(response.user);
       toast.success("Super Admin account created and signed in.");
-      navigate("/admin");
+      navigate("/admin", { replace: true });
     } catch (error) {
       setFormError(error.message);
     } finally {
@@ -136,7 +152,7 @@ const AdminLoginPage = ({ onLogin }) => {
   const dbUnavailable = !setupStatus.loading && (!setupStatus.dbConfigured || !setupStatus.dbReachable);
 
   return (
-    <div className="min-h-screen bg-[var(--sv-bg)] text-[var(--sv-text)] grid grid-cols-1 lg:grid-cols-12">
+    <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] grid grid-cols-1 lg:grid-cols-12">
       {/* Sharp Midnight Command-Center Left Panel */}
       <aside className="hidden lg:flex lg:col-span-5 relative overflow-hidden bg-[#0b1026] text-white p-10 xl:p-12 flex-col justify-between">
         <img
@@ -190,22 +206,22 @@ const AdminLoginPage = ({ onLogin }) => {
       </aside>
 
       {/* Right Admin Form */}
-      <main className="lg:col-span-7 flex flex-col min-h-screen bg-[var(--sv-bg)]">
-        <header className="h-16 px-4 sm:px-8 flex items-center justify-between gap-3 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <BrandLogo size="sm" className="lg:hidden" />
+      <main className="lg:col-span-7 flex flex-col min-h-[100dvh] bg-[var(--sv-bg)]">
+        <header className="h-16 px-3.5 sm:px-8 flex items-center justify-between gap-2.5 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]">
+          <div className="flex items-center gap-2 min-w-0">
+            <BrandLogo size="sm" className="lg:hidden shrink-0" />
             <span className="text-[14px] font-bold text-[var(--sv-text)] truncate">
               SecureVote {t("admin")}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <Globe className="w-4 h-4 text-[var(--sv-text-muted)]" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <Globe className="w-4 h-4 text-[var(--sv-text-muted)] shrink-0" aria-hidden="true" />
             <Select
               aria-label={t("language")}
               value={language}
               onChange={(e) => setLanguage(e.target.value)}
-              className="h-9 text-[13px] w-auto pr-7"
+              className="h-9 text-[12.5px] sm:text-[13px] w-auto max-w-[112px] sm:max-w-none pr-7"
             >
               {languages.map((lang) => (
                 <option key={lang.code} value={lang.code}>

@@ -27,7 +27,7 @@ const AdminLayout = ({ children, onLogout, user }) => {
   }, [location.pathname]);
 
   return (
-    <div className="min-h-screen bg-[var(--sv-bg)] text-[var(--sv-text)] flex overflow-x-hidden">
+    <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] flex overflow-x-clip">
       <Sidebar
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
@@ -58,7 +58,7 @@ const AdminLayout = ({ children, onLogout, user }) => {
           onMenuToggle={() => setIsSidebarOpen((open) => !open)}
         />
 
-        <main className="px-4 py-6 sm:px-6 lg:px-8 space-y-6 max-w-[1380px] w-full mx-auto flex-1">
+        <main className="px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8 space-y-5 sm:space-y-6 max-w-[1380px] w-full mx-auto flex-1 min-w-0">
           {children}
         </main>
       </div>

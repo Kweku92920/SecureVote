@@ -39,7 +39,7 @@ export const CandidateCard = ({
         aria-hidden="true"
       />
 
-      <div className="p-5 flex items-start gap-4 flex-1">
+      <div className="p-3.5 sm:p-5 flex items-start gap-3 sm:gap-4 flex-1">
         <div className="relative shrink-0">
           <motion.div
             animate={selected ? { scale: [1, 1.07, 1] } : { scale: 1 }}
