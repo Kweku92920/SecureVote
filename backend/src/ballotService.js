@@ -141,7 +141,136 @@ export const validateBallotPayload = (votes, activePositions) => {
   return { ok: true, votes: normalized };
 };
 
-export const submitFullBallot = async (prisma, { voterId, votes, revokeAccess }) => {
+const sanitizeSubmissionId = (raw) => {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) return null;
+  return value.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || null;
+};
+
+const buildSmsSummary = (voter) =>
+  voter?.smsVerificationCode
+    ? {
+        ok: true,
+        queued: voter.smsStatus === "queued",
+        code: voter.smsVerificationCode,
+        status: voter.smsStatus || "not_configured",
+        providerConfigured: voter.smsStatus !== "not_configured",
+        error: null,
+      }
+    : null;
+
+export const checkBallotConfirmationStatus = async (
+  prisma,
+  { voterId, submissionId = null, secretCode = null } = {}
+) => {
+  const cleanVoterId = typeof voterId === "string" ? voterId.trim() : "";
+  const cleanSubmissionId = sanitizeSubmissionId(submissionId);
+  const cleanSecret =
+    typeof secretCode === "string" ? secretCode.trim().toUpperCase() : "";
+
+  if (!cleanVoterId || (!cleanSubmissionId && !cleanSecret)) {
+    return {
+      confirmationStatus: "unknown",
+      recorded: null,
+      canRetry: false,
+      message: "Missing ballot confirmation credentials.",
+    };
+  }
+
+  const activePositions = await getActivePositions(prisma);
+  const electionIds = [...new Set(activePositions.map((p) => p.electionId))];
+  const activeKeys = new Set(activePositions.map((p) => `${p.electionId}:${p.title}`));
+
+  const [voter, existingVotes] = await Promise.all([
+    prisma.voter.findUnique({ where: { id: cleanVoterId } }),
+    electionIds.length
+      ? prisma.vote.findMany({
+          where: { voterId: cleanVoterId, electionId: { in: electionIds } },
+          select: { electionId: true, position: true, createdAt: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  if (!voter) {
+    return {
+      confirmationStatus: "unknown",
+      recorded: null,
+      canRetry: false,
+      message: "Voter record could not be verified.",
+    };
+  }
+
+  const matchedSubmission =
+    Boolean(cleanSubmissionId) &&
+    Boolean(voter.lastSubmissionId) &&
+    voter.lastSubmissionId === cleanSubmissionId;
+  const matchedSecret =
+    Boolean(cleanSecret) &&
+    typeof voter.secretCode === "string" &&
+    voter.secretCode.trim().toUpperCase() === cleanSecret;
+
+  if (!matchedSubmission && !matchedSecret) {
+    return {
+      confirmationStatus: "unknown",
+      recorded: null,
+      canRetry: false,
+      message: "Could not verify ballot ownership with the provided token.",
+    };
+  }
+
+  const matchingActiveVotes = existingVotes.filter((v) =>
+    activeKeys.has(`${v.electionId}:${v.position}`)
+  );
+  const hasRecordedVotes = matchingActiveVotes.length > 0;
+  const recordedAt =
+    voter.votedAt || matchingActiveVotes[0]?.createdAt || null;
+
+  if (matchedSubmission && (hasRecordedVotes || voter.hasVoted)) {
+    return {
+      confirmationStatus: "recorded",
+      recorded: true,
+      canRetry: false,
+      recordedAt,
+      positionsSubmitted: matchingActiveVotes.length || activePositions.length,
+      smsVerification: buildSmsSummary(voter),
+      message: "Your vote was successfully recorded.",
+    };
+  }
+
+  if (hasRecordedVotes || (voter.hasVoted && voter.accessRevoked)) {
+    return {
+      confirmationStatus: "already_submitted",
+      recorded: true,
+      canRetry: false,
+      recordedAt,
+      positionsSubmitted: matchingActiveVotes.length || activePositions.length,
+      smsVerification: buildSmsSummary(voter),
+      message: "Your ballot has already been submitted and recorded.",
+    };
+  }
+
+  if (voter.accessRevoked) {
+    return {
+      confirmationStatus: "failed_retryable",
+      recorded: false,
+      canRetry: false,
+      message: "This access code is no longer valid.",
+    };
+  }
+
+  return {
+    confirmationStatus: "not_recorded",
+    recorded: false,
+    canRetry: true,
+    message: "No vote has been recorded yet. You can safely retry submitting your ballot.",
+  };
+};
+
+export const submitFullBallot = async (
+  prisma,
+  { voterId, votes, submissionId = null, revokeAccess, revokeAccessData = null, voterUpdateExtra = null }
+) => {
+  const cleanSubmissionId = sanitizeSubmissionId(submissionId);
   const activePositions = await getActivePositions(prisma);
   const electionIds = [...new Set(activePositions.map((p) => p.electionId))];
   const activeKeys = new Set(activePositions.map((p) => `${p.electionId}:${p.title}`));
@@ -151,59 +280,177 @@ export const submitFullBallot = async (prisma, { voterId, votes, revokeAccess })
     electionIds.length
       ? prisma.vote.findMany({
           where: { voterId, electionId: { in: electionIds } },
-          select: { electionId: true, position: true },
+          select: { electionId: true, position: true, createdAt: true },
         })
       : Promise.resolve([]),
   ]);
 
-  if (!voter || voter.status !== "Verified") {
-    return { ok: false, status: 403, message: "Only verified voters can submit a ballot." };
+  if (!voter) {
+    return {
+      ok: false,
+      status: 403,
+      confirmationStatus: "failed_retryable",
+      canRetry: false,
+      message: "Only verified voters can submit a ballot.",
+    };
+  }
+
+  const matchingActiveVotes = existingVotes.filter((vote) =>
+    activeKeys.has(`${vote.electionId}:${vote.position}`)
+  );
+  const hasRecordedVotes = matchingActiveVotes.length > 0;
+
+  // Idempotent retry: the same submissionId already committed.
+  if (
+    cleanSubmissionId &&
+    voter.lastSubmissionId === cleanSubmissionId &&
+    (hasRecordedVotes || voter.hasVoted)
+  ) {
+    return {
+      ok: true,
+      status: 200,
+      idempotentReplay: true,
+      confirmationStatus: "recorded",
+      recordedAt: voter.votedAt || matchingActiveVotes[0]?.createdAt || new Date().toISOString(),
+      positionsSubmitted: matchingActiveVotes.length || activePositions.length,
+      smsVerification: buildSmsSummary(voter),
+      votes: [],
+      voter,
+    };
+  }
+
+  if (hasRecordedVotes || (voter.hasVoted && voter.accessRevoked)) {
+    return {
+      ok: false,
+      status: 409,
+      confirmationStatus: "already_submitted",
+      canRetry: false,
+      recordedAt: voter.votedAt || matchingActiveVotes[0]?.createdAt || null,
+      positionsSubmitted: matchingActiveVotes.length || activePositions.length,
+      smsVerification: buildSmsSummary(voter),
+      message: "Your ballot has already been submitted and recorded.",
+    };
+  }
+
+  if (voter.status !== "Verified") {
+    return {
+      ok: false,
+      status: 403,
+      confirmationStatus: "failed_retryable",
+      canRetry: false,
+      message: "Only verified voters can submit a ballot.",
+    };
   }
   if (voter.accessRevoked) {
-    return { ok: false, status: 403, message: "This access code is no longer valid." };
-  }
-  if (existingVotes.some((vote) => activeKeys.has(`${vote.electionId}:${vote.position}`))) {
-    return { ok: false, status: 409, message: "You have already submitted your ballot." };
+    return {
+      ok: false,
+      status: 403,
+      confirmationStatus: "failed_retryable",
+      canRetry: false,
+      message: "This access code is no longer valid.",
+    };
   }
   if (!activePositions.length) {
-    return { ok: false, status: 400, message: "No active positions are open for voting." };
+    return {
+      ok: false,
+      status: 400,
+      confirmationStatus: "failed_retryable",
+      canRetry: true,
+      message: "No active positions are open for voting.",
+    };
   }
 
   const validation = validateBallotPayload(votes, activePositions);
-  if (!validation.ok) return validation;
+  if (!validation.ok) {
+    return {
+      ...validation,
+      confirmationStatus: "failed_retryable",
+      canRetry: true,
+    };
+  }
+
+  const votedAt = new Date();
+  const voteDocs = validation.votes.map((vote) => ({
+    voterId,
+    electionId: vote.electionId,
+    candidateId: vote.candidateId,
+    candidateName: vote.candidateName,
+    position: vote.positionTitle,
+  }));
+
+  const mergedVoterData = {
+    hasVoted: true,
+    votedAt,
+    ...(cleanSubmissionId ? { lastSubmissionId: cleanSubmissionId } : {}),
+    ...(voterUpdateExtra && typeof voterUpdateExtra === "object" ? voterUpdateExtra : {}),
+    ...(revokeAccessData && typeof revokeAccessData === "object" ? revokeAccessData : {}),
+  };
 
   try {
     const createdVotes = await prisma.$transaction(async (tx) => {
-      const records = [];
-      for (const vote of validation.votes) {
-        const record = await tx.vote.create({
-          data: {
-            voterId,
-            electionId: vote.electionId,
-            candidateId: vote.candidateId,
-            candidateName: vote.candidateName,
-            position: vote.positionTitle,
-          },
-        });
-        records.push(record);
-      }
+      const records =
+        typeof tx.vote.createMany === "function"
+          ? await tx.vote.createMany({ data: voteDocs })
+          : await Promise.all(voteDocs.map((data) => tx.vote.create({ data })));
 
       await tx.voter.update({
         where: { id: voterId },
-        data: { hasVoted: true, votedAt: new Date() },
+        data: mergedVoterData,
       });
 
-      if (typeof revokeAccess === "function") {
+      if (!revokeAccessData && typeof revokeAccess === "function") {
         await revokeAccess(tx, voterId);
       }
 
       return records;
     });
 
-    return { ok: true, votes: createdVotes, positionsSubmitted: validation.votes.length };
+    return {
+      ok: true,
+      status: 201,
+      confirmationStatus: "recorded",
+      recordedAt: votedAt.toISOString(),
+      votes: createdVotes,
+      positionsSubmitted: validation.votes.length,
+      voter,
+    };
   } catch (error) {
     if (error.code === "P2002") {
-      return { ok: false, status: 409, message: "Ballot already recorded for one or more positions." };
+      // Check whether the winning transaction was this exact submissionId or an earlier one.
+      try {
+        const latest = await prisma.voter.findUnique({ where: { id: voterId } });
+        if (cleanSubmissionId && latest?.lastSubmissionId === cleanSubmissionId) {
+          return {
+            ok: true,
+            status: 200,
+            idempotentReplay: true,
+            confirmationStatus: "recorded",
+            recordedAt: latest.votedAt || new Date().toISOString(),
+            positionsSubmitted: validation.votes.length,
+            smsVerification: buildSmsSummary(latest),
+            votes: [],
+            voter: latest,
+          };
+        }
+        return {
+          ok: false,
+          status: 409,
+          confirmationStatus: "already_submitted",
+          canRetry: false,
+          recordedAt: latest?.votedAt || null,
+          positionsSubmitted: validation.votes.length,
+          smsVerification: buildSmsSummary(latest),
+          message: "Your ballot has already been submitted and recorded.",
+        };
+      } catch {
+        return {
+          ok: false,
+          status: 409,
+          confirmationStatus: "already_submitted",
+          canRetry: false,
+          message: "Ballot already recorded for one or more positions.",
+        };
+      }
     }
     throw error;
   }

@@ -17,6 +17,10 @@ import {
   Pencil,
   ArrowRight,
   MessageSquare,
+  ShieldCheck,
+  Loader2,
+  RotateCcw,
+  RefreshCw,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 import useTimer from "../hooks/useTimer";
@@ -46,6 +50,15 @@ const getEncouragement = (selectedCount, totalCount, t) => {
   return t("encourageKeepGoing");
 };
 
+const makeSubmissionId = () => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `sub_${crypto.randomUUID().replace(/-/g, "")}`;
+  }
+  return `sub_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const VoterDashboard = ({ user, onLogout }) => {
   const { language, setLanguage, languages, t } = useLanguage();
 
@@ -62,9 +75,17 @@ const VoterDashboard = ({ user, onLogout }) => {
   const [showConfirm, setShowConfirm] = useState(false);
   const [sessionLocked, setSessionLocked] = useState(false);
   const [voteSummary, setVoteSummary] = useState(null);
+  const [submissionState, setSubmissionState] = useState("idle"); // idle | processing | recorded | already_submitted | failed_retryable
+  const [submissionMessage, setSubmissionMessage] = useState("");
+  const [submissionCanRetry, setSubmissionCanRetry] = useState(true);
+  const [verifyingStatus, setVerifyingStatus] = useState(false);
+  const [alreadySubmittedInfo, setAlreadySubmittedInfo] = useState(null);
   const profileRef = useRef(null);
+  const submissionIdRef = useRef(null);
+  const submittingRef = useRef(false);
 
   const voterId = user?.id;
+  const voterSecretCode = user?.secretCode || null;
   const sessionExpiresAt = user?.sessionExpiresAt;
 
   const loadPositions = useCallback(async () => {
@@ -132,9 +153,115 @@ const VoterDashboard = ({ user, onLogout }) => {
     [pendingPositions, selectedCandidates]
   );
 
+  const buildRecordedSummary = useCallback(
+    (payload, fallbackCount) => ({
+      submittedAt: payload?.recordedAt || new Date().toISOString(),
+      positionsSubmitted: payload?.positionsSubmitted ?? fallbackCount,
+      smsVerification: payload?.smsVerification || null,
+      selections: selectedSummary.map(({ position, candidate, colorIndex }) => ({
+        positionId: position.positionId,
+        positionTitle: position.title,
+        candidateName: candidate?.name || "Unknown candidate",
+        candidatePhotoUrl: candidate?.photoUrl || "",
+        party: candidate?.party || "Independent",
+        colorIndex,
+      })),
+    }),
+    [selectedSummary]
+  );
+
+  const verifySubmissionStatus = useCallback(
+    async ({ maxAttempts = 1 } = {}) => {
+      if (!voterId) return "unknown";
+      setVerifyingStatus(true);
+      setSubmissionState("processing");
+      setSubmissionMessage(
+        "Verifying with the server whether your vote was recorded. Please do not close this page."
+      );
+
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        if (attempt > 0) await sleep(attempt * 1500);
+        try {
+          const check = await api.post(
+            "/ballots/confirm",
+            {
+              voterId,
+              submissionId: submissionIdRef.current,
+              secretCode: voterSecretCode,
+            },
+            { timeoutMs: 10000 }
+          );
+
+          if (check?.confirmationStatus === "recorded") {
+            setVoteSummary(buildRecordedSummary(check, pendingPositions.length));
+            setSubmissionState("recorded");
+            setSubmissionMessage("");
+            setShowConfirm(false);
+            setBallotOpen(false);
+            setVerifyingStatus(false);
+            setIsVoting(false);
+            submittingRef.current = false;
+            toast.success(t("voteSubmittedToast"));
+            return "recorded";
+          }
+
+          if (check?.confirmationStatus === "already_submitted") {
+            setAlreadySubmittedInfo({
+              recordedAt: check.recordedAt || null,
+              positionsSubmitted: check.positionsSubmitted ?? pendingPositions.length,
+              smsVerification: check.smsVerification || null,
+            });
+            setSubmissionState("already_submitted");
+            setSubmissionMessage(check.message || "Your ballot has already been submitted and recorded.");
+            setShowConfirm(false);
+            setBallotOpen(false);
+            setVerifyingStatus(false);
+            setIsVoting(false);
+            submittingRef.current = false;
+            return "already_submitted";
+          }
+
+          if (check?.confirmationStatus === "not_recorded") {
+            setSubmissionState("failed_retryable");
+            setSubmissionCanRetry(Boolean(check.canRetry ?? true));
+            setSubmissionMessage(
+              "No vote was recorded for your account. Your selections are saved and you can safely retry submitting."
+            );
+            setVerifyingStatus(false);
+            setIsVoting(false);
+            submittingRef.current = false;
+            return "not_recorded";
+          }
+
+          if (check?.confirmationStatus === "failed_retryable") {
+            setSubmissionState("failed_retryable");
+            setSubmissionCanRetry(Boolean(check.canRetry));
+            setSubmissionMessage(check.message || "Your vote could not be recorded.");
+            setVerifyingStatus(false);
+            setIsVoting(false);
+            submittingRef.current = false;
+            return "failed_retryable";
+          }
+        } catch {
+          // Still unreachable — retry up to maxAttempts, then stay safely in "processing".
+        }
+      }
+
+      setVerifyingStatus(false);
+      setIsVoting(false);
+      submittingRef.current = false;
+      setSubmissionState("processing");
+      setSubmissionMessage(
+        "We could not confirm your vote yet because the connection was interrupted. Please tap Check ballot status before leaving—do not assume it failed."
+      );
+      return "unknown";
+    },
+    [voterId, voterSecretCode, pendingPositions.length, buildRecordedSummary, t]
+  );
+
   const submitBallot = useCallback(
     async ({ auto = false } = {}) => {
-      if (!voterId || isVoting || sessionLocked) return;
+      if (!voterId || submittingRef.current || isVoting || sessionLocked) return;
 
       const votes = pendingPositions.map((position) => ({
         positionId: position.positionId,
@@ -158,40 +285,74 @@ const VoterDashboard = ({ user, onLogout }) => {
         return;
       }
 
-      try {
-        setIsVoting(true);
-        const result = await api.post("/ballots/submit", {
-          voterId,
-          votes,
-          revokeAfterSubmit: true,
-        });
+      // Reuse the same idempotency token across retries of the same ballot attempt.
+      if (!submissionIdRef.current) {
+        submissionIdRef.current = makeSubmissionId();
+      }
 
-        setVoteSummary({
-          submittedAt: new Date().toISOString(),
-          positionsSubmitted: result?.positionsSubmitted ?? votes.length,
-          smsVerification: result?.smsVerification || null,
-          selections: selectedSummary.map(({ position, candidate, colorIndex }) => ({
-            positionId: position.positionId,
-            positionTitle: position.title,
-            candidateName: candidate?.name || "Unknown candidate",
-            candidatePhotoUrl: candidate?.photoUrl || "",
-            party: candidate?.party || "Independent",
-            colorIndex,
-          })),
-        });
+      submittingRef.current = true;
+      setShowConfirm(true);
+      setIsVoting(true);
+      setSubmissionState("processing");
+      setSubmissionMessage("Submitting your ballot securely. Please do not close or refresh this page.");
+
+      try {
+        const result = await api.post(
+          "/ballots/submit",
+          {
+            voterId,
+            submissionId: submissionIdRef.current,
+            votes,
+            revokeAfterSubmit: true,
+          },
+          { timeoutMs: 15000 }
+        );
+
+        setVoteSummary(buildRecordedSummary(result, votes.length));
+        setSubmissionState("recorded");
+        setSubmissionMessage("");
         setShowConfirm(false);
         setBallotOpen(false);
+        submittingRef.current = false;
+        setIsVoting(false);
         toast.success(auto ? t("autoSubmitToast") : t("voteSubmittedToast"));
       } catch (error) {
-        if (auto) {
-          setSessionLocked(true);
-          toast.error("Session expired. Your ballot could not be submitted.");
-          onLogout?.();
-        } else {
-          toast.error(error.message);
+        const serverStatus = error?.data?.confirmationStatus;
+
+        if (serverStatus === "already_submitted" || error?.status === 409) {
+          setAlreadySubmittedInfo({
+            recordedAt: error?.data?.recordedAt || null,
+            positionsSubmitted: error?.data?.positionsSubmitted ?? votes.length,
+            smsVerification: error?.data?.smsVerification || null,
+          });
+          setSubmissionState("already_submitted");
+          setSubmissionMessage(
+            error?.data?.message || "Your ballot has already been submitted and recorded."
+          );
+          setShowConfirm(false);
+          setBallotOpen(false);
+          submittingRef.current = false;
+          setIsVoting(false);
+          return;
         }
-      } finally {
+
+        // Network drop, timeout, or 5xx error: NEVER assume failed — verify with server first!
+        if (!error?.status || error.status === 0 || error.status >= 500) {
+          await verifySubmissionStatus({ maxAttempts: 3 });
+          return;
+        }
+
+        // Explicit pre-commit client/validation rejection: guaranteed NOT recorded.
+        submittingRef.current = false;
         setIsVoting(false);
+        setSubmissionState("failed_retryable");
+        setSubmissionCanRetry(error?.data?.canRetry !== false);
+        setSubmissionMessage(
+          error?.message || "Your ballot was not recorded. Please review and try again."
+        );
+        if (auto) {
+          toast.error("Session expired. Your ballot was not recorded—please try again.");
+        }
       }
     },
     [
@@ -200,14 +361,17 @@ const VoterDashboard = ({ user, onLogout }) => {
       sessionLocked,
       pendingPositions,
       selectedCandidates,
-      selectedSummary,
+      buildRecordedSummary,
+      verifySubmissionStatus,
       onLogout,
       t,
     ]
   );
 
   const handleSessionExpire = useCallback(() => {
-    if (voteSummary) return;
+    if (voteSummary || submissionState === "already_submitted" || submissionState === "processing") {
+      return;
+    }
     if (ballotComplete) {
       submitBallot({ auto: true });
       return;
@@ -215,10 +379,15 @@ const VoterDashboard = ({ user, onLogout }) => {
     setSessionLocked(true);
     toast.error(t("sessionExpiredToast"));
     onLogout?.();
-  }, [voteSummary, ballotComplete, submitBallot, onLogout, t]);
+  }, [voteSummary, submissionState, ballotComplete, submitBallot, onLogout, t]);
 
   const { formatted, remainingMs, isExpired, isLocked } = useTimer(sessionExpiresAt, {
-    enabled: Boolean(sessionExpiresAt) && !sessionLocked && !voteSummary,
+    enabled:
+      Boolean(sessionExpiresAt) &&
+      !sessionLocked &&
+      !voteSummary &&
+      submissionState !== "already_submitted" &&
+      submissionState !== "processing",
     onExpire: handleSessionExpire,
   });
 
@@ -303,7 +472,86 @@ const VoterDashboard = ({ user, onLogout }) => {
     goToStep,
   ]);
 
-  // Celebratory Post-Vote Summary (no unique receipt hash, no print button — shows positions & voted candidates)
+  // Explicit "Vote Already Submitted" screen (distinct from fresh recording)
+  if (submissionState === "already_submitted") {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-[100dvh] sv-hero-mesh text-[var(--sv-text)] flex flex-col">
+          <header className="h-15 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]/90 backdrop-blur-md px-3.5 sm:px-8 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[15px] sm:text-[16px] font-extrabold tracking-[-0.025em] min-w-0 truncate">
+              <BrandLogo size="sm" />
+              <span className="truncate">SecureVote</span>
+            </div>
+            <Badge tone="accent">
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              Already submitted
+            </Badge>
+          </header>
+
+          <main className="flex-1 flex items-center justify-center p-5 sm:p-8">
+            <Card className="w-full max-w-[540px] overflow-hidden shadow-[var(--sv-shadow-float)]">
+              <div className="bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-600 px-6 sm:px-8 py-8 text-white text-center space-y-3">
+                <div className="w-16 h-16 mx-auto rounded-full bg-white text-indigo-600 flex items-center justify-center shadow-lg">
+                  <ShieldCheck className="w-8 h-8" aria-hidden="true" />
+                </div>
+                <h1 className="text-[26px] sm:text-[30px] font-extrabold tracking-[-0.03em] leading-tight">
+                  Vote already submitted
+                </h1>
+                <p className="text-[14px] text-white/90 max-w-md mx-auto">
+                  {submissionMessage || "Your ballot is already safely recorded in the system. No duplicate vote was created."}
+                </p>
+              </div>
+              <div className="p-6 sm:p-8 space-y-5 text-start">
+                <div className="rounded-[14px] border border-[var(--sv-border)] bg-[var(--sv-surface-hover)] p-4 space-y-2 text-[13px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--sv-text-muted)]">Ballot status</span>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400">Recorded once</span>
+                  </div>
+                  {alreadySubmittedInfo?.positionsSubmitted > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--sv-text-muted)]">Positions counted</span>
+                      <span className="font-bold text-[var(--sv-text)] tabular-nums">
+                        {alreadySubmittedInfo.positionsSubmitted}
+                      </span>
+                    </div>
+                  )}
+                  {alreadySubmittedInfo?.recordedAt && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--sv-text-muted)]">Recorded at</span>
+                      <span className="font-semibold text-[var(--sv-text)] tabular-nums">
+                        {new Date(alreadySubmittedInfo.recordedAt).toLocaleString([], {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                  )}
+                  {alreadySubmittedInfo?.smsVerification?.code && (
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--sv-border)]">
+                      <span className="text-[var(--sv-text-muted)]">Verification code</span>
+                      <span className="font-mono font-bold px-2 py-0.5 rounded-[6px] bg-[var(--sv-surface)] border border-[var(--sv-border)] text-[var(--sv-text)]">
+                        {alreadySubmittedInfo.smsVerification.code}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className="flex justify-end">
+                  <Button onClick={onLogout} className="w-full sm:w-auto justify-center">
+                    {t("doneAndSignOut")}
+                    <ArrowRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          </main>
+        </div>
+      </MotionConfig>
+    );
+  }
+
+  // Celebratory Post-Vote Summary (Vote successfully recorded)
   if (voteSummary) {
     return (
       <MotionConfig reducedMotion="user">
@@ -429,14 +677,16 @@ const VoterDashboard = ({ user, onLogout }) => {
                   {voteSummary.smsVerification && (
                     <div
                       className={`p-4 rounded-[14px] border flex items-start gap-3 ${
-                        voteSummary.smsVerification.status === "sent"
+                        voteSummary.smsVerification.status === "sent" ||
+                        voteSummary.smsVerification.status === "queued"
                           ? "bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30"
                           : "bg-[var(--sv-surface-hover)] border-[var(--sv-border)]"
                       }`}
                     >
                       <MessageSquare
                         className={`w-4.5 h-4.5 shrink-0 mt-0.5 ${
-                          voteSummary.smsVerification.status === "sent"
+                          voteSummary.smsVerification.status === "sent" ||
+                          voteSummary.smsVerification.status === "queued"
                             ? "text-emerald-600 dark:text-emerald-400"
                             : "text-[var(--sv-text-muted)]"
                         }`}
@@ -446,14 +696,18 @@ const VoterDashboard = ({ user, onLogout }) => {
                         <p className="text-[13px] font-bold text-[var(--sv-text)]">
                           {voteSummary.smsVerification.status === "sent"
                             ? `SMS verification sent to ${user?.phone}`
-                            : "SMS verification reference recorded"}
+                            : voteSummary.smsVerification.status === "queued"
+                              ? `SMS confirmation queued for ${user?.phone}`
+                              : "SMS verification reference recorded"}
                         </p>
                         <p className="text-[12.5px] text-[var(--sv-text-secondary)]">
                           {voteSummary.smsVerification.status === "sent"
                             ? "A confirmation text has been sent to your registered phone number."
-                            : voteSummary.smsVerification.status === "not_configured"
-                              ? "Live SMS delivery is not yet enabled by the administrator. Keep this reference code for your records."
-                              : "We could not deliver the text message right now, but your vote is safely recorded."}
+                            : voteSummary.smsVerification.status === "queued"
+                              ? "Your ballot is safely recorded. Your confirmation SMS is being sent in the background—you can keep this code for your records."
+                              : voteSummary.smsVerification.status === "not_configured"
+                                ? "Live SMS delivery is not yet enabled by the administrator. Keep this reference code for your records."
+                                : "We could not deliver the text message right now, but your vote is safely recorded."}
                         </p>
                         {voteSummary.smsVerification.code && (
                           <p className="text-[12px] font-semibold text-[var(--sv-text)] pt-0.5">
@@ -699,28 +953,122 @@ const VoterDashboard = ({ user, onLogout }) => {
           {/* Review & Confirm Modal — shows every position & candidate clearly with quick Change link */}
           <Modal
             open={showConfirm}
-            onClose={() => !isVoting && setShowConfirm(false)}
-            title={t("reviewYourPicks")}
-            description={t("reviewDesc")}
+            onClose={() => {
+              if (submissionState === "processing") return;
+              setShowConfirm(false);
+              if (submissionState === "failed_retryable") {
+                setSubmissionState("idle");
+                setSubmissionMessage("");
+              }
+            }}
+            title={
+              submissionState === "processing"
+                ? "Vote still processing"
+                : submissionState === "failed_retryable"
+                  ? "Vote not recorded"
+                  : t("reviewYourPicks")
+            }
+            description={
+              submissionState === "processing"
+                ? "Please wait while we confirm your ballot with the server."
+                : submissionState === "failed_retryable"
+                  ? "Your selections are still saved below."
+                  : t("reviewDesc")
+            }
             size="md"
             zIndex="z-[120]"
             footer={
-              <>
-                <Button variant="secondary" disabled={isVoting} onClick={() => setShowConfirm(false)}>
-                  {t("keepEditing")}
-                </Button>
-                <Button
-                  variant="success"
-                  loading={isVoting}
-                  disabled={isVoting || !ballotComplete}
-                  onClick={() => submitBallot()}
-                >
-                  {isVoting ? t("castingBallot") : t("castMyBallot")}
-                </Button>
-              </>
+              submissionState === "processing" ? (
+                <>
+                  {!isVoting && !verifyingStatus ? (
+                    <Button
+                      variant="primary"
+                      onClick={() => verifySubmissionStatus({ maxAttempts: 1 })}
+                    >
+                      <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                      Check ballot status
+                    </Button>
+                  ) : (
+                    <Button variant="success" loading disabled>
+                      {verifyingStatus ? "Checking status..." : t("castingBallot")}
+                    </Button>
+                  )}
+                </>
+              ) : submissionState === "failed_retryable" ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setShowConfirm(false);
+                      setSubmissionState("idle");
+                      setSubmissionMessage("");
+                    }}
+                  >
+                    Review selections
+                  </Button>
+                  {submissionCanRetry && (
+                    <Button variant="success" onClick={() => submitBallot()}>
+                      <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                      Retry submission
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Button variant="secondary" disabled={isVoting} onClick={() => setShowConfirm(false)}>
+                    {t("keepEditing")}
+                  </Button>
+                  <Button
+                    variant="success"
+                    loading={isVoting}
+                    disabled={isVoting || !ballotComplete}
+                    onClick={() => submitBallot()}
+                  >
+                    {isVoting ? t("castingBallot") : t("castMyBallot")}
+                  </Button>
+                </>
+              )
             }
           >
-            <ul className="space-y-2.5">
+            <div className="space-y-3">
+              {submissionState === "processing" && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="p-4 rounded-[14px] border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/10 flex items-start gap-3 text-left"
+                >
+                  <Loader2 className="w-5 h-5 text-indigo-600 dark:text-indigo-400 animate-spin shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <p className="text-[13.5px] font-bold text-[var(--sv-text)]">
+                      Vote still processing
+                    </p>
+                    <p className="text-[12.5px] text-[var(--sv-text-secondary)] leading-relaxed">
+                      {submissionMessage}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {submissionState === "failed_retryable" && (
+                <div
+                  role="alert"
+                  className="p-4 rounded-[14px] border border-[var(--sv-danger-border)] bg-[var(--sv-danger-soft)] flex items-start gap-3 text-left"
+                >
+                  <AlertCircle className="w-5 h-5 text-[var(--sv-danger-text)] shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <p className="text-[13.5px] font-bold text-[var(--sv-danger-text)]">
+                      {submissionCanRetry
+                        ? "Vote failed — safe to retry"
+                        : "Vote could not be submitted"}
+                    </p>
+                    <p className="text-[12.5px] text-[var(--sv-text-secondary)] leading-relaxed">
+                      {submissionMessage}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <ul className="space-y-2.5">
               {selectedSummary.map(({ position, candidate, colorIndex }, idx) => {
                 const p = getAccentPalette(colorIndex);
                 return (
@@ -750,11 +1098,13 @@ const VoterDashboard = ({ user, onLogout }) => {
 
                     <button
                       type="button"
+                      disabled={submissionState === "processing"}
                       onClick={() => {
                         setShowConfirm(false);
+                        setSubmissionState("idle");
                         goToStep(idx);
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-[var(--sv-text-secondary)] hover:bg-white/70 dark:hover:bg-white/10 transition-colors shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-[var(--sv-text-secondary)] hover:bg-white/70 dark:hover:bg-white/10 transition-colors shrink-0 disabled:opacity-40 disabled:pointer-events-none"
                     >
                       <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                       {t("change")}
@@ -762,7 +1112,8 @@ const VoterDashboard = ({ user, onLogout }) => {
                   </li>
                 );
               })}
-            </ul>
+              </ul>
+            </div>
           </Modal>
         </div>
       </MotionConfig>

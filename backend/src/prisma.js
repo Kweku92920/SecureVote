@@ -202,6 +202,7 @@ const globalStore = (globalThis.__securevoteMongo ||= {
   clientPromise: null,
   dbName: null,
   indexesReady: false,
+  transactionsSupported: null,
   uri: null,
 });
 
@@ -253,22 +254,33 @@ const getConnection = async () => {
     }
     globalStore.clientPromise = null;
     globalStore.indexesReady = false;
+    globalStore.transactionsSupported = null;
     globalStore.uri = null;
   }
 
   if (!globalStore.clientPromise) {
     let client;
+    const maxPoolSize = Math.max(10, Number(process.env.MONGO_MAX_POOL_SIZE) || 50);
+    const minPoolSize = Math.min(
+      maxPoolSize,
+      Math.max(0, Number(process.env.MONGO_MIN_POOL_SIZE) || 5)
+    );
     try {
       client = new MongoClient(uri, {
-        maxPoolSize: 10,
-        minPoolSize: 0,
-        serverSelectionTimeoutMS: 8000,
-        connectTimeoutMS: 8000,
+        maxPoolSize,
+        minPoolSize,
+        maxIdleTimeMS: 60_000,
+        waitQueueTimeoutMS: 10_000,
+        serverSelectionTimeoutMS: 8_000,
+        connectTimeoutMS: 8_000,
+        retryWrites: true,
+        retryReads: true,
       });
     } catch (err) {
       globalStore.uri = null;
       globalStore.clientPromise = null;
       globalStore.indexesReady = false;
+      globalStore.transactionsSupported = null;
       throw err;
     }
     globalStore.uri = uri;
@@ -277,6 +289,7 @@ const getConnection = async () => {
       globalStore.uri = null;
       globalStore.clientPromise = null;
       globalStore.indexesReady = false;
+      globalStore.transactionsSupported = null;
       throw err;
     });
   }
@@ -786,6 +799,24 @@ const makeCrudClient = (session = null) => {
           throw mapMongoError(err);
         }
       },
+      createMany: async ({ data = [] } = {}) => {
+        if (!Array.isArray(data) || data.length === 0) return [];
+        const col = await getCollection("vote");
+        const now = new Date();
+        const docs = data.map((entry) => ({
+          position: entry.position ?? "General",
+          ...sanitizeDataForWrite(entry),
+          createdAt: now,
+        }));
+        try {
+          const result = await col.insertMany(docs, { ordered: true, ...opts });
+          return docs.map((doc, idx) =>
+            serializeDoc({ _id: result.insertedIds[idx], ...doc })
+          );
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
       groupBy: async ({ by = [], where, _count, _max } = {}) => {
         const col = await getCollection("vote");
         const pipeline = [];
@@ -1004,10 +1035,21 @@ const makeCrudClient = (session = null) => {
         const col = await getCollection("auditLog");
         const doc = {
           ...sanitizeDataForWrite(data),
-          createdAt: new Date(),
+          createdAt: data?.createdAt instanceof Date ? data.createdAt : new Date(),
         };
         const result = await col.insertOne(doc, opts);
         return serializeDoc({ _id: result.insertedId, ...doc });
+      },
+      createMany: async ({ data = [] } = {}) => {
+        if (!Array.isArray(data) || data.length === 0) return { count: 0 };
+        const col = await getCollection("auditLog");
+        const now = new Date();
+        const docs = data.map((entry) => ({
+          ...sanitizeDataForWrite(entry),
+          createdAt: entry?.createdAt instanceof Date ? entry.createdAt : now,
+        }));
+        const result = await col.insertMany(docs, { ordered: false, ...opts });
+        return { count: result.insertedCount };
       },
       deleteMany: async ({ where } = {}) => {
         const col = await getCollection("auditLog");
@@ -1163,17 +1205,28 @@ const makeCrudClient = (session = null) => {
         return Promise.all(input);
       }
       if (typeof input === "function") {
+        if (globalStore.transactionsSupported === false) {
+          return input(makeCrudClient(null));
+        }
         const { client: mongoClient } = await getConnection();
         const activeSession = mongoClient.startSession();
         try {
           let txResult;
-          await activeSession.withTransaction(async () => {
-            txResult = await input(makeCrudClient(activeSession));
-          });
+          await activeSession.withTransaction(
+            async () => {
+              txResult = await input(makeCrudClient(activeSession));
+            },
+            {
+              readPreference: "primary",
+              maxCommitTimeMS: 10_000,
+            }
+          );
+          globalStore.transactionsSupported = true;
           return txResult;
         } catch (err) {
           // Graceful fallback if MongoDB deployment is standalone (no replica set)
           if (err?.code === 20 || /Transaction numbers are only allowed/i.test(String(err?.message))) {
+            globalStore.transactionsSupported = false;
             return input(makeCrudClient(null));
           }
           throw err;

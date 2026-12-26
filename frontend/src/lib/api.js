@@ -43,7 +43,10 @@ const parseResponse = async (response, { skipAuthRedirect = false, requestToken 
     ) {
       unauthorizedHandler();
     }
-    throw new Error(data?.message || "Request failed. Please try again.");
+    const err = new Error(data?.message || "Request failed. Please try again.");
+    err.status = response.status;
+    err.data = data;
+    throw err;
   }
 
   return data;
@@ -51,11 +54,14 @@ const parseResponse = async (response, { skipAuthRedirect = false, requestToken 
 
 export const api = {
   request(path, options = {}) {
-    const { skipAuthRedirect = false, headers = {}, ...fetchOptions } = options;
+    const { skipAuthRedirect = false, timeoutMs = 0, headers = {}, ...fetchOptions } = options;
     const requestToken = memoryAuthToken;
     const authHeader = requestToken ? { Authorization: `Bearer ${requestToken}` } : {};
+    const controller = timeoutMs > 0 ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     return fetch(`${API_URL}${path}`, {
       credentials: "include",
+      ...(controller ? { signal: controller.signal } : {}),
       ...fetchOptions,
       headers: {
         "Content-Type": "application/json",
@@ -63,7 +69,24 @@ export const api = {
         ...authHeader,
         ...headers,
       },
-    }).then((response) => parseResponse(response, { skipAuthRedirect, requestToken }));
+    })
+      .then((response) => parseResponse(response, { skipAuthRedirect, requestToken }))
+      .catch((error) => {
+        if (error?.name === "AbortError") {
+          const timeoutErr = new Error("Request timed out while waiting for server confirmation.");
+          timeoutErr.status = 0;
+          timeoutErr.isTimeout = true;
+          throw timeoutErr;
+        }
+        if (typeof error?.status !== "number") {
+          error.status = 0;
+          error.isNetworkError = true;
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      });
   },
   get(path, options = {}) {
     return this.request(path, options);
