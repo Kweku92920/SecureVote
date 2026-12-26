@@ -22,7 +22,10 @@ const pageSize = 12;
 
 const CandidatesManagement = ({ user }) => {
   const navigate = useNavigate();
-  const canDelete = hasPermission(user?.roleType, "candidates:delete");
+  const canCreate = hasPermission(user, "candidates:create");
+  const canEdit = hasPermission(user, "candidates:edit");
+  const canImport = hasPermission(user, "candidates:import");
+  const canDelete = hasPermission(user, "candidates:delete");
   const [elections, setElections] = useState([]);
   const [positions, setPositions] = useState([]);
   const [candidates, setCandidates] = useState([]);
@@ -224,14 +227,18 @@ const CandidatesManagement = ({ user }) => {
         description="Manage nominees, positions, and portraits associated with each election."
         actions={
           <>
-            <Button variant="secondary" onClick={() => setImportOpen(true)} disabled={!elections.length}>
-              <Upload className="w-4 h-4" aria-hidden="true" />
-              Import CSV
-            </Button>
-            <Button onClick={openCreateDrawer} disabled={!elections.length}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              Add candidate
-            </Button>
+            {canImport && (
+              <Button variant="secondary" onClick={() => setImportOpen(true)} disabled={!elections.length}>
+                <Upload className="w-4 h-4" aria-hidden="true" />
+                Import CSV
+              </Button>
+            )}
+            {canCreate && (
+              <Button onClick={openCreateDrawer} disabled={!elections.length}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Add candidate
+              </Button>
+            )}
           </>
         }
       />
@@ -289,10 +296,12 @@ const CandidatesManagement = ({ user }) => {
               : "Add candidates to populate the ballot for the selected election."
           }
           action={
-            <Button onClick={openCreateDrawer} disabled={!elections.length}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              Add candidate
-            </Button>
+            canCreate ? (
+              <Button onClick={openCreateDrawer} disabled={!elections.length}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Add candidate
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -338,17 +347,19 @@ const CandidatesManagement = ({ user }) => {
                     </td>
                     <td className="py-3 pl-4 pr-5 text-right">
                       <div className="inline-flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          disabled={saving}
-                          onClick={() => openEditDrawer(candidate)}
-                          title="Edit candidate"
-                          aria-label={`Edit ${candidate.name}`}
-                          className="h-8 w-8"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </Button>
+                        {canEdit && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            disabled={saving}
+                            onClick={() => openEditDrawer(candidate)}
+                            title="Edit candidate"
+                            aria-label={`Edit ${candidate.name}`}
+                            className="h-8 w-8"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </Button>
+                        )}
                         {canDelete && (
                           <Button
                             variant="dangerGhost"

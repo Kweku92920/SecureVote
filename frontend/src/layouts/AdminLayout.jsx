@@ -15,10 +15,18 @@ const titleKeyByPath = {
   "/admin/settings": "settings",
 };
 
+const directTitleByPath = {
+  "/admin/positions": "Positions",
+  "/admin/sms": "SMS Messaging",
+  "/admin/roles": "Roles & Permissions",
+};
+
 const AdminLayout = ({ children, onLogout, user }) => {
   const location = useLocation();
   const { t } = useLanguage();
-  const title = t(titleKeyByPath[location.pathname] || "dashboard");
+  const title =
+    directTitleByPath[location.pathname] ||
+    t(titleKeyByPath[location.pathname] || "dashboard");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 

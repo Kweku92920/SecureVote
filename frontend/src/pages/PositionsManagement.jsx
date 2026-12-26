@@ -40,8 +40,10 @@ const EMPTY_FORM = {
 };
 
 const PositionsManagement = ({ user }) => {
-  const canDelete = hasPermission(user?.roleType, "elections:delete");
-  const canAssign = hasPermission(user?.roleType, "candidates:manage");
+  const canCreate = hasPermission(user, "positions:create");
+  const canEdit = hasPermission(user, "positions:edit");
+  const canDelete = hasPermission(user, "positions:delete");
+  const canAssign = hasPermission(user, "positions:assign");
   const confirm = useConfirm();
 
   const [elections, setElections] = useState([]);
@@ -261,10 +263,12 @@ const PositionsManagement = ({ user }) => {
         title="Positions"
         description="Define multiple positions per election, set candidate limits, and assign nominees."
         actions={
-          <Button onClick={openCreateModal} disabled={!elections.length}>
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            New position
-          </Button>
+          canCreate && (
+            <Button onClick={openCreateModal} disabled={!elections.length}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              New position
+            </Button>
+          )
         }
       />
 
@@ -339,10 +343,12 @@ const PositionsManagement = ({ user }) => {
           title="No positions defined"
           description="Add positions such as President, Secretary, or Treasurer to organize your ballot."
           action={
-            <Button onClick={openCreateModal}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              Create first position
-            </Button>
+            canCreate ? (
+              <Button onClick={openCreateModal}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Create first position
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -454,16 +460,18 @@ const PositionsManagement = ({ user }) => {
                   )}
 
                   <div className="inline-flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => openEditModal(pos)}
-                      title="Edit position"
-                      aria-label={`Edit ${pos.title}`}
-                      className="h-8.5 w-8.5"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </Button>
+                    {canEdit && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => openEditModal(pos)}
+                        title="Edit position"
+                        aria-label={`Edit ${pos.title}`}
+                        className="h-8.5 w-8.5"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </Button>
+                    )}
                     {canDelete && (
                       <Button
                         variant="dangerGhost"

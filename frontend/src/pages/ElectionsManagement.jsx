@@ -41,7 +41,10 @@ const actionLabels = {
 };
 
 const ElectionsManagement = ({ user }) => {
-  const canDelete = hasPermission(user?.roleType, "elections:delete");
+  const canCreate = hasPermission(user, "elections:create");
+  const canEdit = hasPermission(user, "elections:edit");
+  const canManageStatus = hasPermission(user, "elections:manage");
+  const canDelete = hasPermission(user, "elections:delete");
   const [currentFilter, setCurrentFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState("table");
@@ -144,10 +147,12 @@ const ElectionsManagement = ({ user }) => {
         title="Elections"
         description="Create, schedule, and control the lifecycle of every election."
         actions={
-          <Button onClick={() => setIsModalOpen(true)}>
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            New election
-          </Button>
+          canCreate && (
+            <Button onClick={() => setIsModalOpen(true)}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              New election
+            </Button>
+          )
         }
       />
 
@@ -240,10 +245,12 @@ const ElectionsManagement = ({ user }) => {
               : "Create your first election to begin onboarding candidates and voters."
           }
           action={
-            <Button onClick={() => setIsModalOpen(true)}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              New election
-            </Button>
+            canCreate ? (
+              <Button onClick={() => setIsModalOpen(true)}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                New election
+              </Button>
+            ) : undefined
           }
         />
       ) : viewMode === "grid" ? (
@@ -259,8 +266,8 @@ const ElectionsManagement = ({ user }) => {
               status={election.status}
               colorIndex={idx}
               onDetails={() => setDetailElection(election)}
-              onStatusChange={() => handleStatusChange(election)}
-              onEdit={() => setEditingElection(election)}
+              onStatusChange={canManageStatus ? () => handleStatusChange(election) : undefined}
+              onEdit={canEdit ? () => setEditingElection(election) : undefined}
               onDelete={canDelete ? () => handleDelete(election.id) : undefined}
             />
           ))}
@@ -318,24 +325,28 @@ const ElectionsManagement = ({ user }) => {
                       </td>
                       <td className="py-3.5 pl-4 pr-5 text-right">
                         <div className="inline-flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleStatusChange(election)}
-                          >
-                            <ActionIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                            {action.label}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setEditingElection(election)}
-                            title="Edit election"
-                            aria-label={`Edit ${election.title}`}
-                            className="h-8 w-8"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </Button>
+                          {canManageStatus && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleStatusChange(election)}
+                            >
+                              <ActionIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                              {action.label}
+                            </Button>
+                          )}
+                          {canEdit && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setEditingElection(election)}
+                              title="Edit election"
+                              aria-label={`Edit ${election.title}`}
+                              className="h-8 w-8"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
                           {canDelete && (
                             <Button
                               variant="dangerGhost"
@@ -384,20 +395,24 @@ const ElectionsManagement = ({ user }) => {
                   Delete election
                 </Button>
               )}
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  const target = detailElection;
-                  setDetailElection(null);
-                  setEditingElection(target);
-                }}
-              >
-                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                Edit
-              </Button>
-              <Button variant="secondary" onClick={() => handleStatusChange(detailElection)}>
-                {(actionLabels[detailElection.status] || actionLabels.draft).label}
-              </Button>
+              {canEdit && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    const target = detailElection;
+                    setDetailElection(null);
+                    setEditingElection(target);
+                  }}
+                >
+                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                  Edit
+                </Button>
+              )}
+              {canManageStatus && (
+                <Button variant="secondary" onClick={() => handleStatusChange(detailElection)}>
+                  {(actionLabels[detailElection.status] || actionLabels.draft).label}
+                </Button>
+              )}
               <Button onClick={() => setDetailElection(null)}>Close</Button>
             </>
           )

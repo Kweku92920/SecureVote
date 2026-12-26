@@ -15,9 +15,10 @@ import {
   PanelLeftOpen,
   Layers,
   MessageSquare,
+  ShieldCheck,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
-import { getRoleHomePath, hasPermission } from "../lib/permissions";
+import { getRoleHomePath, hasAnyPermission } from "../lib/permissions";
 import BrandLogo from "./BrandLogo";
 
 const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogout, user }) => {
@@ -30,26 +31,27 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
     {
       label: t("overview"),
       items: [
-        { id: "dashboard", path: "/admin", label: t("dashboard"), icon: LayoutDashboard, permission: "dashboard:view" },
-        { id: "results", path: "/admin/results", label: t("liveResults"), icon: BarChart3, permission: "results:view" },
+        { id: "dashboard", path: "/admin", label: t("dashboard"), icon: LayoutDashboard, permissions: ["dashboard:view"] },
+        { id: "results", path: "/admin/results", label: t("liveResults"), icon: BarChart3, permissions: ["results:view", "results:export"] },
       ],
     },
     {
       label: t("management"),
       items: [
-        { id: "elections", path: "/admin/elections", label: t("elections"), icon: Vote, permission: "elections:manage" },
-        { id: "positions", path: "/admin/positions", label: "Positions", icon: Layers, permission: "elections:manage" },
-        { id: "candidates", path: "/admin/candidates", label: t("candidates"), icon: Users, permission: "candidates:manage" },
-        { id: "voters", path: "/admin/voters", label: t("voters"), icon: UserCheck, permission: "voters:manage" },
-        { id: "cards", path: "/admin/cards", label: t("voterCards"), icon: IdCard, permission: "cards:view" },
+        { id: "elections", path: "/admin/elections", label: t("elections"), icon: Vote, permissions: ["elections:view"] },
+        { id: "positions", path: "/admin/positions", label: "Positions", icon: Layers, permissions: ["positions:view"] },
+        { id: "candidates", path: "/admin/candidates", label: t("candidates"), icon: Users, permissions: ["candidates:view"] },
+        { id: "voters", path: "/admin/voters", label: t("voters"), icon: UserCheck, permissions: ["voters:view"] },
+        { id: "cards", path: "/admin/cards", label: t("voterCards"), icon: IdCard, permissions: ["cards:view"] },
       ],
     },
     {
       label: "Settings",
       items: [
-        { id: "audit", path: "/admin/audit-logs", label: t("auditLogs"), icon: FileText, permission: "audit:view" },
-        { id: "sms", path: "/admin/sms", label: "SMS Messaging", icon: MessageSquare, permission: "sms:broadcast" },
-        { id: "settings", path: "/admin/settings", label: "General Settings", icon: Settings, permission: "settings:manage" },
+        { id: "audit", path: "/admin/audit-logs", label: t("auditLogs"), icon: FileText, permissions: ["audit:view"] },
+        { id: "sms", path: "/admin/sms", label: "SMS Messaging", icon: MessageSquare, permissions: ["sms:view", "sms:broadcast", "sms:configure"] },
+        { id: "roles", path: "/admin/roles", label: "Roles & Permissions", icon: ShieldCheck, permissions: ["roles:view", "roles:manage", "roles:grant"] },
+        { id: "settings", path: "/admin/settings", label: "General Settings", icon: Settings, permissions: ["settings:view", "settings:manage", "admins:view", "danger:reset", "danger:purge"] },
       ],
     },
   ];
@@ -74,7 +76,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
       >
         <button
           type="button"
-          onClick={() => handleNavigate(getRoleHomePath(roleType))}
+          onClick={() => handleNavigate(getRoleHomePath(user || roleType))}
           className="flex items-center gap-2.5 min-w-0 focus-visible:outline-offset-4 rounded-lg"
           title="SecureVote Admin"
         >
@@ -101,7 +103,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
       {/* Navigation groups with active gradient pill */}
       <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
         {sections.map((section) => {
-          const visibleItems = section.items.filter((item) => hasPermission(roleType, item.permission));
+          const visibleItems = section.items.filter((item) => hasAnyPermission(user, item.permissions));
           if (!visibleItems.length) return null;
           return (
             <div key={section.label} className="space-y-1">

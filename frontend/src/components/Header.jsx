@@ -125,7 +125,7 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
                   <p className="text-[12px] text-[var(--sv-text-muted)] truncate font-mono">
                     @{user?.username || "admin"}
                   </p>
-                  <Badge tone={getRoleTone(user?.roleType)}>
+                  <Badge tone={getRoleTone(user?.roleType, user?.roleColor)}>
                     {user?.roleType || "Admin"}
                   </Badge>
                 </div>

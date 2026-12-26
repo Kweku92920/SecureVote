@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import StatCard from "../components/StatCard";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
 import {
   Badge,
@@ -120,8 +121,12 @@ const getMinScheduleInput = () => {
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
 };
 
-const SmsManagement = () => {
+const SmsManagement = ({ user }) => {
   const confirm = useConfirm();
+  const canBroadcast = hasPermission(user, "sms:broadcast");
+  const canEdit = hasPermission(user, "sms:edit");
+  const canDelete = hasPermission(user, "sms:delete");
+  const canConfigure = hasPermission(user, "sms:configure");
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -905,16 +910,22 @@ const SmsManagement = () => {
               </div>
 
               <div className="flex items-center justify-end gap-2.5 pt-1">
-                <Button type="submit" loading={sending} disabled={sending || targetCount === 0}>
-                  {sendMode === "schedule" ? (
-                    <CalendarClock className="w-4 h-4" aria-hidden="true" />
-                  ) : (
-                    <Send className="w-4 h-4" aria-hidden="true" />
-                  )}
-                  {sendMode === "schedule"
-                    ? `Schedule for ${targetCount} voter${targetCount === 1 ? "" : "s"}`
-                    : `Send to ${targetCount} voter${targetCount === 1 ? "" : "s"}`}
-                </Button>
+                {canBroadcast ? (
+                  <Button type="submit" loading={sending} disabled={sending || targetCount === 0}>
+                    {sendMode === "schedule" ? (
+                      <CalendarClock className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Send className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    {sendMode === "schedule"
+                      ? `Schedule for ${targetCount} voter${targetCount === 1 ? "" : "s"}`
+                      : `Send to ${targetCount} voter${targetCount === 1 ? "" : "s"}`}
+                  </Button>
+                ) : (
+                  <p className="text-[12.5px] font-medium text-[var(--sv-text-muted)]">
+                    Read-only access — sending SMS requires broadcast permission.
+                  </p>
+                )}
               </div>
             </form>
           </CardBody>
@@ -955,20 +966,24 @@ const SmsManagement = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <Button type="submit" loading={savingConfig}>
-                    <Save className="w-4 h-4" aria-hidden="true" />
-                    Save settings
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    loading={syncingContacts}
-                    disabled={audienceCounts.verified === 0}
-                    onClick={handleSyncContacts}
-                  >
-                    <CloudUpload className="w-4 h-4" aria-hidden="true" />
-                    Sync verified voters
-                  </Button>
+                  {canConfigure && (
+                    <>
+                      <Button type="submit" loading={savingConfig}>
+                        <Save className="w-4 h-4" aria-hidden="true" />
+                        Save settings
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        loading={syncingContacts}
+                        disabled={audienceCounts.verified === 0}
+                        onClick={handleSyncContacts}
+                      >
+                        <CloudUpload className="w-4 h-4" aria-hidden="true" />
+                        Sync verified voters
+                      </Button>
+                    </>
+                  )}
                 </div>
               </form>
             </CardBody>
@@ -1108,26 +1123,32 @@ const SmsManagement = () => {
                         {item.notConfiguredCount > 0 && (
                           <Badge tone="warning">{item.notConfiguredCount} pending setup</Badge>
                         )}
-                        <div className="flex items-center gap-1 ml-1">
-                          <button
-                            type="button"
-                            onClick={() => openEditBroadcast(item)}
-                            className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
-                            aria-label={`Edit ${item.title || "broadcast"}`}
-                            title="Edit record"
-                          >
-                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteBroadcast(item)}
-                            className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
-                            aria-label={`Delete ${item.title || "broadcast"}`}
-                            title="Delete record"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
+                        {(canEdit || canDelete) && (
+                          <div className="flex items-center gap-1 ml-1">
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => openEditBroadcast(item)}
+                                className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                                aria-label={`Edit ${item.title || "broadcast"}`}
+                                title="Edit record"
+                              >
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteBroadcast(item)}
+                                className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
+                                aria-label={`Delete ${item.title || "broadcast"}`}
+                                title="Delete record"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                     <p className="text-[13px] text-[var(--sv-text-secondary)] whitespace-pre-wrap">
@@ -1196,26 +1217,32 @@ const SmsManagement = () => {
                             : formatTimestamp(log.createdAt)}
                         </td>
                         <td className="py-3 px-4 sm:px-6 whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openEditLog(log)}
-                              className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
-                              aria-label={`Edit SMS record for ${log.recipientName || log.phone}`}
-                              title="Edit record"
-                            >
-                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteLog(log)}
-                              className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
-                              aria-label={`Delete SMS record for ${log.recipientName || log.phone}`}
-                              title="Delete record"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
+                          {(canEdit || canDelete) && (
+                            <div className="flex items-center justify-end gap-1">
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditLog(log)}
+                                  className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                                  aria-label={`Edit SMS record for ${log.recipientName || log.phone}`}
+                                  title="Edit record"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLog(log)}
+                                  className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
+                                  aria-label={`Delete SMS record for ${log.recipientName || log.phone}`}
+                                  title="Delete record"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );

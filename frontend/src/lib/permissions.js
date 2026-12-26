@@ -4,47 +4,243 @@ export const ROLES = {
   VIEWER: "Viewer",
 };
 
+export const ROLE_COLORS = ["indigo", "cyan", "emerald", "amber", "violet", "rose"];
+
+export const PERMISSION_MODULES = [
+  {
+    id: "dashboard",
+    label: "Command Center",
+    description: "Dashboard overview, participation totals, and quick actions.",
+    permissions: [
+      { key: "dashboard:view", action: "View", label: "View dashboard", description: "Open the command center and live election overview." },
+    ],
+  },
+  {
+    id: "results",
+    label: "Live Results & Broadcast",
+    description: "Real-time vote tallies, podium broadcast view, and report exports.",
+    permissions: [
+      { key: "results:view", action: "View", label: "View live results", description: "Inspect candidate rankings, tallies, and turnout metrics." },
+      { key: "results:broadcast", action: "Manage", label: "Open broadcast mode", description: "Launch the full-screen live podium broadcast display." },
+      { key: "results:export", action: "Export", label: "Export & print results", description: "Download CSV summaries and print results reports." },
+    ],
+  },
+  {
+    id: "elections",
+    label: "Elections",
+    description: "Create, schedule, open/pause/end, and remove elections.",
+    permissions: [
+      { key: "elections:view", action: "View", label: "View elections", description: "Browse all draft, active, paused, and ended elections." },
+      { key: "elections:create", action: "Create", label: "Create elections", description: "Add new elections and configure schedules." },
+      { key: "elections:edit", action: "Edit", label: "Edit elections", description: "Modify election titles, descriptions, dates, and rules." },
+      { key: "elections:manage", action: "Approve", label: "Control election status", description: "Start, pause, resume, or end elections." },
+      { key: "elections:delete", action: "Delete", label: "Delete elections", description: "Permanently remove elections and linked records." },
+    ],
+  },
+  {
+    id: "positions",
+    label: "Positions",
+    description: "Manage contest positions, candidate limits, and nominee assignments.",
+    permissions: [
+      { key: "positions:view", action: "View", label: "View positions", description: "Inspect election positions and candidate quotas." },
+      { key: "positions:create", action: "Create", label: "Create positions", description: "Add new positions to elections." },
+      { key: "positions:edit", action: "Edit", label: "Edit positions", description: "Rename positions, update descriptions, limits, and order." },
+      { key: "positions:assign", action: "Manage", label: "Assign candidates", description: "Link or move candidates into positions." },
+      { key: "positions:delete", action: "Delete", label: "Delete positions", description: "Remove positions that have no recorded votes." },
+    ],
+  },
+  {
+    id: "candidates",
+    label: "Candidates",
+    description: "Manage nominees, party details, portraits, and bulk imports.",
+    permissions: [
+      { key: "candidates:view", action: "View", label: "View candidates", description: "Browse all registered candidates across elections." },
+      { key: "candidates:create", action: "Create", label: "Add candidates", description: "Create individual candidate profiles." },
+      { key: "candidates:edit", action: "Edit", label: "Edit candidates", description: "Modify candidate details, parties, and portraits." },
+      { key: "candidates:import", action: "Import", label: "Import candidates", description: "Bulk import candidates from spreadsheets." },
+      { key: "candidates:delete", action: "Delete", label: "Delete candidates", description: "Remove candidates from elections." },
+    ],
+  },
+  {
+    id: "voters",
+    label: "Voters",
+    description: "Voter registration, verification approvals, secret codes, and participation.",
+    permissions: [
+      { key: "voters:view", action: "View", label: "View voters & participation", description: "View voter registry, who has voted, and who has not." },
+      { key: "voters:create", action: "Create", label: "Register voters", description: "Add new voter accounts individually." },
+      { key: "voters:edit", action: "Edit", label: "Edit voters", description: "Modify voter profiles and run bulk updates." },
+      { key: "voters:approve", action: "Approve", label: "Verify & manage access", description: "Approve pending voters and revoke or restore access codes." },
+      { key: "voters:import", action: "Import", label: "Import voters CSV", description: "Bulk register voters from CSV files." },
+      { key: "voters:regenerate", action: "Manage", label: "Regenerate secret codes", description: "Issue new login codes to voters." },
+      { key: "voters:verify_sms", action: "Manage", label: "Send verification SMS", description: "Trigger post-vote SMS verification codes to voters." },
+      { key: "voters:delete", action: "Delete", label: "Delete voters", description: "Delete individual or selected voter records." },
+    ],
+  },
+  {
+    id: "cards",
+    label: "Voter Cards",
+    description: "Printable voter ID cards and credential slips.",
+    permissions: [
+      { key: "cards:view", action: "View", label: "View & print voter cards", description: "Generate and print voter verification cards." },
+    ],
+  },
+  {
+    id: "sms",
+    label: "SMS Messaging",
+    description: "Arkesel bulk SMS notifications, scheduling, logs, and contacts sync.",
+    permissions: [
+      { key: "sms:view", action: "View", label: "View SMS history & balance", description: "See SMS overview, balance, campaigns, and delivery logs." },
+      { key: "sms:broadcast", action: "Create", label: "Send & schedule SMS", description: "Compose and dispatch bulk or scheduled SMS messages." },
+      { key: "sms:edit", action: "Edit", label: "Edit SMS records", description: "Update saved campaigns and delivery log entries." },
+      { key: "sms:delete", action: "Delete", label: "Delete SMS records", description: "Remove SMS campaigns and delivery log entries." },
+      { key: "sms:configure", action: "Manage", label: "Configure Arkesel & sync", description: "Update sender ID, phone book, and sync contacts." },
+    ],
+  },
+  {
+    id: "audit",
+    label: "Audit Logs",
+    description: "Activity history, sign-in logs, and retention cleanup.",
+    permissions: [
+      { key: "audit:view", action: "View", label: "View audit trail", description: "Inspect administrative activity and login records." },
+      { key: "audit:purge", action: "Delete", label: "Purge old audit logs", description: "Delete audit entries older than 90 days." },
+    ],
+  },
+  {
+    id: "admins",
+    label: "Administrators",
+    description: "Console user accounts, role assignments, and password resets.",
+    permissions: [
+      { key: "admins:view", action: "View", label: "View administrators", description: "See all administrator and viewer accounts." },
+      { key: "admins:create", action: "Create", label: "Create administrators", description: "Add new user accounts to the console." },
+      { key: "admins:edit", action: "Edit", label: "Edit administrators", description: "Update names, usernames, and reset passwords." },
+      { key: "admins:assign_role", action: "Manage", label: "Assign user roles", description: "Change the role assigned to an administrator." },
+      { key: "admins:delete", action: "Delete", label: "Delete administrators", description: "Remove user accounts from the console." },
+    ],
+  },
+  {
+    id: "roles",
+    label: "Roles & Permissions",
+    description: "Custom role creation, permission matrix, and per-user overrides.",
+    permissions: [
+      { key: "roles:view", action: "View", label: "View roles & matrix", description: "Inspect roles, module permissions, and user access." },
+      { key: "roles:manage", action: "Manage", label: "Manage custom roles", description: "Create, edit, duplicate, and delete custom roles." },
+      { key: "roles:grant", action: "Approve", label: "Grant & revoke user access", description: "Modify individual permission grants and revocations." },
+    ],
+  },
+  {
+    id: "settings",
+    label: "General Settings",
+    description: "System preferences, security policies, and destructive maintenance.",
+    permissions: [
+      { key: "settings:view", action: "View", label: "View settings", description: "View console preferences and security rules." },
+      { key: "settings:manage", action: "Manage", label: "Modify settings", description: "Update theme, audit logging, IP restriction, and session settings." },
+      { key: "danger:reset", action: "Delete", label: "Reset all elections", description: "Permanently delete all elections, candidates, and votes." },
+      { key: "danger:purge", action: "Delete", label: "Purge historical logs", description: "Clear historical audit records from the danger zone." },
+    ],
+  },
+];
+
+export const ALL_PERMISSION_KEYS = PERMISSION_MODULES.flatMap((mod) =>
+  mod.permissions.map((perm) => perm.key)
+);
+
 export const ROLE_PERMISSIONS = {
-  [ROLES.SUPER_ADMIN]: [
-    "dashboard:view",
-    "results:view",
-    "elections:manage",
-    "elections:delete",
-    "candidates:manage",
-    "candidates:delete",
-    "voters:manage",
-    "voters:delete",
-    "cards:view",
-    "audit:view",
-    "settings:manage",
-    "admins:manage",
-    "sms:broadcast",
-    "danger:reset",
-    "danger:purge",
-  ],
+  [ROLES.SUPER_ADMIN]: [...ALL_PERMISSION_KEYS],
   [ROLES.ADMIN]: [
     "dashboard:view",
     "results:view",
+    "results:broadcast",
+    "results:export",
+    "elections:view",
+    "elections:create",
+    "elections:edit",
     "elections:manage",
-    "candidates:manage",
-    "voters:manage",
+    "positions:view",
+    "positions:create",
+    "positions:edit",
+    "positions:assign",
+    "candidates:view",
+    "candidates:create",
+    "candidates:edit",
+    "candidates:import",
+    "voters:view",
+    "voters:create",
+    "voters:edit",
+    "voters:approve",
+    "voters:import",
+    "voters:regenerate",
+    "voters:verify_sms",
     "cards:view",
   ],
-  [ROLES.VIEWER]: [
-    "results:view",
-  ],
+  [ROLES.VIEWER]: ["results:view", "results:broadcast"],
 };
 
-export const hasPermission = (roleType, permission) => {
-  const perms = ROLE_PERMISSIONS[roleType] || [];
+export const ACTION_TONE_MAP = {
+  View: "info",
+  Create: "success",
+  Edit: "accent",
+  Delete: "danger",
+  Manage: "warning",
+  Approve: "success",
+  Import: "info",
+  Export: "neutral",
+};
+
+export const hasPermission = (userOrRole, permission) => {
+  if (!permission) return true;
+  if (!userOrRole) return false;
+  if (typeof userOrRole === "object") {
+    if (userOrRole.roleType === ROLES.SUPER_ADMIN) return true;
+    if (Array.isArray(userOrRole.permissions)) {
+      return userOrRole.permissions.includes(permission);
+    }
+    const fallback = ROLE_PERMISSIONS[userOrRole.roleType] || [];
+    return fallback.includes(permission);
+  }
+  if (userOrRole === ROLES.SUPER_ADMIN) return true;
+  const perms = ROLE_PERMISSIONS[userOrRole] || [];
   return perms.includes(permission);
 };
 
-export const getRoleHomePath = (roleType) =>
-  roleType === ROLES.VIEWER ? "/admin/results" : "/admin";
+export const hasAnyPermission = (userOrRole, permissions = []) => {
+  if (!Array.isArray(permissions) || permissions.length === 0) return true;
+  return permissions.some((perm) => hasPermission(userOrRole, perm));
+};
 
-export const getRoleTone = (roleType) => {
+const ROUTE_PRIORITY = [
+  { path: "/admin", permission: "dashboard:view" },
+  { path: "/admin/results", permission: "results:view" },
+  { path: "/admin/elections", permission: "elections:view" },
+  { path: "/admin/positions", permission: "positions:view" },
+  { path: "/admin/candidates", permission: "candidates:view" },
+  { path: "/admin/voters", permission: "voters:view" },
+  { path: "/admin/cards", permission: "cards:view" },
+  { path: "/admin/sms", permission: "sms:view" },
+  { path: "/admin/audit-logs", permission: "audit:view" },
+  { path: "/admin/roles", permission: "roles:view" },
+  { path: "/admin/settings", permission: "settings:view" },
+];
+
+export const getRoleHomePath = (userOrRole) => {
+  for (const route of ROUTE_PRIORITY) {
+    if (hasPermission(userOrRole, route.permission)) return route.path;
+  }
+  if (typeof userOrRole === "string" && userOrRole === ROLES.VIEWER) {
+    return "/admin/results";
+  }
+  return "/admin/results";
+};
+
+export const getRoleTone = (roleType, customColor) => {
+  if (customColor) {
+    if (customColor === "violet" || customColor === "indigo") return "accent";
+    if (customColor === "cyan") return "info";
+    if (customColor === "emerald") return "success";
+    if (customColor === "amber") return "warning";
+    if (customColor === "rose") return "danger";
+  }
   if (roleType === ROLES.SUPER_ADMIN) return "accent";
   if (roleType === ROLES.ADMIN) return "info";
-  return "neutral";
+  if (roleType === ROLES.VIEWER) return "neutral";
+  return "info";
 };

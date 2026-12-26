@@ -7,6 +7,7 @@ const COLLECTIONS = {
   candidate: "Candidate",
   vote: "Vote",
   admin: "Admin",
+  role: "Role",
   adminSession: "AdminSession",
   auditLog: "AuditLog",
   smsBroadcast: "SmsBroadcast",
@@ -221,6 +222,7 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.vote).createIndex({ electionId: 1, candidateId: 1, position: 1 }),
     db.collection(COLLECTIONS.vote).createIndex({ voterId: 1, electionId: 1 }),
     db.collection(COLLECTIONS.admin).createIndex({ username: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.role).createIndex({ name: 1 }, { unique: true }),
     db.collection(COLLECTIONS.adminSession).createIndex({ tokenHash: 1 }, { unique: true }),
     db.collection(COLLECTIONS.adminSession).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     db.collection(COLLECTIONS.adminSession).createIndex({ adminId: 1 }),
@@ -897,6 +899,71 @@ const makeCrudClient = (session = null) => {
         const col = await getCollection("admin");
         const result = await col.deleteMany(toMongoFilter(where), opts);
         return { count: result.deletedCount };
+      },
+    },
+
+    role: {
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("role");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      findFirst: async (args = {}) => {
+        const rows = await runQueryList("role", { ...args, take: 1 });
+        return rows[0] ?? null;
+      },
+      findMany: async (args = {}) => runQueryList("role", args),
+      count: async ({ where } = {}) => {
+        const col = await getCollection("role");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("role");
+        const now = new Date();
+        const doc = {
+          description: "",
+          color: "indigo",
+          permissions: [],
+          isSystem: false,
+          isLocked: false,
+          ...sanitizeDataForWrite(data),
+          createdAt: now,
+          updatedAt: now,
+        };
+        try {
+          const result = await col.insertOne(doc, opts);
+          return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("role");
+        try {
+          const result = await col.findOneAndUpdate(
+            toMongoFilter(where),
+            { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+            { returnDocument: "after", ...opts }
+          );
+          if (!result) throw createError("P2025", "Role not found", 404);
+          return serializeDoc(result);
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      upsert: async ({ where, update, create }) => {
+        const col = await getCollection("role");
+        const existing = await col.findOne(toMongoFilter(where), opts);
+        if (existing) {
+          return client.role.update({ where: { id: String(existing._id) }, data: update });
+        }
+        return client.role.create({ data: create });
+      },
+      delete: async ({ where }) => {
+        const col = await getCollection("role");
+        const doc = await col.findOneAndDelete(toMongoFilter(where), opts);
+        if (!doc) throw createError("P2025", "Role not found", 404);
+        return serializeDoc(doc);
       },
     },
 

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { languages, useLanguage } from "../context/LanguageContext";
 import { api, setAuthToken } from "../lib/api";
+import { getRoleHomePath } from "../lib/permissions";
 import { Button, FieldError, Input, Label, Select } from "../components/ui";
 import BrandLogo from "../components/BrandLogo";
 
@@ -85,7 +86,7 @@ const AdminLoginPage = ({ onLogin }) => {
       setAuthToken(response.token);
       onLogin(response.user);
       toast.success("Signed in to Election Command Center.");
-      navigate(response.user?.roleType === "Viewer" ? "/admin/results" : "/admin", { replace: true });
+      navigate(getRoleHomePath(response.user), { replace: true });
     } catch (error) {
       setFormError(error.message);
     } finally {

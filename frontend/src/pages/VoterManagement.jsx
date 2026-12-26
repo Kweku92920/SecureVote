@@ -32,8 +32,14 @@ const pageSize = 15;
 const VoterManagement = ({ user }) => {
   const { t } = useLanguage();
   const navigate = useNavigate();
-  const canDelete = hasPermission(user?.roleType, "voters:delete");
-  const canBroadcastSms = hasPermission(user?.roleType, "sms:broadcast");
+  const canCreate = hasPermission(user, "voters:create");
+  const canEdit = hasPermission(user, "voters:edit");
+  const canApprove = hasPermission(user, "voters:approve");
+  const canImport = hasPermission(user, "voters:import");
+  const canRegenerate = hasPermission(user, "voters:regenerate");
+  const canVerifySms = hasPermission(user, "voters:verify_sms");
+  const canDelete = hasPermission(user, "voters:delete");
+  const canBroadcastSms = hasPermission(user, "sms:broadcast");
   const [filterType, setFilterType] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState("name");
@@ -337,23 +343,29 @@ const VoterManagement = ({ user }) => {
                 Broadcast SMS
               </Button>
             )}
-            <Button
-              variant="secondary"
-              loading={bulkSendingSms}
-              disabled={bulkSendingSms || metrics.voted === 0}
-              onClick={() => handleBulkSendSms("all_voted_signed_off")}
-            >
-              <MessageSquare className="w-4 h-4" aria-hidden="true" />
-              Send SMS to voted
-            </Button>
-            <Button variant="secondary" onClick={() => setIsImportCsvOpen(true)}>
-              <Upload className="w-4 h-4" aria-hidden="true" />
-              {t("importCsv")}
-            </Button>
-            <Button onClick={() => setIsAddVoterOpen(true)}>
-              <UserPlus className="w-4 h-4" aria-hidden="true" />
-              {t("addVoter")}
-            </Button>
+            {canVerifySms && (
+              <Button
+                variant="secondary"
+                loading={bulkSendingSms}
+                disabled={bulkSendingSms || metrics.voted === 0}
+                onClick={() => handleBulkSendSms("all_voted_signed_off")}
+              >
+                <MessageSquare className="w-4 h-4" aria-hidden="true" />
+                Send SMS to voted
+              </Button>
+            )}
+            {canImport && (
+              <Button variant="secondary" onClick={() => setIsImportCsvOpen(true)}>
+                <Upload className="w-4 h-4" aria-hidden="true" />
+                {t("importCsv")}
+              </Button>
+            )}
+            {canCreate && (
+              <Button onClick={() => setIsAddVoterOpen(true)}>
+                <UserPlus className="w-4 h-4" aria-hidden="true" />
+                {t("addVoter")}
+              </Button>
+            )}
           </>
         }
       />
@@ -428,19 +440,23 @@ const VoterManagement = ({ user }) => {
             {selectedVoters.length} {t("selectedVoters")}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={bulkSendingSms}
-              onClick={() => handleBulkSendSms("selected")}
-            >
-              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-              Send SMS verification
-            </Button>
-            <Button variant="secondary" size="sm" onClick={handleBulkEditOpen}>
-              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-              Edit selected
-            </Button>
+            {canVerifySms && (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={bulkSendingSms}
+                onClick={() => handleBulkSendSms("selected")}
+              >
+                <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                Send SMS verification
+              </Button>
+            )}
+            {canApprove && (
+              <Button variant="secondary" size="sm" onClick={handleBulkEditOpen}>
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                Edit selected
+              </Button>
+            )}
             {canDelete && (
               <Button variant="danger" size="sm" onClick={handleBulkDelete}>
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -467,10 +483,12 @@ const VoterManagement = ({ user }) => {
               : "Add voters manually or import a CSV roster to issue voting codes."
           }
           action={
-            <Button onClick={() => setIsAddVoterOpen(true)}>
-              <UserPlus className="w-4 h-4" aria-hidden="true" />
-              {t("addVoter")}
-            </Button>
+            canCreate ? (
+              <Button onClick={() => setIsAddVoterOpen(true)}>
+                <UserPlus className="w-4 h-4" aria-hidden="true" />
+                {t("addVoter")}
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -536,9 +554,9 @@ const VoterManagement = ({ user }) => {
                     selected={selectedVoters.includes(voter.id)}
                     sendingSms={sendingSmsIds.includes(voter.id)}
                     onSelect={() => toggleVoterSelection(voter.id)}
-                    onSendSms={() => handleSendSmsToVoter(voter)}
-                    onEdit={() => setEditingVoter(voter)}
-                    onRegenerate={() => handleRegenerate(voter.id)}
+                    onSendSms={canVerifySms ? () => handleSendSmsToVoter(voter) : undefined}
+                    onEdit={canEdit || canApprove ? () => setEditingVoter(voter) : undefined}
+                    onRegenerate={canRegenerate ? () => handleRegenerate(voter.id) : undefined}
                     onDelete={canDelete ? () => handleDelete(voter.id) : undefined}
                   />
                 ))}

@@ -21,10 +21,24 @@ import {
   parseCookieHeader,
   revokeAdminSession,
   revokeAllSessionsForAdmin,
-  sanitizeAdmin,
   verifyPassword,
 } from "./authService.js";
-import { ROLES, VALID_ROLES, hasPermission, normalizeRole } from "./permissions.js";
+import {
+  ALL_PERMISSION_KEYS,
+  PERMISSION_MODULES,
+  ROLES,
+  ROLE_COLORS,
+  findInvalidPermissions,
+  hasPermission,
+  sanitizePermissionList,
+} from "./permissions.js";
+import {
+  enrichAdminWithAccess,
+  getAdminEffectiveAccess,
+  getRolesMap,
+  invalidateRolesCache,
+  listRoles,
+} from "./roleService.js";
 import { cached, cacheDelByPrefix } from "./cacheService.js";
 import {
   createCandidate,
@@ -253,7 +267,12 @@ const resolveAdminSession = async (req) => {
         username: envAdmin.username,
         name: "Election Administrator",
         roleType: ROLES.SUPER_ADMIN,
+        roleColor: "violet",
+        isSuperAdmin: true,
         isEnvAdmin: true,
+        permissions: [...ALL_PERMISSION_KEYS],
+        customPermissions: [],
+        revokedPermissions: [],
       },
       csrfFailed: false,
     };
@@ -265,20 +284,27 @@ const resolveAdminSession = async (req) => {
     await revokeAdminSession(prisma, token);
     return { admin: null, csrfFailed: false };
   }
+  const access = await getAdminEffectiveAccess(prisma, dbAdmin);
   return {
     admin: {
       id: dbAdmin.id,
       username: dbAdmin.username,
       name: dbAdmin.name,
-      roleType: normalizeRole(dbAdmin.role),
+      roleType: access.roleName,
+      roleColor: access.roleColor,
+      isSuperAdmin: access.isSuperAdmin,
       isEnvAdmin: false,
+      permissions: access.permissions,
+      customPermissions: access.customPermissions,
+      revokedPermissions: access.revokedPermissions,
     },
     csrfFailed: false,
   };
 };
 
-const requirePermission = (permission) =>
-  asyncHandler(async (req, res, next) => {
+const requirePermission = (...requiredPermissions) => {
+  const keys = requiredPermissions.flat().filter(Boolean);
+  return asyncHandler(async (req, res, next) => {
     const { admin, csrfFailed } = await resolveAdminSession(req);
     if (csrfFailed) {
       return res.status(403).json({
@@ -292,7 +318,11 @@ const requirePermission = (permission) =>
         code: "AUTH_REQUIRED",
       });
     }
-    if (!hasPermission(admin.roleType, permission)) {
+    const allowed =
+      admin.isSuperAdmin ||
+      keys.length === 0 ||
+      keys.some((perm) => hasPermission(admin.permissions, perm));
+    if (!allowed) {
       return res.status(403).json({
         message: `Access denied. Your ${admin.roleType} role does not have permission for this action.`,
         code: "FORBIDDEN",
@@ -301,6 +331,7 @@ const requirePermission = (permission) =>
     req.adminUser = admin;
     next();
   });
+};
 
 const sanitizeSettingsInput = (body = {}) => {
   const allowed = {};
@@ -482,7 +513,12 @@ app.post("/api/auth/admin/setup", asyncHandler(async (req, res) => {
     username: admin.username,
     name: admin.name,
     roleType: ROLES.SUPER_ADMIN,
+    roleColor: "violet",
+    isSuperAdmin: true,
     isEnvAdmin: false,
+    permissions: [...ALL_PERMISSION_KEYS],
+    customPermissions: [],
+    revokedPermissions: [],
   };
   const { token } = await createAdminSession(prisma, user);
   res.setHeader("Set-Cookie", buildSessionCookie(req, token));
@@ -499,15 +535,20 @@ app.post("/api/auth/admin", asyncHandler(async (req, res) => {
   // First try DB-stored admin
   const dbAdmin = await prisma.admin.findUnique({ where: { username } });
   if (dbAdmin && verifyPassword(password, dbAdmin.password)) {
-    const roleType = normalizeRole(dbAdmin.role);
-    await logAudit("Admin login", `${dbAdmin.name} (${dbAdmin.username}) signed in as ${roleType}`);
+    const access = await getAdminEffectiveAccess(prisma, dbAdmin);
+    await logAudit("Admin login", `${dbAdmin.name} (${dbAdmin.username}) signed in as ${access.roleName}`);
     const user = {
       role: "admin",
       username: dbAdmin.username,
       name: dbAdmin.name,
-      roleType,
+      roleType: access.roleName,
+      roleColor: access.roleColor,
+      isSuperAdmin: access.isSuperAdmin,
       id: dbAdmin.id,
       isEnvAdmin: false,
+      permissions: access.permissions,
+      customPermissions: access.customPermissions,
+      revokedPermissions: access.revokedPermissions,
     };
     const { token } = await createAdminSession(prisma, user);
     res.setHeader("Set-Cookie", buildSessionCookie(req, token));
@@ -524,7 +565,12 @@ app.post("/api/auth/admin", asyncHandler(async (req, res) => {
       username,
       name: "Election Administrator",
       roleType: ROLES.SUPER_ADMIN,
+      roleColor: "violet",
+      isSuperAdmin: true,
       isEnvAdmin: true,
+      permissions: [...ALL_PERMISSION_KEYS],
+      customPermissions: [],
+      revokedPermissions: [],
     };
     const { token } = await createAdminSession(prisma, user);
     res.setHeader("Set-Cookie", buildSessionCookie(req, token));
@@ -564,7 +610,12 @@ app.get("/api/auth/admin/me", asyncHandler(async (req, res) => {
       username: admin.username,
       name: admin.name,
       roleType: admin.roleType,
+      roleColor: admin.roleColor,
+      isSuperAdmin: admin.isSuperAdmin,
       isEnvAdmin: admin.isEnvAdmin,
+      permissions: admin.permissions,
+      customPermissions: admin.customPermissions,
+      revokedPermissions: admin.revokedPermissions,
     },
   });
 }));
@@ -739,137 +790,530 @@ app.get("/api/dashboard", requirePermission("dashboard:view"), asyncHandler(asyn
   });
 }));
 
-app.get("/api/admins", requirePermission("admins:manage"), asyncHandler(async (_req, res) => {
-  const admins = await prisma.admin.findMany({ orderBy: { createdAt: "desc" } });
-  res.json(admins.map(sanitizeAdmin));
-}));
+// ─── Roles & Permissions API ────────────────────────────────────────────────
 
-app.post("/api/admins", requirePermission("admins:manage"), asyncHandler(async (req, res) => {
-  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
-  const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
-  const password = typeof req.body?.password === "string" ? req.body.password : "";
-  const role = typeof req.body?.role === "string" ? req.body.role.trim() : ROLES.ADMIN;
-  if (!name || !username) {
-    return res.status(400).json({ message: "Name and username are required." });
-  }
-  if (!VALID_ROLES.includes(role)) {
-    return res.status(400).json({ message: "Invalid admin role." });
-  }
-  if (req.adminUser.roleType !== ROLES.SUPER_ADMIN) {
-    return res.status(403).json({ message: "Only a Super Admin can create administrator accounts." });
-  }
-  if (!password.trim() || password.length < 8) {
-    return res.status(400).json({ message: "Password is required (minimum 8 characters)." });
-  }
+app.get(
+  "/api/roles/catalog",
+  requirePermission("roles:view", "roles:manage", "roles:grant", "admins:view", "admins:create", "admins:edit"),
+  asyncHandler(async (_req, res) => {
+    res.json({
+      modules: PERMISSION_MODULES,
+      allPermissions: ALL_PERMISSION_KEYS,
+      colors: ROLE_COLORS,
+    });
+  })
+);
 
-  const normalizedUsername = username.trim();
-  const normalizedName = name.trim();
+app.get(
+  "/api/roles",
+  requirePermission("roles:view", "roles:manage", "roles:grant", "admins:view", "admins:create", "admins:edit", "admins:assign_role"),
+  asyncHandler(async (_req, res) => {
+    const [roles, admins] = await Promise.all([
+      listRoles(prisma),
+      prisma.admin.findMany({ select: { id: true, role: true } }),
+    ]);
+    const userCountByRole = new Map();
+    for (const admin of admins) {
+      const key = String(admin.role || "").trim() || ROLES.VIEWER;
+      userCountByRole.set(key, (userCountByRole.get(key) || 0) + 1);
+    }
+    res.json(
+      roles.map((role) => ({
+        ...role,
+        userCount: userCountByRole.get(role.name) || 0,
+      }))
+    );
+  })
+);
 
-  const existing = await prisma.admin.findUnique({ where: { username: normalizedUsername } });
-  if (existing) {
-    return res.status(409).json({ message: "An admin with this username already exists." });
-  }
+app.post(
+  "/api/roles",
+  requirePermission("roles:manage"),
+  asyncHandler(async (req, res) => {
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    const description =
+      typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 280) : "";
+    const rawColor = typeof req.body?.color === "string" ? req.body.color.trim().toLowerCase() : "indigo";
+    const color = ROLE_COLORS.includes(rawColor) ? rawColor : "indigo";
+    const rawPermissions = Array.isArray(req.body?.permissions) ? req.body.permissions : [];
 
-  const hashed = hashPassword(password.trim());
-  const admin = await prisma.admin.create({
-    data: {
-      name: normalizedName,
-      username: normalizedUsername,
-      password: hashed,
-      role,
-    },
-  });
+    if (!name || name.length < 2 || name.length > 48) {
+      return res.status(400).json({ message: "Role name must be between 2 and 48 characters." });
+    }
+    const invalid = findInvalidPermissions(rawPermissions);
+    if (invalid.length > 0) {
+      return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
+    }
+    const permissions = sanitizePermissionList(rawPermissions);
 
-  await logAudit("Created admin", `${admin.name} (${admin.username}) added as ${admin.role} by ${req.adminUser.username}`);
-  res.status(201).json(sanitizeAdmin(admin));
-}));
+    // Non-Super Admins cannot create a role with permissions they do not hold themselves.
+    if (!req.adminUser.isSuperAdmin) {
+      const actorSet = new Set(req.adminUser.permissions || []);
+      const escalated = permissions.filter((p) => !actorSet.has(p));
+      if (escalated.length > 0) {
+        return res.status(403).json({
+          message: "You cannot grant permissions that your own account does not possess.",
+        });
+      }
+    }
 
-app.patch("/api/admins/:id", requirePermission("admins:manage"), asyncHandler(async (req, res) => {
-  const existing = await prisma.admin.findUnique({ where: { id: req.params.id } });
-  if (!existing) return res.status(404).json({ message: "Admin not found." });
+    const existing = await prisma.role.findUnique({ where: { name } });
+    if (existing) {
+      return res.status(409).json({ message: `A role named "${name}" already exists.` });
+    }
 
-  const name = typeof req.body?.name === "string" ? req.body.name.trim() : existing.name;
-  const username = typeof req.body?.username === "string" ? req.body.username.trim() : existing.username;
-  const role = typeof req.body?.role === "string" && req.body.role.trim() ? req.body.role.trim() : existing.role;
-  const password = typeof req.body?.password === "string" ? req.body.password : "";
+    const created = await prisma.role.create({
+      data: {
+        name,
+        description,
+        color,
+        permissions,
+        isSystem: false,
+        isLocked: false,
+      },
+    });
+    invalidateRolesCache();
+    await logAudit(
+      "Created role",
+      `Role "${created.name}" created with ${permissions.length} permission(s) by ${req.adminUser.username}`
+    );
+    res.status(201).json({ ...created, userCount: 0 });
+  })
+);
 
-  if (!name || !username) {
-    return res.status(400).json({ message: "Name and username are required." });
-  }
-  if (!VALID_ROLES.includes(role)) {
-    return res.status(400).json({ message: "Invalid admin role." });
-  }
-  if (req.adminUser.roleType !== ROLES.SUPER_ADMIN) {
-    if (role === ROLES.SUPER_ADMIN || existing.role === ROLES.SUPER_ADMIN) {
+app.patch(
+  "/api/roles/:id",
+  requirePermission("roles:manage"),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.role.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ message: "Role not found." });
+
+    if (existing.isLocked || existing.name === ROLES.SUPER_ADMIN) {
+      return res.status(403).json({
+        message: "The Super Admin role is locked with full system access and cannot be modified.",
+      });
+    }
+
+    const nextName =
+      typeof req.body?.name === "string" && req.body.name.trim() ? req.body.name.trim() : existing.name;
+    if (existing.isSystem && nextName !== existing.name) {
+      return res.status(400).json({ message: "Built-in system roles cannot be renamed." });
+    }
+    if (!nextName || nextName.length < 2 || nextName.length > 48) {
+      return res.status(400).json({ message: "Role name must be between 2 and 48 characters." });
+    }
+    if (nextName !== existing.name) {
+      const duplicate = await prisma.role.findUnique({ where: { name: nextName } });
+      if (duplicate && duplicate.id !== existing.id) {
+        return res.status(409).json({ message: `A role named "${nextName}" already exists.` });
+      }
+    }
+
+    const description =
+      typeof req.body?.description === "string"
+        ? req.body.description.trim().slice(0, 280)
+        : existing.description || "";
+    const rawColor =
+      typeof req.body?.color === "string" ? req.body.color.trim().toLowerCase() : existing.color;
+    const color = ROLE_COLORS.includes(rawColor) ? rawColor : existing.color || "indigo";
+
+    let permissions = sanitizePermissionList(existing.permissions);
+    if (req.body?.permissions !== undefined) {
+      if (!Array.isArray(req.body.permissions)) {
+        return res.status(400).json({ message: "permissions must be an array." });
+      }
+      const invalid = findInvalidPermissions(req.body.permissions);
+      if (invalid.length > 0) {
+        return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
+      }
+      permissions = sanitizePermissionList(req.body.permissions);
+      if (!req.adminUser.isSuperAdmin) {
+        const actorSet = new Set(req.adminUser.permissions || []);
+        const existingSet = new Set(sanitizePermissionList(existing.permissions));
+        const newlyAdded = permissions.filter((p) => !existingSet.has(p) && !actorSet.has(p));
+        if (newlyAdded.length > 0) {
+          return res.status(403).json({
+            message: "You cannot grant permissions that your own account does not possess.",
+          });
+        }
+      }
+    }
+
+    const updated = await prisma.role.update({
+      where: { id: existing.id },
+      data: { name: nextName, description, color, permissions },
+    });
+
+    // Keep assigned admin accounts synced if a custom role was renamed.
+    if (nextName !== existing.name) {
+      const assigned = await prisma.admin.findMany({ where: { role: existing.name } });
+      await Promise.all(
+        assigned.map((admin) =>
+          prisma.admin.update({ where: { id: admin.id }, data: { role: nextName } })
+        )
+      );
+    }
+
+    invalidateRolesCache();
+    const userCount = await prisma.admin.count({ where: { role: updated.name } });
+    await logAudit(
+      "Updated role",
+      `Role "${updated.name}" updated (${permissions.length} permissions) by ${req.adminUser.username}`
+    );
+    res.json({ ...updated, userCount });
+  })
+);
+
+app.delete(
+  "/api/roles/:id",
+  requirePermission("roles:manage"),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.role.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ message: "Role not found." });
+    if (existing.isSystem || existing.isLocked) {
+      return res.status(400).json({ message: "Built-in system roles cannot be deleted." });
+    }
+    const assignedCount = await prisma.admin.count({ where: { role: existing.name } });
+    if (assignedCount > 0) {
+      return res.status(409).json({
+        message: `Cannot delete "${existing.name}" because it is assigned to ${assignedCount} user${assignedCount === 1 ? "" : "s"}. Reassign them first.`,
+      });
+    }
+    await prisma.role.delete({ where: { id: existing.id } });
+    invalidateRolesCache();
+    await logAudit("Deleted role", `Role "${existing.name}" deleted by ${req.adminUser.username}`);
+    res.status(204).end();
+  })
+);
+
+// ─── Administrators & Per-User Permission Overrides API ─────────────────────
+
+app.get(
+  "/api/admins",
+  requirePermission("admins:view", "roles:view", "roles:manage", "roles:grant"),
+  asyncHandler(async (_req, res) => {
+    const [admins, rolesMap] = await Promise.all([
+      prisma.admin.findMany({ orderBy: { createdAt: "desc" } }),
+      getRolesMap(prisma),
+    ]);
+    const enriched = await Promise.all(
+      admins.map((admin) => enrichAdminWithAccess(prisma, admin, rolesMap))
+    );
+    res.json(enriched);
+  })
+);
+
+app.post(
+  "/api/admins",
+  requirePermission("admins:create"),
+  asyncHandler(async (req, res) => {
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    const role = typeof req.body?.role === "string" && req.body.role.trim()
+      ? req.body.role.trim()
+      : ROLES.ADMIN;
+
+    if (!name || !username) {
+      return res.status(400).json({ message: "Name and username are required." });
+    }
+    const rolesMap = await getRolesMap(prisma);
+    const targetRoleRecord = rolesMap.get(role);
+    if (!targetRoleRecord) {
+      return res.status(400).json({ message: `Role "${role}" does not exist.` });
+    }
+    if (role === ROLES.SUPER_ADMIN && !req.adminUser.isSuperAdmin) {
+      return res.status(403).json({
+        message: "Only a Super Admin can create another Super Admin account.",
+      });
+    }
+    if (!req.adminUser.isSuperAdmin) {
+      const actorSet = new Set(req.adminUser.permissions || []);
+      const roleEscalated = sanitizePermissionList(targetRoleRecord.permissions).filter(
+        (p) => !actorSet.has(p)
+      );
+      if (roleEscalated.length > 0) {
+        return res.status(403).json({
+          message: "You cannot assign a role containing permissions your own account does not possess.",
+        });
+      }
+    }
+    if (!password.trim() || password.length < 8) {
+      return res.status(400).json({ message: "Password is required (minimum 8 characters)." });
+    }
+
+    const hasCustomInput = req.body?.customPermissions !== undefined;
+    const hasRevokedInput = req.body?.revokedPermissions !== undefined;
+    if ((hasCustomInput || hasRevokedInput) && !req.adminUser.isSuperAdmin && !hasPermission(req.adminUser.permissions, "roles:grant")) {
+      return res.status(403).json({
+        message: "You do not have permission to assign individual permission overrides.",
+      });
+    }
+    if (hasCustomInput && !Array.isArray(req.body.customPermissions)) {
+      return res.status(400).json({ message: "customPermissions must be an array." });
+    }
+    if (hasRevokedInput && !Array.isArray(req.body.revokedPermissions)) {
+      return res.status(400).json({ message: "revokedPermissions must be an array." });
+    }
+    const invalidCustom = hasCustomInput ? findInvalidPermissions(req.body.customPermissions) : [];
+    const invalidRevoked = hasRevokedInput ? findInvalidPermissions(req.body.revokedPermissions) : [];
+    const invalidAny = [...invalidCustom, ...invalidRevoked];
+    if (invalidAny.length > 0) {
+      return res.status(400).json({ message: `Unknown permission(s): ${invalidAny.slice(0, 5).join(", ")}` });
+    }
+
+    let customPermissions = sanitizePermissionList(req.body?.customPermissions);
+    const revokedPermissions = sanitizePermissionList(req.body?.revokedPermissions);
+    const revokeSet = new Set(revokedPermissions);
+    customPermissions = customPermissions.filter((p) => !revokeSet.has(p));
+
+    if (!req.adminUser.isSuperAdmin && customPermissions.length > 0) {
+      const actorSet = new Set(req.adminUser.permissions || []);
+      if (customPermissions.some((p) => !actorSet.has(p))) {
+        return res.status(403).json({
+          message: "You cannot grant permissions that your own account does not possess.",
+        });
+      }
+    }
+
+    const existing = await prisma.admin.findUnique({ where: { username } });
+    if (existing) {
+      return res.status(409).json({ message: "An admin with this username already exists." });
+    }
+
+    const admin = await prisma.admin.create({
+      data: {
+        name,
+        username,
+        password: hashPassword(password.trim()),
+        role,
+        customPermissions: role === ROLES.SUPER_ADMIN ? [] : customPermissions,
+        revokedPermissions: role === ROLES.SUPER_ADMIN ? [] : revokedPermissions,
+      },
+    });
+
+    await logAudit(
+      "Created admin",
+      `${admin.name} (${admin.username}) added as ${admin.role} by ${req.adminUser.username}`
+    );
+    res.status(201).json(await enrichAdminWithAccess(prisma, admin, rolesMap));
+  })
+);
+
+app.patch(
+  "/api/admins/:id/permissions",
+  requirePermission("roles:grant", "admins:assign_role"),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.admin.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ message: "User account not found." });
+
+    const rolesMap = await getRolesMap(prisma);
+    const nextRole =
+      typeof req.body?.role === "string" && req.body.role.trim()
+        ? req.body.role.trim()
+        : existing.role;
+
+    if (!rolesMap.has(nextRole)) {
+      return res.status(400).json({ message: `Role "${nextRole}" does not exist.` });
+    }
+
+    const roleChanging = nextRole !== existing.role;
+    if (roleChanging && !req.adminUser.isSuperAdmin && !hasPermission(req.adminUser.permissions, "admins:assign_role")) {
+      return res.status(403).json({
+        message: "You do not have permission to reassign user roles.",
+      });
+    }
+
+    if ((existing.role === ROLES.SUPER_ADMIN || nextRole === ROLES.SUPER_ADMIN) && !req.adminUser.isSuperAdmin) {
+      return res.status(403).json({
+        message: "Only a Super Admin can modify or assign the Super Admin role.",
+      });
+    }
+    if (roleChanging && !req.adminUser.isSuperAdmin) {
+      const actorSet = new Set(req.adminUser.permissions || []);
+      const targetRoleRecord = rolesMap.get(nextRole);
+      const roleEscalated = sanitizePermissionList(targetRoleRecord?.permissions).filter(
+        (p) => !actorSet.has(p)
+      );
+      if (roleEscalated.length > 0) {
+        return res.status(403).json({
+          message: "You cannot assign a role containing permissions your own account does not possess.",
+        });
+      }
+    }
+
+    if (existing.role === ROLES.SUPER_ADMIN && nextRole !== ROLES.SUPER_ADMIN && !getEnvAdmin()) {
+      const superAdminCount = await prisma.admin.count({ where: { role: ROLES.SUPER_ADMIN } });
+      if (superAdminCount <= 1) {
+        return res.status(400).json({ message: "Cannot demote the last remaining Super Admin account." });
+      }
+    }
+
+    let customPermissions = sanitizePermissionList(existing.customPermissions);
+    let revokedPermissions = sanitizePermissionList(existing.revokedPermissions);
+
+    const hasOverrideChange =
+      req.body?.customPermissions !== undefined || req.body?.revokedPermissions !== undefined;
+    if (hasOverrideChange && !req.adminUser.isSuperAdmin && !hasPermission(req.adminUser.permissions, "roles:grant")) {
+      return res.status(403).json({
+        message: "You do not have permission to grant or revoke individual user permissions.",
+      });
+    }
+
+    if (req.body?.customPermissions !== undefined) {
+      const invalid = findInvalidPermissions(req.body.customPermissions);
+      if (invalid.length > 0) {
+        return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
+      }
+      customPermissions = sanitizePermissionList(req.body.customPermissions);
+    }
+    if (req.body?.revokedPermissions !== undefined) {
+      const invalid = findInvalidPermissions(req.body.revokedPermissions);
+      if (invalid.length > 0) {
+        return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
+      }
+      revokedPermissions = sanitizePermissionList(req.body.revokedPermissions);
+    }
+
+    // Ensure custom grants and revokes are mutually exclusive.
+    const revokeSet = new Set(revokedPermissions);
+    customPermissions = customPermissions.filter((p) => !revokeSet.has(p));
+
+    if (!req.adminUser.isSuperAdmin) {
+      const actorSet = new Set(req.adminUser.permissions || []);
+      const disallowed = customPermissions.filter((p) => !actorSet.has(p));
+      if (disallowed.length > 0) {
+        return res.status(403).json({
+          message: "You cannot grant permissions that your own account does not possess.",
+        });
+      }
+    }
+
+    const updated = await prisma.admin.update({
+      where: { id: existing.id },
+      data: {
+        role: nextRole,
+        customPermissions: nextRole === ROLES.SUPER_ADMIN ? [] : customPermissions,
+        revokedPermissions: nextRole === ROLES.SUPER_ADMIN ? [] : revokedPermissions,
+      },
+    });
+
+    await logAudit(
+      "Updated permissions",
+      `${updated.name} (${updated.username}) role=${updated.role}, +${updated.customPermissions?.length || 0} granted, -${updated.revokedPermissions?.length || 0} revoked by ${req.adminUser.username}`
+    );
+    res.json(await enrichAdminWithAccess(prisma, updated, rolesMap));
+  })
+);
+
+app.patch(
+  "/api/admins/:id",
+  requirePermission("admins:edit"),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.admin.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ message: "Admin not found." });
+
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : existing.name;
+    const username = typeof req.body?.username === "string" ? req.body.username.trim() : existing.username;
+    const role = typeof req.body?.role === "string" && req.body.role.trim() ? req.body.role.trim() : existing.role;
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+
+    if (!name || !username) {
+      return res.status(400).json({ message: "Name and username are required." });
+    }
+    const rolesMap = await getRolesMap(prisma);
+    if (!rolesMap.has(role)) {
+      return res.status(400).json({ message: `Role "${role}" does not exist.` });
+    }
+    if (role !== existing.role && !req.adminUser.isSuperAdmin && !hasPermission(req.adminUser.permissions, "admins:assign_role")) {
+      return res.status(403).json({
+        message: "You do not have permission to change an administrator's role.",
+      });
+    }
+    if ((role === ROLES.SUPER_ADMIN || existing.role === ROLES.SUPER_ADMIN) && !req.adminUser.isSuperAdmin) {
       return res.status(403).json({
         message: "Only a Super Admin can assign or modify the Super Admin role.",
       });
     }
-    return res.status(403).json({
-      message: "Only a Super Admin can update administrator accounts.",
-    });
-  }
-  if (password.trim() && password.trim().length < 8) {
-    return res.status(400).json({ message: "Password must be at least 8 characters." });
-  }
-  if (existing.role === ROLES.SUPER_ADMIN && role !== ROLES.SUPER_ADMIN && !getEnvAdmin()) {
-    const superAdminCount = await prisma.admin.count({ where: { role: ROLES.SUPER_ADMIN } });
-    if (superAdminCount <= 1) {
-      return res.status(400).json({ message: "Cannot demote the last remaining Super Admin account." });
+    if (role !== existing.role && !req.adminUser.isSuperAdmin) {
+      const actorSet = new Set(req.adminUser.permissions || []);
+      const targetRoleRecord = rolesMap.get(role);
+      const roleEscalated = sanitizePermissionList(targetRoleRecord?.permissions).filter(
+        (p) => !actorSet.has(p)
+      );
+      if (roleEscalated.length > 0) {
+        return res.status(403).json({
+          message: "You cannot assign a role containing permissions your own account does not possess.",
+        });
+      }
     }
-  }
-  if (username !== existing.username) {
-    const duplicate = await prisma.admin.findUnique({ where: { username } });
-    if (duplicate && duplicate.id !== existing.id) {
-      return res.status(409).json({ message: "An admin with this username already exists." });
+    if (password.trim() && password.trim().length < 8) {
+      return res.status(400).json({ message: "Password must be at least 8 characters." });
     }
-  }
+    if (existing.role === ROLES.SUPER_ADMIN && role !== ROLES.SUPER_ADMIN && !getEnvAdmin()) {
+      const superAdminCount = await prisma.admin.count({ where: { role: ROLES.SUPER_ADMIN } });
+      if (superAdminCount <= 1) {
+        return res.status(400).json({ message: "Cannot demote the last remaining Super Admin account." });
+      }
+    }
+    if (username !== existing.username) {
+      const duplicate = await prisma.admin.findUnique({ where: { username } });
+      if (duplicate && duplicate.id !== existing.id) {
+        return res.status(409).json({ message: "An admin with this username already exists." });
+      }
+    }
 
-  const data = { name, username, role };
-  if (password.trim()) {
-    data.password = hashPassword(password.trim());
-  }
+    const data = { name, username, role };
+    if (password.trim()) {
+      data.password = hashPassword(password.trim());
+    }
+    if (role === ROLES.SUPER_ADMIN) {
+      data.customPermissions = [];
+      data.revokedPermissions = [];
+    }
 
-  const updated = await prisma.admin.update({ where: { id: req.params.id }, data });
-  if (password.trim()) {
+    const updated = await prisma.admin.update({ where: { id: req.params.id }, data });
+    if (password.trim()) {
+      await revokeAllSessionsForAdmin(prisma, req.params.id);
+    }
+    await logAudit("Updated admin", `${updated.name} (${updated.username}) set to ${updated.role} by ${req.adminUser.username}`);
+    res.json(await enrichAdminWithAccess(prisma, updated, rolesMap));
+  })
+);
+
+app.delete(
+  "/api/admins/:id",
+  requirePermission("admins:delete"),
+  asyncHandler(async (req, res) => {
+    const admin = await prisma.admin.findUnique({ where: { id: req.params.id } });
+    if (!admin) return res.status(404).json({ message: "Admin not found." });
+    if (admin.role === ROLES.SUPER_ADMIN && !req.adminUser.isSuperAdmin) {
+      return res.status(403).json({ message: "Only a Super Admin can delete a Super Admin account." });
+    }
+    if (req.adminUser.id && req.adminUser.id === admin.id) {
+      return res.status(400).json({ message: "You cannot delete the account you are currently signed in with." });
+    }
+    if (admin.role === ROLES.SUPER_ADMIN && !getEnvAdmin()) {
+      const superAdminCount = await prisma.admin.count({ where: { role: ROLES.SUPER_ADMIN } });
+      if (superAdminCount <= 1) {
+        return res.status(400).json({ message: "Cannot delete the last remaining Super Admin account." });
+      }
+    }
+    await prisma.admin.delete({ where: { id: req.params.id } });
     await revokeAllSessionsForAdmin(prisma, req.params.id);
-  }
-  await logAudit("Updated admin", `${updated.name} (${updated.username}) set to ${updated.role} by ${req.adminUser.username}`);
-  res.json(sanitizeAdmin(updated));
-}));
+    await logAudit("Deleted admin", `${admin.name} (${admin.username}) removed by ${req.adminUser.username}`);
+    res.status(204).end();
+  })
+);
 
-app.delete("/api/admins/:id", requirePermission("admins:manage"), asyncHandler(async (req, res) => {
-  if (req.adminUser.roleType !== ROLES.SUPER_ADMIN) {
-    return res.status(403).json({ message: "Only a Super Admin can delete administrator accounts." });
-  }
-  const admin = await prisma.admin.findUnique({ where: { id: req.params.id } });
-  if (!admin) return res.status(404).json({ message: "Admin not found." });
-  if (admin.role === ROLES.SUPER_ADMIN && req.adminUser.roleType !== ROLES.SUPER_ADMIN) {
-    return res.status(403).json({ message: "An Admin cannot delete a Super Admin account." });
-  }
-  if (req.adminUser.id && req.adminUser.id === admin.id) {
-    return res.status(400).json({ message: "You cannot delete the account you are currently signed in with." });
-  }
-  if (admin.role === ROLES.SUPER_ADMIN && !getEnvAdmin()) {
-    const superAdminCount = await prisma.admin.count({ where: { role: ROLES.SUPER_ADMIN } });
-    if (superAdminCount <= 1) {
-      return res.status(400).json({ message: "Cannot delete the last remaining Super Admin account." });
-    }
-  }
-  await prisma.admin.delete({ where: { id: req.params.id } });
-  await revokeAllSessionsForAdmin(prisma, req.params.id);
-  await logAudit("Deleted admin", `${admin.name} (${admin.username}) removed by ${req.adminUser.username}`);
-  res.status(204).end();
-}));
-
-app.get("/api/elections", requirePermission("elections:manage"), asyncHandler(async (_req, res) => {
+app.get("/api/elections", requirePermission("elections:view", "positions:view", "candidates:view", "results:view"), asyncHandler(async (_req, res) => {
   const rawElections = await prisma.election.findMany({ orderBy: { createdAt: "desc" } });
   const elections = await hydrateElectionsWithCandidates(prisma, rawElections);
   const counts = await getElectionVoteCounts();
   res.json(elections.map((election) => toElectionSummary(election, counts.get(election.id) || 0)));
 }));
 
-app.post("/api/elections", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
+app.post("/api/elections", requirePermission("elections:create"), asyncHandler(async (req, res) => {
   const { title, description, startTime, endTime, maxVotes, allowWriteIn } = req.body;
   if (!title?.trim()) return res.status(400).json({ message: "Election title is required." });
 
@@ -890,7 +1334,7 @@ app.post("/api/elections", requirePermission("elections:manage"), asyncHandler(a
   res.status(201).json(toElectionSummary(election, 0));
 }));
 
-app.patch("/api/elections/:id/candidates", requirePermission("candidates:manage"), asyncHandler(async (req, res) => {
+app.patch("/api/elections/:id/candidates", requirePermission("candidates:edit"), asyncHandler(async (req, res) => {
   const candidates = req.body.candidates;
   if (!Array.isArray(candidates)) {
     return res.status(400).json({ message: "candidates array is required." });
@@ -923,7 +1367,7 @@ app.patch("/api/elections/:id/candidates", requirePermission("candidates:manage"
   res.json(toElectionSummary(hydrated, voteCount));
 }));
 
-app.get("/api/positions", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
+app.get("/api/positions", requirePermission("positions:view", "elections:view", "candidates:view"), asyncHandler(async (req, res) => {
   const electionId = typeof req.query.electionId === "string" && req.query.electionId.trim()
     ? req.query.electionId.trim()
     : null;
@@ -981,7 +1425,7 @@ app.get("/api/positions", requirePermission("elections:manage"), asyncHandler(as
   res.json(payload);
 }));
 
-app.post("/api/positions", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
+app.post("/api/positions", requirePermission("positions:create"), asyncHandler(async (req, res) => {
   const electionId = typeof req.body?.electionId === "string" ? req.body.electionId.trim() : "";
   const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
   const description = typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 500) : "";
@@ -1018,7 +1462,7 @@ app.post("/api/positions", requirePermission("elections:manage"), asyncHandler(a
   });
 }));
 
-app.patch("/api/positions/:id", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
+app.patch("/api/positions/:id", requirePermission("positions:edit"), asyncHandler(async (req, res) => {
   const existing = await prisma.position.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ message: "Position not found." });
 
@@ -1088,7 +1532,7 @@ app.patch("/api/positions/:id", requirePermission("elections:manage"), asyncHand
   res.json(normalizePosition(updated));
 }));
 
-app.post("/api/positions/:id/assign-candidates", requirePermission("candidates:manage"), asyncHandler(async (req, res) => {
+app.post("/api/positions/:id/assign-candidates", requirePermission("positions:assign"), asyncHandler(async (req, res) => {
   const existing = await prisma.position.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ message: "Position not found." });
 
@@ -1130,7 +1574,7 @@ app.post("/api/positions/:id/assign-candidates", requirePermission("candidates:m
   res.json({ ok: true, assignedCount: combinedIds.length });
 }));
 
-app.delete("/api/positions/:id", requirePermission("elections:delete"), asyncHandler(async (req, res) => {
+app.delete("/api/positions/:id", requirePermission("positions:delete"), asyncHandler(async (req, res) => {
   const existing = await prisma.position.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ message: "Position not found." });
 
@@ -1179,7 +1623,7 @@ app.get("/api/audit-logs", requirePermission("audit:view"), asyncHandler(async (
   res.json({ items, page, limit, total, totalPages: Math.ceil(total / limit) });
 }));
 
-app.get("/api/candidates", requirePermission("candidates:manage"), asyncHandler(async (req, res) => {
+app.get("/api/candidates", requirePermission("candidates:view", "positions:view"), asyncHandler(async (req, res) => {
   const { page, limit, skip } = getPagination(req);
   const electionId = typeof req.query.electionId === "string" ? req.query.electionId : undefined;
   const where = electionId ? { electionId } : undefined;
@@ -1195,7 +1639,7 @@ app.get("/api/candidates", requirePermission("candidates:manage"), asyncHandler(
   res.json({ items: items.map(normalizeCandidate), page, limit, total, totalPages: Math.ceil(total / limit) });
 }));
 
-app.post("/api/candidates/import", requirePermission("candidates:manage"), asyncHandler(async (req, res) => {
+app.post("/api/candidates/import", requirePermission("candidates:import"), asyncHandler(async (req, res) => {
   const electionId = typeof req.body?.electionId === "string" ? req.body.electionId.trim() : "";
   const candidates = Array.isArray(req.body?.candidates) ? req.body.candidates : [];
   const updateExisting = req.body?.updateExisting !== false;
@@ -1215,7 +1659,7 @@ app.post("/api/candidates/import", requirePermission("candidates:manage"), async
   res.status(201).json(result);
 }));
 
-app.post("/api/candidates", requirePermission("candidates:manage"), asyncHandler(async (req, res) => {
+app.post("/api/candidates", requirePermission("candidates:create"), asyncHandler(async (req, res) => {
   const { electionId, name, position, photoUrl, party } = req.body;
   if (!electionId) return res.status(400).json({ message: "ElectionID is required." });
   if (!name?.trim()) return res.status(400).json({ message: "Candidate name is required." });
@@ -1238,7 +1682,7 @@ app.post("/api/candidates", requirePermission("candidates:manage"), asyncHandler
   }
 }));
 
-app.patch("/api/candidates/:id", requirePermission("candidates:manage"), asyncHandler(async (req, res) => {
+app.patch("/api/candidates/:id", requirePermission("candidates:edit"), asyncHandler(async (req, res) => {
   const existing = await prisma.candidate.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ message: "Candidate not found." });
 
@@ -1288,7 +1732,7 @@ app.patch("/api/elections/:id/status", requirePermission("elections:manage"), as
   res.json(toElectionSummary(election, voteCount));
 }));
 
-app.patch("/api/elections/:id", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
+app.patch("/api/elections/:id", requirePermission("elections:edit"), asyncHandler(async (req, res) => {
   const existing = await prisma.election.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ message: "Election not found." });
 
@@ -1329,7 +1773,7 @@ app.delete("/api/elections/:id", requirePermission("elections:delete"), asyncHan
   res.status(204).end();
 }));
 
-app.get("/api/voters/participation", requirePermission("voters:manage"), asyncHandler(async (_req, res) => {
+app.get("/api/voters/participation", requirePermission("voters:view"), asyncHandler(async (_req, res) => {
   const [voters, voteVoterRows] = await Promise.all([
     prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.vote.findMany({ select: { voterId: true } }),
@@ -1362,7 +1806,7 @@ app.get("/api/voters/participation", requirePermission("voters:manage"), asyncHa
   });
 }));
 
-app.post("/api/voters/send-verification-sms", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
+app.post("/api/voters/send-verification-sms", requirePermission("voters:verify_sms"), asyncHandler(async (req, res) => {
   const mode = typeof req.body?.mode === "string" ? req.body.mode.trim() : "selected";
   const force = Boolean(req.body?.force);
   const rawIds = Array.isArray(req.body?.voterIds)
@@ -1436,7 +1880,7 @@ app.post("/api/voters/send-verification-sms", requirePermission("voters:manage")
   });
 }));
 
-app.get("/api/voters", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
+app.get("/api/voters", requirePermission("voters:view", "cards:view"), asyncHandler(async (req, res) => {
   const participation = typeof req.query.participation === "string" ? req.query.participation.trim().toLowerCase() : "all";
   const [voters, voteVoterRows] = await Promise.all([
     prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
@@ -1463,7 +1907,7 @@ app.get("/api/voters", requirePermission("voters:manage"), asyncHandler(async (r
   res.json(enriched);
 }));
 
-app.get("/api/sms/broadcasts", requirePermission("sms:broadcast"), asyncHandler(async (_req, res) => {
+app.get("/api/sms/broadcasts", requirePermission("sms:view", "sms:broadcast"), asyncHandler(async (_req, res) => {
   const [verifiedVoters, voteVoterRows, broadcasts] = await Promise.all([
     prisma.voter.findMany({ where: { status: "Verified" }, select: { id: true, hasVoted: true } }),
     prisma.vote.findMany({ select: { voterId: true } }),
@@ -1486,7 +1930,7 @@ app.get("/api/sms/broadcasts", requirePermission("sms:broadcast"), asyncHandler(
   });
 }));
 
-app.get("/api/sms/overview", requirePermission("sms:broadcast"), asyncHandler(async (_req, res) => {
+app.get("/api/sms/overview", requirePermission("sms:view", "sms:broadcast"), asyncHandler(async (_req, res) => {
   const [allVoters, voteVoterRows, broadcasts, deliveryLogs, smsSettings] = await Promise.all([
     prisma.voter.findMany({
       orderBy: { createdAt: "desc" },
@@ -1534,12 +1978,12 @@ app.get("/api/sms/overview", requirePermission("sms:broadcast"), asyncHandler(as
   });
 }));
 
-app.get("/api/sms/balance", requirePermission("sms:broadcast"), asyncHandler(async (_req, res) => {
+app.get("/api/sms/balance", requirePermission("sms:view", "sms:broadcast", "sms:configure"), asyncHandler(async (_req, res) => {
   const balance = await checkArkeselBalance();
   res.json(balance);
 }));
 
-app.put("/api/sms/config", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+app.put("/api/sms/config", requirePermission("sms:configure"), asyncHandler(async (req, res) => {
   const rawSender = typeof req.body?.smsSenderId === "string" ? req.body.smsSenderId : "";
   const rawBook = typeof req.body?.arkeselPhoneBook === "string" ? req.body.arkeselPhoneBook : "";
   const smsSenderId = sanitizeSenderId(rawSender);
@@ -1559,7 +2003,7 @@ app.put("/api/sms/config", requirePermission("sms:broadcast"), asyncHandler(asyn
   res.json({ ok: true, senderId: smsSenderId, phoneBook: arkeselPhoneBook });
 }));
 
-app.post("/api/sms/contacts/sync", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+app.post("/api/sms/contacts/sync", requirePermission("sms:configure"), asyncHandler(async (req, res) => {
   const smsSettings = await getSmsSettings();
   const phoneBook = sanitizePhoneBook(
     typeof req.body?.phoneBook === "string" ? req.body.phoneBook : smsSettings.arkeselPhoneBook
@@ -1656,7 +2100,7 @@ app.post("/api/sms/broadcast", requirePermission("sms:broadcast"), asyncHandler(
   res.status(201).json(outcome);
 }));
 
-app.patch("/api/sms/broadcasts/:id", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+app.patch("/api/sms/broadcasts/:id", requirePermission("sms:edit"), asyncHandler(async (req, res) => {
   const id = String(req.params.id || "").trim();
   const existing = await prisma.smsBroadcast.findUnique({ where: { id } });
   if (!existing) return res.status(404).json({ message: "SMS broadcast not found." });
@@ -1701,7 +2145,7 @@ app.patch("/api/sms/broadcasts/:id", requirePermission("sms:broadcast"), asyncHa
   res.json(updated);
 }));
 
-app.delete("/api/sms/broadcasts/:id", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+app.delete("/api/sms/broadcasts/:id", requirePermission("sms:delete"), asyncHandler(async (req, res) => {
   const id = String(req.params.id || "").trim();
   const existing = await prisma.smsBroadcast.findUnique({ where: { id } });
   if (!existing) return res.status(404).json({ message: "SMS broadcast not found." });
@@ -1725,7 +2169,7 @@ const ALLOWED_SMS_STATUSES = new Set([
   "not_configured",
 ]);
 
-app.patch("/api/sms/logs/:id", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+app.patch("/api/sms/logs/:id", requirePermission("sms:edit"), asyncHandler(async (req, res) => {
   const id = String(req.params.id || "").trim();
   const existing = await prisma.smsDeliveryLog.findUnique({ where: { id } });
   if (!existing) return res.status(404).json({ message: "SMS delivery record not found." });
@@ -1775,7 +2219,7 @@ app.patch("/api/sms/logs/:id", requirePermission("sms:broadcast"), asyncHandler(
   res.json(updated);
 }));
 
-app.delete("/api/sms/logs/:id", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+app.delete("/api/sms/logs/:id", requirePermission("sms:delete"), asyncHandler(async (req, res) => {
   const id = String(req.params.id || "").trim();
   const existing = await prisma.smsDeliveryLog.findUnique({ where: { id } });
   if (!existing) return res.status(404).json({ message: "SMS delivery record not found." });
@@ -1788,7 +2232,7 @@ app.delete("/api/sms/logs/:id", requirePermission("sms:broadcast"), asyncHandler
   res.json({ ok: true, id });
 }));
 
-app.post("/api/voters", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
+app.post("/api/voters", requirePermission("voters:create"), asyncHandler(async (req, res) => {
   const { name, phone, status = "Verified" } = req.body;
   if (!name?.trim() || !phone?.trim()) return res.status(400).json({ message: "Name and phone are required." });
 
@@ -1799,7 +2243,7 @@ app.post("/api/voters", requirePermission("voters:manage"), asyncHandler(async (
   res.status(201).json(voter);
 }));
 
-app.post("/api/voters/import", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
+app.post("/api/voters/import", requirePermission("voters:import"), asyncHandler(async (req, res) => {
   const voters = Array.isArray(req.body.voters) ? req.body.voters : [];
   const valid = voters
     .map((v) => ({
@@ -1835,7 +2279,7 @@ app.post("/api/voters/import", requirePermission("voters:manage"), asyncHandler(
   res.status(201).json(results);
 }));
 
-app.patch("/api/voters/:id/regenerate", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
+app.patch("/api/voters/:id/regenerate", requirePermission("voters:regenerate"), asyncHandler(async (req, res) => {
   const voter = await prisma.voter.update({
     where: { id: req.params.id },
     data: { secretCode: generateVoterCode(), accessRevoked: false },
@@ -1844,13 +2288,32 @@ app.patch("/api/voters/:id/regenerate", requirePermission("voters:manage"), asyn
   res.json(voter);
 }));
 
-app.patch("/api/voters/:id", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
+app.patch("/api/voters/:id", requirePermission("voters:edit", "voters:approve"), asyncHandler(async (req, res) => {
   const existing = await prisma.voter.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ message: "Voter not found." });
 
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : existing.name;
   const phone = typeof req.body?.phone === "string" ? req.body.phone.trim() : existing.phone;
   const status = typeof req.body?.status === "string" ? req.body.status.trim() : existing.status;
+
+  if (
+    status !== existing.status &&
+    !req.adminUser.isSuperAdmin &&
+    !hasPermission(req.adminUser.permissions, "voters:approve")
+  ) {
+    return res.status(403).json({
+      message: "You do not have permission to verify or change voter approval status.",
+    });
+  }
+  if (
+    (name !== existing.name || phone !== existing.phone) &&
+    !req.adminUser.isSuperAdmin &&
+    !hasPermission(req.adminUser.permissions, "voters:edit")
+  ) {
+    return res.status(403).json({
+      message: "You do not have permission to edit voter profile details.",
+    });
+  }
 
   if (!name || !phone) {
     return res.status(400).json({ message: "Name and phone are required." });
@@ -1868,7 +2331,7 @@ app.patch("/api/voters/:id", requirePermission("voters:manage"), asyncHandler(as
   res.json(updated);
 }));
 
-app.post("/api/voters/bulk-update", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
+app.post("/api/voters/bulk-update", requirePermission("voters:approve"), asyncHandler(async (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter(Boolean) : [];
   const status = typeof req.body?.status === "string" ? req.body.status.trim() : "";
   if (!ids.length) return res.status(400).json({ message: "Select at least one voter to update." });
@@ -1896,7 +2359,7 @@ app.delete("/api/voters/:id", requirePermission("voters:delete"), asyncHandler(a
   res.status(204).end();
 }));
 
-app.get("/api/results", requirePermission("results:view"), asyncHandler(async (req, res) => {
+app.get("/api/results", requirePermission("results:view", "results:export"), asyncHandler(async (req, res) => {
   const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
 
   const [rawElections, allVoters, voteGroups, allVoteVoterRows, voterElectionRows] = await Promise.all([
@@ -1988,7 +2451,7 @@ app.get("/api/positions/active", asyncHandler(async (req, res) => {
   );
 }));
 
-app.get("/api/results/podium", requirePermission("results:view"), asyncHandler(async (req, res) => {
+app.get("/api/results/podium", requirePermission("results:view", "results:broadcast", "dashboard:view"), asyncHandler(async (req, res) => {
   const positionId = typeof req.query.positionId === "string" ? req.query.positionId : null;
   const podium = await buildPodiumResults(prisma, { positionId });
   res.json(podium);
@@ -2070,7 +2533,7 @@ app.post("/api/votes", asyncHandler(async (req, res) => {
   res.status(201).json({ ...vote, smsVerification });
 }));
 
-app.get("/api/settings", requirePermission("settings:manage"), asyncHandler(async (_req, res) => {
+app.get("/api/settings", requirePermission("settings:view", "settings:manage"), asyncHandler(async (_req, res) => {
   const settings = await prisma.setting.upsert({ where: { singleton: "system" }, update: {}, create: {} });
   res.json(settings);
 }));
@@ -2109,7 +2572,7 @@ app.post("/api/settings/reset-elections", requirePermission("danger:reset"), asy
   res.json({ ok: true });
 }));
 
-app.post("/api/settings/purge-logs", requirePermission("danger:purge"), asyncHandler(async (req, res) => {
+app.post("/api/settings/purge-logs", requirePermission("danger:purge", "audit:purge"), asyncHandler(async (req, res) => {
   const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
   const result = await prisma.auditLog.deleteMany({ where: { createdAt: { lt: cutoff } } });
   await logAudit("Purged audit logs", `${result.count} audit logs older than 90 days purged by ${req.adminUser.username}`);

@@ -14,6 +14,7 @@ import {
   Tv,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { hasPermission } from "../lib/permissions";
 import useLivePolling from "../hooks/useLivePolling";
 import StatCard from "../components/StatCard";
 import {
@@ -122,8 +123,10 @@ const LiveRaceChart = ({ rankings }) => {
   );
 };
 
-export default function Results() {
+export default function Results({ user }) {
   const navigate = useNavigate();
+  const canBroadcast = hasPermission(user, "results:broadcast");
+  const canExport = hasPermission(user, "results:export");
   const [selectedElectionTitle, setSelectedElectionTitle] = useState("");
   const [selectedPositionId, setSelectedPositionId] = useState("");
   const [pollIntervalMs, setPollIntervalMs] = useState(5000);
@@ -234,14 +237,16 @@ export default function Results() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2 no-print">
-            <Button
-              variant="accent"
-              size="sm"
-              onClick={() => navigate("/admin/results/live")}
-            >
-              <Tv className="w-3.5 h-3.5" aria-hidden="true" />
-              Broadcast mode
-            </Button>
+            {canBroadcast && (
+              <Button
+                variant="accent"
+                size="sm"
+                onClick={() => navigate("/admin/results/live")}
+              >
+                <Tv className="w-3.5 h-3.5" aria-hidden="true" />
+                Broadcast mode
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="sm"
@@ -255,14 +260,18 @@ export default function Results() {
               />
               Refresh
             </Button>
-            <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!filteredResults.length}>
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Export CSV
-            </Button>
-            <Button size="sm" onClick={() => window.print()} disabled={!filteredResults.length}>
-              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-              Print report
-            </Button>
+            {canExport && (
+              <>
+                <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!filteredResults.length}>
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Export CSV
+                </Button>
+                <Button size="sm" onClick={() => window.print()} disabled={!filteredResults.length}>
+                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                  Print report
+                </Button>
+              </>
+            )}
           </div>
         }
       />

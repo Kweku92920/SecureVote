@@ -14,6 +14,7 @@ import VoterDashboard from "./pages/VoterDashboard";
 import Results from "./pages/Results";
 import LiveBroadcastDashboard from "./pages/LiveBroadcastDashboard";
 import Settings from "./pages/Settings";
+import RolesPermissions from "./pages/RolesPermissions";
 import SmsManagement from "./pages/SmsManagement";
 import VoterCardsRoute from "./pages/VoterCardsRoute";
 import AdminLayout from "./layouts/AdminLayout";
@@ -21,7 +22,7 @@ import { ConfirmProvider } from "./context/ConfirmContext";
 import { LanguageProvider } from "./context/LanguageContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { api, setAuthToken, setUnauthorizedHandler } from "./lib/api";
-import { getRoleHomePath, hasPermission } from "./lib/permissions";
+import { getRoleHomePath, hasAnyPermission } from "./lib/permissions";
 
 const storedUser = () => {
   try {
@@ -116,13 +117,25 @@ const AppRoutes = () => {
     return () => setUnauthorizedHandler(null);
   }, [navigate]);
 
-  const requireAdmin = (element, permission) => {
+  const refreshAdminUser = useCallback(async () => {
+    try {
+      const data = await api.get("/auth/admin/me", { skipAuthRedirect: true });
+      if (data?.user?.role === "admin") {
+        setUser(data.user);
+      }
+    } catch {
+      // Unauthorized handler will redirect if session expired.
+    }
+  }, []);
+
+  const requireAdmin = (element, permissions) => {
     if (!authReady) return <SessionCheckScreen />;
     if (user?.role !== "admin") {
       return <Navigate to="/login/admin" replace />;
     }
-    if (permission && !hasPermission(user.roleType, permission)) {
-      return <Navigate to={getRoleHomePath(user.roleType)} replace />;
+    const permList = Array.isArray(permissions) ? permissions : permissions ? [permissions] : [];
+    if (permList.length > 0 && !hasAnyPermission(user, permList)) {
+      return <Navigate to={getRoleHomePath(user)} replace />;
     }
     return (
       <AdminLayout user={user} onLogout={handleAdminLogout}>
@@ -131,13 +144,14 @@ const AppRoutes = () => {
     );
   };
 
-  const requireAdminBare = (element, permission) => {
+  const requireAdminBare = (element, permissions) => {
     if (!authReady) return <SessionCheckScreen />;
     if (user?.role !== "admin") {
       return <Navigate to="/login/admin" replace />;
     }
-    if (permission && !hasPermission(user.roleType, permission)) {
-      return <Navigate to={getRoleHomePath(user.roleType)} replace />;
+    const permList = Array.isArray(permissions) ? permissions : permissions ? [permissions] : [];
+    if (permList.length > 0 && !hasAnyPermission(user, permList)) {
+      return <Navigate to={getRoleHomePath(user)} replace />;
     }
     return element;
   };
@@ -164,7 +178,7 @@ const AppRoutes = () => {
             !authReady ? (
               <SessionCheckScreen />
             ) : user?.role === "admin" ? (
-              <Navigate to={getRoleHomePath(user.roleType)} replace />
+              <Navigate to={getRoleHomePath(user)} replace />
             ) : (
               <AdminLoginPage onLogin={handleAdminLogin} />
             )
@@ -173,48 +187,58 @@ const AppRoutes = () => {
         {/* Full-screen Broadcast Live Results (no sidebar/header clutter) */}
         <Route
           path="/admin/results/live"
-          element={requireAdminBare(<LiveBroadcastDashboard />, "results:view")}
+          element={requireAdminBare(<LiveBroadcastDashboard />, ["results:broadcast", "results:view"])}
         />
-        {/* Admin console routes with strict role permissions */}
+        {/* Admin console routes with granular dynamic permissions */}
         <Route
           path="/admin"
-          element={requireAdmin(<AdminDashboard user={user} />, "dashboard:view")}
+          element={requireAdmin(<AdminDashboard user={user} />, ["dashboard:view"])}
         />
         <Route
           path="/admin/elections"
-          element={requireAdmin(<ElectionsManagement user={user} />, "elections:manage")}
+          element={requireAdmin(<ElectionsManagement user={user} />, ["elections:view"])}
         />
         <Route
           path="/admin/positions"
-          element={requireAdmin(<PositionsManagement user={user} />, "elections:manage")}
+          element={requireAdmin(<PositionsManagement user={user} />, ["positions:view"])}
         />
         <Route
           path="/admin/candidates"
-          element={requireAdmin(<CandidatesManagement user={user} />, "candidates:manage")}
+          element={requireAdmin(<CandidatesManagement user={user} />, ["candidates:view"])}
         />
         <Route
           path="/admin/audit-logs"
-          element={requireAdmin(<AuditLogs />, "audit:view")}
+          element={requireAdmin(<AuditLogs user={user} />, ["audit:view"])}
         />
         <Route
           path="/admin/voters"
-          element={requireAdmin(<VoterManagement user={user} />, "voters:manage")}
+          element={requireAdmin(<VoterManagement user={user} />, ["voters:view"])}
         />
         <Route
           path="/admin/cards"
-          element={requireAdmin(<VoterCardsRoute />, "cards:view")}
+          element={requireAdmin(<VoterCardsRoute user={user} />, ["cards:view"])}
         />
         <Route
           path="/admin/results"
-          element={requireAdmin(<Results />, "results:view")}
+          element={requireAdmin(<Results user={user} />, ["results:view", "results:export"])}
         />
         <Route
           path="/admin/sms"
-          element={requireAdmin(<SmsManagement user={user} />, "sms:broadcast")}
+          element={requireAdmin(<SmsManagement user={user} />, ["sms:view", "sms:broadcast", "sms:configure"])}
+        />
+        <Route
+          path="/admin/roles"
+          element={requireAdmin(
+            <RolesPermissions user={user} onRefreshUser={refreshAdminUser} />,
+            ["roles:view", "roles:manage", "roles:grant"]
+          )}
         />
         <Route
           path="/admin/settings"
-          element={requireAdmin(<Settings user={user} />, "settings:manage")}
+          element={requireAdmin(
+            <Settings user={user} onRefreshUser={refreshAdminUser} />,
+            ["settings:view", "settings:manage", "admins:view", "danger:reset", "danger:purge"]
+          )}
         />
         {/* Voter portal route */}
         <Route path="/voter" element={requireVoter(<VoterDashboard user={user} onLogout={handleVoterLogout} />)} />

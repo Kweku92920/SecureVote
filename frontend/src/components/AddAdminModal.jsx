@@ -1,19 +1,55 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { toast } from "react-toastify";
 import { api } from "../lib/api";
+import { ROLES, hasPermission } from "../lib/permissions";
 import { Button, FieldError, Input, Label, Modal, Select } from "./ui";
+
+const FALLBACK_ROLES = [
+  { id: "admin", name: ROLES.ADMIN, description: "Elections, candidates, voters & results" },
+  { id: "super", name: ROLES.SUPER_ADMIN, description: "Full system control, deletions, logs & settings" },
+  { id: "viewer", name: ROLES.VIEWER, description: "Live results & broadcast read-only" },
+];
 
 const AddAdminModal = ({ onClose, onCreated, initialAdmin = null, onUpdated, currentUser = null }) => {
   const isEditing = Boolean(initialAdmin);
-  const canAssignSuperAdmin = currentUser?.roleType === "Super Admin";
+  const actorIsSuper = Boolean(currentUser?.isSuperAdmin || currentUser?.roleType === ROLES.SUPER_ADMIN);
+  const canChangeRole = !isEditing || actorIsSuper || hasPermission(currentUser, "admins:assign_role");
+  const [availableRoles, setAvailableRoles] = useState(FALLBACK_ROLES);
   const [name, setName] = useState(initialAdmin?.name || "");
   const [username, setUsername] = useState(initialAdmin?.username || "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [role, setRole] = useState(initialAdmin?.role || "Admin");
+  const [role, setRole] = useState(initialAdmin?.role || ROLES.ADMIN);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get("/roles")
+      .then((list) => {
+        if (active && Array.isArray(list) && list.length > 0) {
+          setAvailableRoles(list);
+        }
+      })
+      .catch(() => {
+        // Keep fallback role list if request fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const selectableRoles = useMemo(() => {
+    const actorPermSet = new Set(currentUser?.permissions || []);
+    return availableRoles.filter((r) => {
+      if (r.name === ROLES.SUPER_ADMIN && !actorIsSuper) return false;
+      if (actorIsSuper) return true;
+      if (!Array.isArray(r.permissions)) return r.name !== ROLES.SUPER_ADMIN;
+      return r.permissions.every((p) => actorPermSet.has(p));
+    });
+  }, [availableRoles, actorIsSuper, currentUser]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -141,12 +177,20 @@ const AddAdminModal = ({ onClose, onCreated, initialAdmin = null, onUpdated, cur
 
         <div>
           <Label htmlFor="admin-role">Role</Label>
-          <Select id="admin-role" value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="Admin">Admin — Elections, candidates, voters &amp; results (no delete/settings)</option>
-            {canAssignSuperAdmin && (
-              <option value="Super Admin">Super Admin — Full system control, deletions, logs &amp; settings</option>
+          <Select
+            id="admin-role"
+            value={role}
+            disabled={!canChangeRole}
+            onChange={(e) => setRole(e.target.value)}
+          >
+            {!selectableRoles.some((r) => r.name === role) && (
+              <option value={role}>{role}</option>
             )}
-            <option value="Viewer">Viewer — Live results &amp; broadcast read-only</option>
+            {selectableRoles.map((r) => (
+              <option key={r.id || r.name} value={r.name}>
+                {r.name}{r.description ? ` — ${r.description}` : ""}
+              </option>
+            ))}
           </Select>
         </div>
       </form>

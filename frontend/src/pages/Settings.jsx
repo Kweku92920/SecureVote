@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { toast } from "react-toastify";
-import { Pencil, Plus, Trash2 } from "lucide-react";
-import { Navigate } from "react-router-dom";
+import { ArrowRight, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Navigate, useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
-import { ROLES, getRoleTone } from "../lib/permissions";
+import { getRoleHomePath, getRoleTone, hasAnyPermission, hasPermission } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
 import { useTheme } from "../context/ThemeContext";
 import AddAdminModal from "../components/AddAdminModal";
@@ -37,7 +37,8 @@ const ToggleRow = ({ id, label, description, checked, onToggle }) => (
   </div>
 );
 
-const SettingsContent = ({ user }) => {
+const SettingsContent = ({ user, onRefreshUser }) => {
+  const navigate = useNavigate();
   const [admins, setAdmins] = useState([]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingAdmin, setEditingAdmin] = useState(null);
@@ -52,7 +53,21 @@ const SettingsContent = ({ user }) => {
   const confirm = useConfirm();
   const { setTheme } = useTheme();
 
+  const canViewAdmins = hasAnyPermission(user, ["admins:view", "roles:view", "roles:manage", "roles:grant"]);
+  const canCreateAdmin = hasPermission(user, "admins:create");
+  const canEditAdmin = hasPermission(user, "admins:edit");
+  const canDeleteAdmin = hasPermission(user, "admins:delete");
+  const canViewRoles = hasAnyPermission(user, ["roles:view", "roles:manage", "roles:grant"]);
+  const canViewSettings = hasAnyPermission(user, ["settings:view", "settings:manage"]);
+  const canManageSettings = hasPermission(user, "settings:manage");
+  const canResetElections = hasPermission(user, "danger:reset");
+  const canPurgeLogs = hasAnyPermission(user, ["danger:purge", "audit:purge"]);
+
   const fetchAdmins = useCallback(async () => {
+    if (!canViewAdmins) {
+      setLoadingAdmins(false);
+      return;
+    }
     setLoadingAdmins(true);
     try {
       setAdmins(await api.get("/admins"));
@@ -61,13 +76,14 @@ const SettingsContent = ({ user }) => {
     } finally {
       setLoadingAdmins(false);
     }
-  }, []);
+  }, [canViewAdmins]);
 
   useEffect(() => {
     fetchAdmins();
   }, [fetchAdmins]);
 
   useEffect(() => {
+    if (!canViewSettings) return;
     api
       .get("/settings")
       .then((settings) => {
@@ -81,7 +97,7 @@ const SettingsContent = ({ user }) => {
         });
       })
       .catch((error) => toast.error(error.message));
-  }, [setTheme]);
+  }, [setTheme, canViewSettings]);
 
   const savePreferences = async (nextPreferences) => {
     setPreferences(nextPreferences);
@@ -106,6 +122,9 @@ const SettingsContent = ({ user }) => {
   const handleAdminUpdated = (updated) => {
     setAdmins((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
     setEditingAdmin(null);
+    if (user?.id && user.id === updated.id) {
+      onRefreshUser?.();
+    }
   };
 
   const handleDeleteAdmin = async (admin) => {
@@ -161,10 +180,32 @@ const SettingsContent = ({ user }) => {
     <div className="space-y-6 text-left max-w-4xl">
       <PageHeader
         title="Settings"
-        description="Manage administrator access, console preferences, security rules, and data retention."
+        description="Manage administrator access, roles, console preferences, security rules, and data retention."
       />
 
+      {/* Roles & Permissions entry */}
+      {canViewRoles && (
+        <Card className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <span className="w-10 h-10 rounded-[12px] bg-indigo-600/12 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-[15px] font-bold text-[var(--sv-text)]">Roles & Permissions</h2>
+              <p className="text-[13px] text-[var(--sv-text-muted)] mt-0.5">
+                Create custom roles, control module-level permissions across the system, and grant or revoke individual user access.
+              </p>
+            </div>
+          </div>
+          <Button size="sm" onClick={() => navigate("/admin/roles")} className="self-start sm:self-center shrink-0">
+            Open matrix
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </Button>
+        </Card>
+      )}
+
       {/* Administrators */}
+      {canViewAdmins && (
       <Card className="overflow-hidden">
         <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -173,10 +214,12 @@ const SettingsContent = ({ user }) => {
               Accounts permitted to access the management console.
             </p>
           </div>
-          <Button size="sm" onClick={() => setShowAddModal(true)}>
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            Add admin
-          </Button>
+          {canCreateAdmin && (
+            <Button size="sm" onClick={() => setShowAddModal(true)}>
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Add admin
+            </Button>
+          )}
         </div>
 
         <div className="divide-y divide-[var(--sv-border)]">
@@ -204,7 +247,7 @@ const SettingsContent = ({ user }) => {
                       <span className="text-[14px] font-bold text-[var(--sv-text)] truncate">
                         {admin.name}
                       </span>
-                      <Badge tone={getRoleTone(admin.role)}>
+                      <Badge tone={getRoleTone(admin.role, admin.roleColor)}>
                         {admin.role}
                       </Badge>
                     </div>
@@ -214,17 +257,19 @@ const SettingsContent = ({ user }) => {
                   </div>
                 </div>
                 <div className="inline-flex items-center gap-1 shrink-0">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => setEditingAdmin(admin)}
-                    title="Edit administrator"
-                    aria-label={`Edit ${admin.name}`}
-                    className="h-8 w-8"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </Button>
-                  {!(user?.id && user.id === admin.id) && (
+                  {canEditAdmin && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setEditingAdmin(admin)}
+                      title="Edit administrator"
+                      aria-label={`Edit ${admin.name}`}
+                      className="h-8 w-8"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                  {canDeleteAdmin && !(user?.id && user.id === admin.id) && (
                     <Button
                       variant="dangerGhost"
                       size="icon"
@@ -243,40 +288,44 @@ const SettingsContent = ({ user }) => {
           )}
         </div>
       </Card>
+      )}
 
       {/* Preferences */}
-      <Card className="px-4 sm:px-5 py-2 divide-y divide-[var(--sv-border)]">
+      {canViewSettings && (
+      <Card className={`px-4 sm:px-5 py-2 divide-y divide-[var(--sv-border)] ${!canManageSettings ? "opacity-75 pointer-events-none" : ""}`}>
         <ToggleRow
           id="pref-dark-mode"
           label="Dark mode"
           description="Switch the interface between light and dark color schemes."
           checked={preferences.darkMode}
-          onToggle={() => handleToggle("darkMode")}
+          onToggle={() => canManageSettings && handleToggle("darkMode")}
         />
         <ToggleRow
           id="pref-audit-logging"
           label="Audit logging"
           description="Record administrative edits and login events for compliance review."
           checked={preferences.auditLogging}
-          onToggle={() => handleToggle("auditLogging")}
+          onToggle={() => canManageSettings && handleToggle("auditLogging")}
         />
         <ToggleRow
           id="pref-ip-restriction"
           label="IP restriction"
           description="Restrict ballot access to authorized network ranges."
           checked={preferences.ipRestriction}
-          onToggle={() => handleToggle("ipRestriction")}
+          onToggle={() => canManageSettings && handleToggle("ipRestriction")}
         />
         <ToggleRow
           id="pref-vote-confirmation"
           label="Vote confirmation step"
           description="Require voters to review and confirm choices before final submission."
           checked={preferences.voteConfirmation}
-          onToggle={() => handleToggle("voteConfirmation")}
+          onToggle={() => canManageSettings && handleToggle("voteConfirmation")}
         />
       </Card>
+      )}
 
       {/* Danger Zone */}
+      {(canResetElections || canPurgeLogs) && (
       <Card className="overflow-hidden border-[var(--sv-danger-border)]">
         <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-danger-border)] bg-[var(--sv-danger-soft)]">
           <h2 className="text-[15px] font-semibold text-[var(--sv-danger-text)]">Danger zone</h2>
@@ -286,6 +335,7 @@ const SettingsContent = ({ user }) => {
         </div>
 
         <div className="divide-y divide-[var(--sv-border)]">
+          {canResetElections && (
           <div className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="min-w-0">
               <p className="text-[14px] font-medium text-[var(--sv-text)]">Reset all elections</p>
@@ -297,6 +347,8 @@ const SettingsContent = ({ user }) => {
               Reset elections
             </Button>
           </div>
+          )}
+          {canPurgeLogs && (
           <div className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="min-w-0">
               <p className="text-[14px] font-medium text-[var(--sv-text)]">Purge old audit logs</p>
@@ -308,8 +360,10 @@ const SettingsContent = ({ user }) => {
               Purge logs
             </Button>
           </div>
+          )}
         </div>
       </Card>
+      )}
 
       {showAddModal && (
         <AddAdminModal
@@ -331,11 +385,21 @@ const SettingsContent = ({ user }) => {
   );
 };
 
-const Settings = ({ user }) => {
-  if (user?.roleType !== ROLES.SUPER_ADMIN) {
-    return <Navigate to={user?.roleType === ROLES.VIEWER ? "/admin/results" : "/admin"} replace />;
+const Settings = ({ user, onRefreshUser }) => {
+  const allowed = hasAnyPermission(user, [
+    "settings:view",
+    "settings:manage",
+    "admins:view",
+    "danger:reset",
+    "danger:purge",
+    "roles:view",
+    "roles:manage",
+    "roles:grant",
+  ]);
+  if (!allowed) {
+    return <Navigate to={getRoleHomePath(user)} replace />;
   }
-  return <SettingsContent user={user} />;
+  return <SettingsContent user={user} onRefreshUser={onRefreshUser} />;
 };
 
 export default Settings;

@@ -33,8 +33,14 @@ import {
 
 const AdminDashboard = ({ user }) => {
   const navigate = useNavigate();
-  const canViewAudit = hasPermission(user?.roleType, "audit:view");
-  const canBroadcastSms = hasPermission(user?.roleType, "sms:broadcast");
+  const canViewAudit = hasPermission(user, "audit:view");
+  const canBroadcastSms = hasPermission(user, "sms:broadcast");
+  const canViewSms = hasPermission(user, "sms:view") || canBroadcastSms;
+  const canViewElections = hasPermission(user, "elections:view");
+  const canCreateElection = hasPermission(user, "elections:create");
+  const canViewCandidates = hasPermission(user, "candidates:view");
+  const canViewVoters = hasPermission(user, "voters:view");
+  const canBroadcastResults = hasPermission(user, "results:broadcast");
 
   const fetchDashboardBundle = useCallback(async () => {
     const [dashboard, podium] = await Promise.all([
@@ -70,28 +76,40 @@ const AdminDashboard = ({ user }) => {
   }, [stats.turnoutPct, stats.registeredVoters, stats.votersWhoVoted]);
 
   const quickActions = [
-    {
-      label: "New election",
-      desc: "Schedule a poll and rules",
-      path: "/admin/elections",
-      icon: Plus,
-      color: "bg-indigo-100 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300",
-    },
-    {
-      label: "Add candidates",
-      desc: "Assign nominees & portraits",
-      path: "/admin/candidates",
-      icon: Users,
-      color: "bg-violet-100 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300",
-    },
-    {
-      label: "Manage voters",
-      desc: "Register, import CSV, or print cards",
-      path: "/admin/voters",
-      icon: Vote,
-      color: "bg-cyan-100 text-cyan-600 dark:bg-cyan-500/20 dark:text-cyan-300",
-    },
-    ...(canBroadcastSms
+    ...(canCreateElection || canViewElections
+      ? [
+          {
+            label: canCreateElection ? "New election" : "View elections",
+            desc: "Schedule a poll and rules",
+            path: "/admin/elections",
+            icon: Plus,
+            color: "bg-indigo-100 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300",
+          },
+        ]
+      : []),
+    ...(canViewCandidates
+      ? [
+          {
+            label: "Add candidates",
+            desc: "Assign nominees & portraits",
+            path: "/admin/candidates",
+            icon: Users,
+            color: "bg-violet-100 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300",
+          },
+        ]
+      : []),
+    ...(canViewVoters
+      ? [
+          {
+            label: "Manage voters",
+            desc: "Register, import CSV, or print cards",
+            path: "/admin/voters",
+            icon: Vote,
+            color: "bg-cyan-100 text-cyan-600 dark:bg-cyan-500/20 dark:text-cyan-300",
+          },
+        ]
+      : []),
+    ...(canViewSms
       ? [
           {
             label: "SMS Messaging",
@@ -130,14 +148,18 @@ const AdminDashboard = ({ user }) => {
         description="Live overview of active polls, voter turnout, and election momentum."
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
-            <Button variant="accent" onClick={() => navigate("/admin/results/live")}>
-              <Tv className="w-4 h-4" aria-hidden="true" />
-              Broadcast mode
-            </Button>
-            <Button onClick={() => navigate("/admin/elections")}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              New election
-            </Button>
+            {canBroadcastResults && (
+              <Button variant="accent" onClick={() => navigate("/admin/results/live")}>
+                <Tv className="w-4 h-4" aria-hidden="true" />
+                Broadcast mode
+              </Button>
+            )}
+            {canCreateElection && (
+              <Button onClick={() => navigate("/admin/elections")}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                New election
+              </Button>
+            )}
           </div>
         }
       />
