@@ -27,7 +27,7 @@ import { useConfirm } from "../context/ConfirmContext";
 import { useLanguage } from "../context/LanguageContext";
 import { Button, Card, EmptyState, Input, Label, Modal, PageHeader, Select, Skeleton } from "../components/ui";
 
-const pageSize = 15;
+const PAGE_SIZE_OPTIONS = [15, 25, 50, 100, 150];
 
 const VoterManagement = ({ user }) => {
   const { t } = useLanguage();
@@ -45,6 +45,7 @@ const VoterManagement = ({ user }) => {
   const [sortBy, setSortBy] = useState("name");
   const [sortDir, setSortDir] = useState("asc");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
   const [isAddVoterOpen, setIsAddVoterOpen] = useState(false);
   const [editingVoter, setEditingVoter] = useState(null);
   const [isBulkEditOpen, setIsBulkEditOpen] = useState(false);
@@ -565,9 +566,33 @@ const VoterManagement = ({ user }) => {
           </div>
 
           <div className="px-4 sm:px-5 py-3 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
-              Showing {paginatedVoters.length} of {processedVoters.length} · Page {safePage} of {totalPages}
-            </span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
+                Showing {processedVoters.length === 0 ? 0 : (safePage - 1) * pageSize + 1}–
+                {Math.min(safePage * pageSize, processedVoters.length)} of {processedVoters.length} · Page {safePage} of {totalPages}
+              </span>
+              <label className="inline-flex items-center gap-2 text-[12.5px] text-[var(--sv-text-muted)] whitespace-nowrap">
+                <span>Rows per page</span>
+                <Select
+                  aria-label="Rows per page"
+                  value={pageSize}
+                  onChange={(e) => {
+                    const nextSize = Number(e.target.value);
+                    if (PAGE_SIZE_OPTIONS.includes(nextSize)) {
+                      setPageSize(nextSize);
+                      setPage(1);
+                    }
+                  }}
+                  className="h-8 w-[84px] text-[12.5px] tabular-nums"
+                >
+                  {PAGE_SIZE_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            </div>
             <div className="flex items-center gap-2">
               <Button
                 variant="secondary"
