@@ -522,6 +522,14 @@ export const sanitizeSmsBody = (raw, maxLength = 480) =>
     .trim()
     .slice(0, maxLength);
 
+export const getVerifiedVoterActiveCode = (voter) => {
+  const isVerified = String(voter?.status || "").trim().toLowerCase() === "verified";
+  if (!isVerified || voter?.accessRevoked) return null;
+  const existingCode = typeof voter?.secretCode === "string" ? voter.secretCode.trim() : "";
+  if (!existingCode || existingCode.toUpperCase().startsWith("REVOKED-")) return null;
+  return existingCode;
+};
+
 export const renderBroadcastMessage = (template, voter, { includeAccessCode = false } = {}) => {
   const fullName = String(voter?.name || "Voter").trim() || "Voter";
   const firstName = fullName.split(/\s+/)[0] || "Voter";
@@ -529,19 +537,16 @@ export const renderBroadcastMessage = (template, voter, { includeAccessCode = fa
     .replace(/\{\{\s*name\s*\}\}/gi, firstName)
     .replace(/\{\{\s*fullName\s*\}\}/gi, fullName);
 
-  const hasValidCode =
-    Boolean(voter?.secretCode) &&
-    !voter?.accessRevoked &&
-    !String(voter.secretCode).startsWith("REVOKED-");
+  const activeCode = includeAccessCode ? getVerifiedVoterActiveCode(voter) : null;
 
-  if (includeAccessCode && hasValidCode) {
+  if (activeCode) {
     if (/\{\{\s*code\s*\}\}/i.test(text)) {
-      text = text.replace(/\{\{\s*code\s*\}\}/gi, String(voter.secretCode));
+      text = text.replace(/\{\{\s*code\s*\}\}/gi, activeCode);
     } else {
-      text = `${text}\nAccess code: ${voter.secretCode}`;
+      text = `${text}\nAccess code: ${activeCode}`;
     }
   } else {
-    text = text.replace(/\{\{\s*code\s*\}\}/gi, "").replace(/\s{2,}/g, " ");
+    text = text.replace(/\{\{\s*code\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ");
   }
 
   return sanitizeSmsBody(text, 640);
@@ -723,11 +728,25 @@ export const dispatchBulkBroadcastSms = async (
     };
   }
 
+  const includeCode = Boolean(includeAccessCode);
+  const requiresCodeToken = includeCode && /\{\{\s*code\s*\}\}/i.test(safeMessage);
+
+  if (requiresCodeToken && !targets.some((v) => Boolean(getVerifiedVoterActiveCode(v)))) {
+    return {
+      ok: false,
+      status: 400,
+      message: "None of the selected voters are verified with an existing active secret code.",
+    };
+  }
+
   const config = getSmsConfigStatus();
   let sent = 0;
   let scheduled = 0;
   let failed = 0;
   let notConfigured = 0;
+  let codesIncluded = 0;
+  let codesSkipped = 0;
+  let skippedNoActiveCode = 0;
   let firstError = null;
 
   const broadcastRecord = await prisma.smsBroadcast.create({
@@ -735,7 +754,7 @@ export const dispatchBulkBroadcastSms = async (
       title: safeTitle,
       message: safeMessage,
       audience: normalizedAudience,
-      includeAccessCode: Boolean(includeAccessCode),
+      includeAccessCode: includeCode,
       senderId: sanitizeSenderId(senderId),
       scheduledFor: scheduledForIso,
       totalTargeted: targets.length,
@@ -755,8 +774,33 @@ export const dispatchBulkBroadcastSms = async (
     const chunk = targets.slice(i, i + chunkSize);
     const outcomes = await Promise.all(
       chunk.map(async (voter) => {
+        const activeCode = includeCode ? getVerifiedVoterActiveCode(voter) : null;
+
+        if (includeCode && !activeCode) {
+          codesSkipped += 1;
+          if (requiresCodeToken) {
+            skippedNoActiveCode += 1;
+            await safeRecordDeliveryLog(prisma, {
+              voterId: voter.id,
+              recipientName: voter.name,
+              phone: voter.phone,
+              type: scheduledForIso ? "scheduled_broadcast" : "broadcast",
+              preview: safeTitle,
+              status: "skipped",
+              provider: config.provider || null,
+              messageId: null,
+              scheduledFor: scheduledForIso,
+              error: "Voter is not verified or has no active secret code",
+              broadcastId: broadcastRecord.id,
+            });
+            return { status: "skipped" };
+          }
+        } else if (includeCode && activeCode) {
+          codesIncluded += 1;
+        }
+
         const rendered = renderBroadcastMessage(safeMessage, voter, {
-          includeAccessCode: Boolean(includeAccessCode),
+          includeAccessCode: includeCode && Boolean(activeCode),
         });
         const delivery = await sendCustomSms({
           phone: voter.phone,
@@ -771,7 +815,7 @@ export const dispatchBulkBroadcastSms = async (
           recipientName: voter.name,
           phone: voter.phone,
           type: scheduledForIso ? "scheduled_broadcast" : "broadcast",
-          preview: includeAccessCode ? safeTitle : rendered,
+          preview: includeCode ? safeTitle : rendered,
           status: delivery.status,
           provider: delivery.provider || null,
           messageId: delivery.messageId || null,
@@ -787,6 +831,7 @@ export const dispatchBulkBroadcastSms = async (
       if (outcome.status === "sent") sent += 1;
       else if (outcome.status === "scheduled") scheduled += 1;
       else if (outcome.status === "not_configured") notConfigured += 1;
+      else if (outcome.status === "skipped") continue;
       else failed += 1;
       if (!firstError && outcome.error) firstError = outcome.error;
     }
@@ -822,9 +867,12 @@ export const dispatchBulkBroadcastSms = async (
         : normalizedAudience === "verified_not_voted"
           ? "verified voters not yet voted"
           : "all verified voters";
+    const codeNote = includeCode
+      ? `; existing codes included for ${codesIncluded}, unavailable/unverified for ${codesSkipped}${skippedNoActiveCode ? ` (${skippedNoActiveCode} skipped)` : ""}`
+      : "";
     await onAudit(
       scheduledForIso ? "Scheduled SMS broadcast" : "Bulk SMS broadcast",
-      `"${safeTitle}" to ${targets.length} ${audienceLabel} (${sent} sent, ${scheduled} scheduled, ${failed} failed, ${notConfigured} pending setup) by ${sentBy}`
+      `"${safeTitle}" to ${targets.length} ${audienceLabel} (${sent} sent, ${scheduled} scheduled, ${failed} failed, ${notConfigured} pending setup${codeNote}) by ${sentBy}`
     );
   }
 
@@ -834,6 +882,9 @@ export const dispatchBulkBroadcastSms = async (
     scheduled,
     failed,
     notConfigured,
+    codesIncluded,
+    codesSkipped,
+    skippedNoActiveCode,
     totalTargeted: targets.length,
     scheduledFor: scheduledForIso,
     smsConfigured: config.configured,

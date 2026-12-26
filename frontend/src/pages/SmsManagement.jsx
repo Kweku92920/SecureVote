@@ -90,6 +90,7 @@ const statusBadgeMeta = (status) => {
   if (key === "sent") return { tone: "cyan", label: "Sent" };
   if (key === "scheduled") return { tone: "accent", label: "Scheduled" };
   if (key === "failed" || key === "expired") return { tone: "danger", label: key === "expired" ? "Expired" : "Failed" };
+  if (key === "skipped") return { tone: "warning", label: "Skipped" };
   if (key === "not_configured") return { tone: "warning", label: "Pending setup" };
   return { tone: "neutral", label: "Pending" };
 };
@@ -139,6 +140,8 @@ const SmsManagement = ({ user }) => {
     totalVoters: 0,
     verified: 0,
     verifiedNotVoted: 0,
+    verifiedWithActiveCode: 0,
+    verifiedNotVotedWithActiveCode: 0,
   });
   const [voters, setVoters] = useState([]);
   const [broadcasts, setBroadcasts] = useState([]);
@@ -356,7 +359,13 @@ const SmsManagement = ({ user }) => {
         setSenderId(data.senderId || "SecureVote");
         setPhoneBook(data.phoneBook || "SecureVote Voters");
         setAudienceCounts(
-          data.audienceCounts || { totalVoters: 0, verified: 0, verifiedNotVoted: 0 }
+          data.audienceCounts || {
+            totalVoters: 0,
+            verified: 0,
+            verifiedNotVoted: 0,
+            verifiedWithActiveCode: 0,
+            verifiedNotVotedWithActiveCode: 0,
+          }
         );
         setVoters(Array.isArray(data.voters) ? data.voters : []);
         setBroadcasts(Array.isArray(data.broadcasts) ? data.broadcasts : []);
@@ -399,17 +408,28 @@ const SmsManagement = ({ user }) => {
         ? audienceCounts.verifiedNotVoted
         : audienceCounts.verified;
 
+  const eligibleCodeCount = useMemo(() => {
+    if (audience === "selected") {
+      const selectedSet = new Set(selectedVoterIds);
+      return voters.filter((v) => selectedSet.has(v.id) && Boolean(v.hasActiveCode)).length;
+    }
+    if (audience === "verified_not_voted") {
+      return Number(audienceCounts.verifiedNotVotedWithActiveCode || 0);
+    }
+    return Number(audienceCounts.verifiedWithActiveCode || 0);
+  }, [audience, audienceCounts, selectedVoterIds, voters]);
+
   const previewText = useMemo(() => {
     const base = (message.trim() || "Your message to voters will appear here.")
       .replace(/\{\{\s*name\s*\}\}/gi, "Ama")
       .replace(/\{\{\s*fullName\s*\}\}/gi, "Ama Mensah");
     if (includeAccessCode) {
       if (/\{\{\s*code\s*\}\}/i.test(base)) {
-        return base.replace(/\{\{\s*code\s*\}\}/gi, "VOT-4K92MP");
+        return base.replace(/\{\{\s*code\s*\}\}/gi, "[Existing secret code]");
       }
-      return `${base}\nAccess code: VOT-4K92MP`;
+      return `${base}\nAccess code: [Existing secret code]`;
     }
-    return base.replace(/\{\{\s*code\s*\}\}/gi, "").trim();
+    return base.replace(/\{\{\s*code\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ").trim();
   }, [message, includeAccessCode]);
 
   const segmentCount = Math.max(Math.ceil(previewText.length / 160), 1);
@@ -540,9 +560,26 @@ const SmsManagement = ({ user }) => {
         if (res.sent > 0) parts.push(`${res.sent} sent`);
         if (res.scheduled > 0) parts.push(`${res.scheduled} scheduled`);
         if (res.failed > 0) parts.push(`${res.failed} failed`);
+        if (res.skippedNoActiveCode > 0) {
+          parts.push(`${res.skippedNoActiveCode} skipped (no active code)`);
+        }
+        if (includeAccessCode) {
+          parts.push(`${res.codesIncluded || 0} with existing code`);
+          if (res.codesSkipped > 0 && !res.skippedNoActiveCode) {
+            parts.push(`${res.codesSkipped} without eligible code`);
+          }
+        }
         toast.success(`SMS complete: ${parts.join(", ")}.`);
       } else if (res.notConfigured > 0) {
-        toast.info("Message saved in history. Add ARKESEL_API_KEY in server Secrets to send live SMS.");
+        const codeNote =
+          includeAccessCode && res.skippedNoActiveCode > 0
+            ? ` ${res.skippedNoActiveCode} skipped (no active code).`
+            : "";
+        toast.info(`Message saved in history.${codeNote} Add ARKESEL_API_KEY in server Secrets to send live SMS.`);
+      } else if (res.skippedNoActiveCode > 0) {
+        toast.info(
+          `No messages sent. ${res.skippedNoActiveCode} voter${res.skippedNoActiveCode === 1 ? " was" : "s were"} skipped because they are not verified or have no active secret code.`
+        );
       } else {
         toast.error(res.error || "Messages could not be delivered.");
       }
@@ -821,9 +858,16 @@ const SmsManagement = ({ user }) => {
                                 </p>
                               </div>
                             </div>
-                            <Badge tone={voter.hasVoted ? "success" : "neutral"}>
-                              {voter.hasVoted ? "Voted" : voter.status}
-                            </Badge>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {includeAccessCode && !voter.hasActiveCode && (
+                                <span className="text-[11px] font-medium text-[var(--sv-warning-text)]">
+                                  No active code
+                                </span>
+                              )}
+                              <Badge tone={voter.hasVoted ? "success" : "neutral"}>
+                                {voter.hasVoted ? "Voted" : voter.status}
+                              </Badge>
+                            </div>
                           </label>
                         );
                       })
@@ -891,7 +935,12 @@ const SmsManagement = ({ user }) => {
                     Include voter&apos;s active access code
                   </strong>
                   <span className="block text-[12px] text-[var(--sv-text-muted)]">
-                    Appends each voter&apos;s one-time code if it has not been used or revoked.
+                    Uses each verified voter&apos;s existing secret code without generating a new one. Unverified or revoked voters are excluded.
+                    {targetCount > 0 && (
+                      <span className="block mt-1 font-medium text-[var(--sv-text-secondary)] tabular-nums">
+                        {eligibleCodeCount} of {targetCount} selected recipient{targetCount === 1 ? "" : "s"} ha{eligibleCodeCount === 1 ? "s" : "ve"} an active secret code.
+                      </span>
+                    )}
                   </span>
                 </span>
               </label>

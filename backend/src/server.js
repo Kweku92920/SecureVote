@@ -61,6 +61,7 @@ import {
   dispatchBulkBroadcastSms,
   dispatchVoterVerificationSms,
   getSmsConfigStatus,
+  getVerifiedVoterActiveCode,
   sanitizePhoneBook,
   sanitizeSenderId,
   sanitizeSmsBody,
@@ -1909,13 +1910,18 @@ app.get("/api/voters", requirePermission("voters:view", "cards:view"), asyncHand
 
 app.get("/api/sms/broadcasts", requirePermission("sms:view", "sms:broadcast"), asyncHandler(async (_req, res) => {
   const [verifiedVoters, voteVoterRows, broadcasts] = await Promise.all([
-    prisma.voter.findMany({ where: { status: "Verified" }, select: { id: true, hasVoted: true } }),
+    prisma.voter.findMany({
+      where: { status: "Verified" },
+      select: { id: true, status: true, hasVoted: true, accessRevoked: true, secretCode: true },
+    }),
     prisma.vote.findMany({ select: { voterId: true } }),
     prisma.smsBroadcast.findMany({ orderBy: { createdAt: "desc" }, take: 25 }),
   ]);
   const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
   const verifiedCount = verifiedVoters.length;
-  const verifiedNotVotedCount = verifiedVoters.filter((v) => !(v.hasVoted || votedIds.has(v.id))).length;
+  const verifiedNotVoted = verifiedVoters.filter((v) => !(v.hasVoted || votedIds.has(v.id)));
+  const verifiedWithActiveCode = verifiedVoters.filter((v) => Boolean(getVerifiedVoterActiveCode(v))).length;
+  const verifiedNotVotedWithActiveCode = verifiedNotVoted.filter((v) => Boolean(getVerifiedVoterActiveCode(v))).length;
   const smsConfig = getSmsConfigStatus();
 
   res.json({
@@ -1924,7 +1930,9 @@ app.get("/api/sms/broadcasts", requirePermission("sms:view", "sms:broadcast"), a
     webhookSecretConfigured: Boolean(smsConfig.webhookSecretConfigured),
     audienceCounts: {
       verified: verifiedCount,
-      verifiedNotVoted: verifiedNotVotedCount,
+      verifiedNotVoted: verifiedNotVoted.length,
+      verifiedWithActiveCode,
+      verifiedNotVotedWithActiveCode,
     },
     broadcasts,
   });
@@ -1941,6 +1949,7 @@ app.get("/api/sms/overview", requirePermission("sms:view", "sms:broadcast"), asy
         status: true,
         hasVoted: true,
         accessRevoked: true,
+        secretCode: true,
         smsStatus: true,
       },
     }),
@@ -1951,13 +1960,22 @@ app.get("/api/sms/overview", requirePermission("sms:view", "sms:broadcast"), asy
   ]);
 
   const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
-  const voters = allVoters.map((v) => ({
+  const voters = allVoters.map(({ secretCode, ...v }) => ({
     ...v,
     hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
+    hasActiveCode: Boolean(
+      getVerifiedVoterActiveCode({
+        status: v.status,
+        accessRevoked: v.accessRevoked,
+        secretCode,
+      })
+    ),
     smsStatus: v.smsStatus || "not_sent",
   }));
   const verifiedVoters = voters.filter((v) => v.status === "Verified");
-  const verifiedNotVotedCount = verifiedVoters.filter((v) => !v.hasVoted).length;
+  const verifiedNotVoted = verifiedVoters.filter((v) => !v.hasVoted);
+  const verifiedWithActiveCode = verifiedVoters.filter((v) => v.hasActiveCode).length;
+  const verifiedNotVotedWithActiveCode = verifiedNotVoted.filter((v) => v.hasActiveCode).length;
   const smsConfig = getSmsConfigStatus();
 
   res.json({
@@ -1970,7 +1988,9 @@ app.get("/api/sms/overview", requirePermission("sms:view", "sms:broadcast"), asy
     audienceCounts: {
       totalVoters: voters.length,
       verified: verifiedVoters.length,
-      verifiedNotVoted: verifiedNotVotedCount,
+      verifiedNotVoted: verifiedNotVoted.length,
+      verifiedWithActiveCode,
+      verifiedNotVotedWithActiveCode,
     },
     voters,
     broadcasts,

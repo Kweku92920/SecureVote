@@ -57,7 +57,12 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
   const [sending, setSending] = useState(false);
 
   const [smsConfigured, setSmsConfigured] = useState(true);
-  const [audienceCounts, setAudienceCounts] = useState({ verified: 0, verifiedNotVoted: 0 });
+  const [audienceCounts, setAudienceCounts] = useState({
+    verified: 0,
+    verifiedNotVoted: 0,
+    verifiedWithActiveCode: 0,
+    verifiedNotVotedWithActiveCode: 0,
+  });
   const [broadcasts, setBroadcasts] = useState([]);
 
   const [title, setTitle] = useState("");
@@ -70,7 +75,14 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
       setLoading(true);
       const data = await api.get("/sms/broadcasts");
       setSmsConfigured(Boolean(data.smsConfigured));
-      setAudienceCounts(data.audienceCounts || { verified: 0, verifiedNotVoted: 0 });
+      setAudienceCounts(
+        data.audienceCounts || {
+          verified: 0,
+          verifiedNotVoted: 0,
+          verifiedWithActiveCode: 0,
+          verifiedNotVotedWithActiveCode: 0,
+        }
+      );
       setBroadcasts(Array.isArray(data.broadcasts) ? data.broadcasts : []);
     } catch (error) {
       toast.error(error.message);
@@ -89,17 +101,22 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
   const targetCount =
     audience === "verified_not_voted" ? audienceCounts.verifiedNotVoted : audienceCounts.verified;
 
+  const eligibleCodeCount =
+    audience === "verified_not_voted"
+      ? Number(audienceCounts.verifiedNotVotedWithActiveCode || 0)
+      : Number(audienceCounts.verifiedWithActiveCode || 0);
+
   const previewText = useMemo(() => {
     const base = (message.trim() || "Your pre-election announcement will appear here.")
       .replace(/\{\{\s*name\s*\}\}/gi, "Ama")
       .replace(/\{\{\s*fullName\s*\}\}/gi, "Ama Mensah");
     if (includeAccessCode) {
       if (/\{\{\s*code\s*\}\}/i.test(base)) {
-        return base.replace(/\{\{\s*code\s*\}\}/gi, "VOT-4K92MP");
+        return base.replace(/\{\{\s*code\s*\}\}/gi, "[Existing secret code]");
       }
-      return `${base}\nAccess code: VOT-4K92MP`;
+      return `${base}\nAccess code: [Existing secret code]`;
     }
-    return base.replace(/\{\{\s*code\s*\}\}/gi, "").trim();
+    return base.replace(/\{\{\s*code\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ").trim();
   }, [message, includeAccessCode]);
 
   const segmentCount = Math.max(Math.ceil(previewText.length / 160), 1);
@@ -149,6 +166,11 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
         result.sent ? `${result.sent} sent` : null,
         result.notConfigured ? `${result.notConfigured} pending SMS setup` : null,
         result.failed ? `${result.failed} failed` : null,
+        result.skippedNoActiveCode ? `${result.skippedNoActiveCode} skipped (no active code)` : null,
+        includeAccessCode ? `${result.codesIncluded || 0} with existing code` : null,
+        includeAccessCode && result.codesSkipped > 0 && !result.skippedNoActiveCode
+          ? `${result.codesSkipped} without eligible code`
+          : null,
       ]
         .filter(Boolean)
         .join(", ");
@@ -157,6 +179,8 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
         toast.success(`Broadcast complete: ${summary}.`);
       } else if (result.notConfigured > 0) {
         toast.warning(`Broadcast logged (${summary}). Configure SMS provider Secrets to send live texts.`);
+      } else if (result.skippedNoActiveCode > 0) {
+        toast.info(`No messages sent (${summary}).`);
       } else {
         toast.error(result.error || `Broadcast failed (${summary}).`);
       }
@@ -333,7 +357,14 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
                 <strong className="text-[var(--sv-text)] font-semibold">
                   Include each voter&apos;s active access code
                 </strong>{" "}
-                (only sent to voters whose code has not been revoked).
+                <span className="block text-[12px] text-[var(--sv-text-muted)]">
+                  Uses each verified voter&apos;s existing secret code without generating a new one. Unverified or revoked voters are excluded.
+                  {targetCount > 0 && (
+                    <span className="block mt-1 font-medium text-[var(--sv-text-secondary)] tabular-nums">
+                      {eligibleCodeCount} of {targetCount} verified recipient{targetCount === 1 ? "" : "s"} ha{eligibleCodeCount === 1 ? "s" : "ve"} an active secret code.
+                    </span>
+                  )}
+                </span>
               </span>
             </label>
 
