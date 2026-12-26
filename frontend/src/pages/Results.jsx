@@ -165,16 +165,12 @@ export default function Results() {
   }, [filteredResults, selectedPositionId]);
 
   const aggregateStats = useMemo(() => {
-    const uniqueElectionIds = new Set(filteredResults.map((r) => r.electionId).filter(Boolean));
-    const totalVotes =
-      selectedElectionTitle || uniqueElectionIds.size === 1
-        ? Math.max(...filteredResults.map((r) => r.electionBallotsCast ?? r.votersVoted ?? r.votesCast ?? 0), 0)
-        : Math.max(...filteredResults.map((r) => r.votersVoted ?? 0), 0);
+    const totalVotes = filteredResults.reduce((sum, r) => sum + (r.votesCast || 0), 0);
     const totalRegistered = Math.max(
       ...filteredResults.map((r) => r.totalRegisteredVoters ?? r.totalVoters ?? 0),
       0
     );
-    const votersVoted = totalVotes;
+    const votersVoted = Math.max(...filteredResults.map((r) => r.votersVoted ?? 0), 0);
     const overallTurnout = totalRegistered
       ? Number(((votersVoted / totalRegistered) * 100).toFixed(1))
       : filteredResults.length
@@ -186,7 +182,7 @@ export default function Results() {
           )
         : 0;
     return { totalVotes, totalRegistered, votersVoted, overallTurnout };
-  }, [filteredResults, selectedElectionTitle]);
+  }, [filteredResults]);
 
   const rankings = position?.rankings ?? [];
 
@@ -353,7 +349,7 @@ export default function Results() {
                 value={<AnimatedNumber value={aggregateStats.totalVotes} />}
                 tone="indigo"
                 icon={Vote}
-                hint="1 ballot counted per voter"
+                hint="Across visible positions"
               />
               <StatCard
                 label="Total registered voters"
