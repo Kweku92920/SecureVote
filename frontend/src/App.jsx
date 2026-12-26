@@ -6,6 +6,7 @@ import VoterLoginPage from "./pages/VoterLoginPage";
 import AdminLoginPage from "./pages/AdminLoginPage";
 import AdminDashboard from "./pages/AdminDashboard";
 import ElectionsManagement from "./pages/ElectionsManagement";
+import PositionsManagement from "./pages/PositionsManagement";
 import CandidatesManagement from "./pages/CandidatesManagement";
 import AuditLogs from "./pages/AuditLogs";
 import VoterManagement from "./pages/VoterManagement";
@@ -13,6 +14,7 @@ import VoterDashboard from "./pages/VoterDashboard";
 import Results from "./pages/Results";
 import LiveBroadcastDashboard from "./pages/LiveBroadcastDashboard";
 import Settings from "./pages/Settings";
+import SmsManagement from "./pages/SmsManagement";
 import VoterCardsRoute from "./pages/VoterCardsRoute";
 import AdminLayout from "./layouts/AdminLayout";
 import { ConfirmProvider } from "./context/ConfirmContext";
@@ -183,6 +185,10 @@ const AppRoutes = () => {
           element={requireAdmin(<ElectionsManagement user={user} />, "elections:manage")}
         />
         <Route
+          path="/admin/positions"
+          element={requireAdmin(<PositionsManagement user={user} />, "elections:manage")}
+        />
+        <Route
           path="/admin/candidates"
           element={requireAdmin(<CandidatesManagement user={user} />, "candidates:manage")}
         />
@@ -201,6 +207,10 @@ const AppRoutes = () => {
         <Route
           path="/admin/results"
           element={requireAdmin(<Results />, "results:view")}
+        />
+        <Route
+          path="/admin/sms"
+          element={requireAdmin(<SmsManagement user={user} />, "sms:broadcast")}
         />
         <Route
           path="/admin/settings"

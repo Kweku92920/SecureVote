@@ -166,11 +166,22 @@ export default function Results() {
 
   const aggregateStats = useMemo(() => {
     const totalVotes = filteredResults.reduce((sum, r) => sum + (r.votesCast || 0), 0);
-    const maxVoters = Math.max(...filteredResults.map((r) => r.totalVoters || 0), 0);
-    const avgTurnout = filteredResults.length
-      ? filteredResults.reduce((sum, r) => sum + (Number(r.turnoutPct) || 0), 0) / filteredResults.length
-      : 0;
-    return { totalVotes, maxVoters, avgTurnout: Number(avgTurnout.toFixed(1)) };
+    const totalRegistered = Math.max(
+      ...filteredResults.map((r) => r.totalRegisteredVoters ?? r.totalVoters ?? 0),
+      0
+    );
+    const votersVoted = Math.max(...filteredResults.map((r) => r.votersVoted ?? 0), 0);
+    const overallTurnout = totalRegistered
+      ? Number(((votersVoted / totalRegistered) * 100).toFixed(1))
+      : filteredResults.length
+        ? Number(
+            (
+              filteredResults.reduce((sum, r) => sum + (Number(r.turnoutPct) || 0), 0) /
+              filteredResults.length
+            ).toFixed(1)
+          )
+        : 0;
+    return { totalVotes, totalRegistered, votersVoted, overallTurnout };
   }, [filteredResults]);
 
   const rankings = position?.rankings ?? [];
@@ -338,32 +349,32 @@ export default function Results() {
                 value={<AnimatedNumber value={aggregateStats.totalVotes} />}
                 tone="indigo"
                 icon={Vote}
-                hint="Across visible races"
+                hint="Across visible positions"
               />
               <StatCard
-                label="Verified voters"
-                value={<AnimatedNumber value={aggregateStats.maxVoters} />}
+                label="Total registered voters"
+                value={<AnimatedNumber value={aggregateStats.totalRegistered} />}
                 tone="cyan"
                 icon={Users}
-                hint="Eligible electorate"
+                hint={`${aggregateStats.votersVoted} voted`}
               />
               <StatCard
-                label="Active contests"
-                value={filteredResults.length}
+                label="Voter turnout"
+                value={<AnimatedNumber value={aggregateStats.overallTurnout} decimals={1} suffix="%" />}
                 tone="violet"
                 icon={Trophy}
-                hint="Tracked live"
+                hint={`${filteredResults.length} ${filteredResults.length === 1 ? "position" : "positions"} tracked`}
               />
             </div>
 
             <Card className="lg:col-span-4 p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4">
               <div className="space-y-1 min-w-0">
-                <p className="text-[13px] font-bold text-[var(--sv-text-muted)]">Average turnout</p>
-                <p className="text-[14px] font-semibold text-[var(--sv-text-secondary)] leading-snug">
-                  Participation across {filteredResults.length} {filteredResults.length === 1 ? "race" : "races"}.
+                <p className="text-[13px] font-bold text-[var(--sv-text-muted)]">Voter turnout</p>
+                <p className="text-[14px] font-semibold text-[var(--sv-text-secondary)] leading-snug tabular-nums">
+                  {aggregateStats.votersVoted} of {aggregateStats.totalRegistered} registered voters participated.
                 </p>
               </div>
-              <TurnoutRing percentage={aggregateStats.avgTurnout} size={92} strokeWidth={9} />
+              <TurnoutRing percentage={aggregateStats.overallTurnout} size={92} strokeWidth={9} />
             </Card>
           </div>
 
@@ -452,11 +463,11 @@ export default function Results() {
                 hint="Live total"
               />
               <StatCard
-                label="Verified electorate"
-                value={<AnimatedNumber value={position.totalVoters ?? 0} />}
+                label="Registered voters"
+                value={<AnimatedNumber value={position.totalRegisteredVoters ?? position.totalVoters ?? 0} />}
                 tone="cyan"
                 icon={Users}
-                hint="Eligible voters"
+                hint="Total electorate"
               />
               <StatCard
                 label="Current leader"
@@ -475,11 +486,11 @@ export default function Results() {
               <div className="space-y-1 min-w-0">
                 <p className="text-[13px] font-bold text-[var(--sv-text-muted)] inline-flex items-center gap-1.5">
                   <TrendingUp className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-                  Live turnout
+                  Voter turnout
                 </p>
                 <p className="text-[14px] font-semibold text-[var(--sv-text)] tabular-nums">
                   <AnimatedNumber value={position.votesCast ?? 0} /> of{" "}
-                  <AnimatedNumber value={position.totalVoters ?? 0} /> voted
+                  <AnimatedNumber value={position.totalRegisteredVoters ?? position.totalVoters ?? 0} /> voted
                 </p>
               </div>
               <TurnoutRing percentage={position.turnoutPct ?? 0} size={92} strokeWidth={9} />

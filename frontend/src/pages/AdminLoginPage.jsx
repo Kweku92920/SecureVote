@@ -1,19 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
-  ShieldCheck,
-  Lock,
+  AlertCircle,
   Eye,
   EyeOff,
-  ArrowRight,
   Globe,
-  BarChart3,
-  KeyRound,
-  UserCog,
-  Database,
-  AlertTriangle,
-  UserPlus,
 } from "lucide-react";
 import { languages, useLanguage } from "../context/LanguageContext";
 import { api, setAuthToken } from "../lib/api";
@@ -151,67 +143,77 @@ const AdminLoginPage = ({ onLogin }) => {
   const isSetupMode = !setupStatus.loading && setupStatus.dbConfigured && setupStatus.dbReachable && setupStatus.needsSetup;
   const dbUnavailable = !setupStatus.loading && (!setupStatus.dbConfigured || !setupStatus.dbReachable);
 
+  const currentYear = new Date().getFullYear();
+
   return (
     <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] grid grid-cols-1 lg:grid-cols-12">
-      {/* Sharp Midnight Command-Center Left Panel */}
-      <aside className="hidden lg:flex lg:col-span-5 relative overflow-hidden bg-[#0b1026] text-white p-10 xl:p-12 flex-col justify-between">
+      {/* Left Architectural Editorial Panel */}
+      <aside className="hidden lg:flex lg:col-span-5 relative overflow-hidden bg-[#0f172a] text-white p-10 xl:p-12 flex-col justify-between border-r border-slate-800/80">
         <img
-          src="/images/admin-portal.jpg"
-          alt="Isometric translucent election analytics command center layers"
+          src="/images/admin-portal-hero.jpg"
+          alt="Minimalist contemporary institutional atrium with dark slate columns and linear skylight"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-70"
+          className="absolute inset-0 w-full h-full object-cover object-center"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-t from-[#0b1026] via-[#0b1026]/55 to-[#0b1026]/70"
+          className="absolute inset-0 bg-gradient-to-t from-[#090e1a]/95 via-[#090e1a]/62 to-[#090e1a]/55"
           aria-hidden="true"
         />
 
-        <div className="relative z-10 inline-flex items-center gap-2.5 text-[17px] font-extrabold tracking-[-0.025em] text-white self-start">
+        <div className="relative z-10 flex items-center gap-3 self-start">
           <BrandLogo size="md" />
-          SecureVote
+          <div className="flex items-center gap-2.5">
+            <span className="text-[17px] font-bold tracking-[-0.02em] text-white whitespace-nowrap">
+              SecureVote
+            </span>
+            <span className="h-4 w-px bg-white/25" aria-hidden="true" />
+            <span className="text-[12.5px] font-medium text-slate-200/85 whitespace-nowrap">
+              Admin Portal
+            </span>
+          </div>
         </div>
 
-        <div className="relative z-10 space-y-5 max-w-sm">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-[12px] font-semibold text-cyan-300">
-            <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
-            {t("adminPortal")}
-          </span>
-          <h2 className="text-[30px] xl:text-[34px] font-extrabold leading-[1.12] tracking-[-0.03em] text-white">
-            {t("adminHeroTitle")}
-          </h2>
-          <p className="text-[14.5px] text-slate-300 leading-relaxed">
-            {t("adminHeroDesc")}
-          </p>
+        <div className="relative z-10 space-y-7 max-w-md">
+          <div className="space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-300/90">
+              Election Administration
+            </p>
+            <h2 className="text-[30px] xl:text-[34px] font-bold leading-[1.14] tracking-[-0.025em] text-white [text-wrap:balance]">
+              Ballot management and certified tallies.
+            </h2>
+            <p className="text-[14.5px] text-slate-200/85 leading-relaxed">
+              Manage elections, candidate slates, voter eligibility, and audit records from a restricted administrative console.
+            </p>
+          </div>
 
-          <ul className="space-y-3 pt-2 text-[13.5px] text-slate-200">
-            <li className="flex items-start gap-2.5">
-              <BarChart3 className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Real-time polling dashboards with live database sync</span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <KeyRound className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Role-based access controls for admins and observers</span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <Database className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Persistent MongoDB Atlas storage with zero demo data</span>
-            </li>
-          </ul>
-        </div>
-
-        <div className="relative z-10 flex items-center gap-2 text-[12.5px] text-slate-400">
-          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Authorized staff access only</span>
+          <dl className="divide-y divide-white/15 border-t border-white/15 text-[13px] text-slate-200/90">
+            <div className="py-3 flex items-baseline gap-3.5">
+              <dt className="font-mono text-[11px] text-slate-300/70 tabular-nums shrink-0">01</dt>
+              <dd>Role-based access for administrators and observers</dd>
+            </div>
+            <div className="py-3 flex items-baseline gap-3.5">
+              <dt className="font-mono text-[11px] text-slate-300/70 tabular-nums shrink-0">02</dt>
+              <dd>Recorded audit trail for sign-ins and configuration edits</dd>
+            </div>
+            <div className="py-3 flex items-baseline gap-3.5">
+              <dt className="font-mono text-[11px] text-slate-300/70 tabular-nums shrink-0">03</dt>
+              <dd>Isolated from the voter ballot submission environment</dd>
+            </div>
+          </dl>
         </div>
       </aside>
 
-      {/* Right Admin Form */}
+      {/* Right Admin Sign-In Form */}
       <main className="lg:col-span-7 flex flex-col min-h-[100dvh] bg-[var(--sv-bg)]">
-        <header className="h-16 px-3.5 sm:px-8 flex items-center justify-between gap-2.5 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]">
-          <div className="flex items-center gap-2 min-w-0">
-            <BrandLogo size="sm" className="lg:hidden shrink-0" />
-            <span className="text-[14px] font-bold text-[var(--sv-text)] truncate">
-              SecureVote {t("admin")}
+        <header className="h-16 px-4 sm:px-8 flex items-center justify-between gap-3 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]">
+          <div className="flex items-center gap-2.5 min-w-0 lg:invisible">
+            <BrandLogo size="sm" className="shrink-0" />
+            <span className="text-[15.5px] font-bold tracking-[-0.02em] text-[var(--sv-text)] truncate">
+              SecureVote
+            </span>
+            <span className="hidden sm:inline-block h-3.5 w-px bg-[var(--sv-border-strong)]" aria-hidden="true" />
+            <span className="hidden sm:inline-block text-[12px] font-medium text-[var(--sv-text-muted)] whitespace-nowrap">
+              Admin Portal
             </span>
           </div>
 
@@ -232,67 +234,68 @@ const AdminLoginPage = ({ onLogin }) => {
           </div>
         </header>
 
-        <div className="flex-1 flex items-center justify-center p-4 sm:p-8">
-          <div className="w-full max-w-[440px] space-y-5 sv-animate-slide-up">
-            <div className="space-y-2 text-start">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900 dark:bg-slate-800 text-cyan-300 text-[12px] font-bold">
-                {isSetupMode ? <UserPlus className="w-3 h-3" aria-hidden="true" /> : <Lock className="w-3 h-3" aria-hidden="true" />}
-                {isSetupMode ? t("firstTimeSetup") : t("consoleAuth")}
-              </span>
-              <h1 className="text-[24px] sm:text-[28px] font-extrabold tracking-[-0.03em] text-[var(--sv-text)] leading-tight">
-                {isSetupMode ? t("createSuperAdmin") : t("adminSignInTitle")}
+        <div className="flex-1 flex items-center justify-center p-5 sm:p-10">
+          <div className="w-full max-w-[430px] space-y-6">
+            <div className="space-y-1.5 text-start">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.07em] text-[var(--sv-text-muted)]">
+                {isSetupMode ? "First-Time Setup" : "Election Administration"}
+              </p>
+              <h1 className="text-[28px] sm:text-[32px] font-bold tracking-[-0.025em] text-[var(--sv-text)] leading-[1.15]">
+                {isSetupMode ? "Create Super Admin" : "Admin Sign In"}
               </h1>
-              <p className="text-[14px] sm:text-[14.5px] text-[var(--sv-text-secondary)]">
-                {isSetupMode ? t("adminSetupDesc") : t("adminSignInDesc")}
+              <p className="text-[14.5px] text-[var(--sv-text-secondary)] leading-relaxed">
+                {isSetupMode
+                  ? "Initialize the primary administrator account for this workspace."
+                  : "Restricted access for authorized election officials."}
               </p>
             </div>
 
             {dbUnavailable && (
               <div
                 role="alert"
-                className="p-4 rounded-[16px] bg-amber-500/10 border border-amber-500/35 text-left space-y-2"
+                className="p-4 rounded-[12px] bg-[var(--sv-warning-soft)] border border-[var(--sv-warning-border)] text-left space-y-2"
               >
                 <div className="flex items-start gap-2.5">
-                  <AlertTriangle className="w-4.5 h-4.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertCircle className="w-4 h-4 text-[var(--sv-warning-text)] shrink-0 mt-0.5" aria-hidden="true" />
                   <div className="space-y-1 min-w-0">
-                    <p className="text-[13.5px] font-bold text-amber-800 dark:text-amber-200">
-                      {!setupStatus.dbConfigured ? "Cloud MongoDB not connected" : "Unable to reach MongoDB"}
+                    <p className="text-[13px] font-semibold text-[var(--sv-warning-text)]">
+                      {!setupStatus.dbConfigured ? "Database not configured" : "Database connection unavailable"}
                     </p>
-                    <p className="text-[12.5px] text-amber-900/80 dark:text-amber-100/80 leading-relaxed">
+                    <p className="text-[12.5px] text-[var(--sv-text-secondary)] leading-relaxed">
                       {setupStatus.message ||
-                        "Add your MongoDB Atlas connection string as the DATABASE_URL environment variable, then retry."}
+                        "Verify the DATABASE_URL environment variable and retry."}
                     </p>
                   </div>
                 </div>
-                <div className="pl-7">
+                <div className="pl-6.5">
                   <button
                     type="button"
                     onClick={loadSetupStatus}
-                    className="text-[12.5px] font-semibold text-amber-800 dark:text-amber-300 underline hover:opacity-80"
+                    className="text-[12.5px] font-semibold text-[var(--sv-warning-text)] underline underline-offset-2 hover:opacity-80"
                   >
-                    {t("retryConnection")}
+                    Retry connection
                   </button>
                 </div>
               </div>
             )}
 
-            <div className="bg-[var(--sv-surface)] border border-[var(--sv-border-strong)] rounded-[20px] p-5 sm:p-7 shadow-[var(--sv-shadow-card)]">
+            <div className="bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] p-6 sm:p-8 shadow-[0_1px_3px_rgba(15,23,42,0.04),0_12px_32px_-16px_rgba(15,23,42,0.08)]">
               {isSetupMode ? (
-                <form onSubmit={handleInitialSetup} className="space-y-4 text-left" noValidate>
+                <form onSubmit={handleInitialSetup} className="space-y-4 text-start" noValidate>
                   <div>
                     <Label htmlFor="setup-name">{t("fullName")}</Label>
                     <Input
                       id="setup-name"
                       type="text"
                       autoComplete="name"
-                      placeholder={t("enterFullName")}
+                      placeholder="Full name"
                       value={fullName}
                       invalid={Boolean(formError && fullName.trim().length < 2)}
                       onChange={(e) => {
                         setFullName(e.target.value);
                         if (formError) setFormError("");
                       }}
-                      className="h-11"
+                      className="h-11.5 rounded-[10px]"
                     />
                   </div>
 
@@ -302,13 +305,13 @@ const AdminLoginPage = ({ onLogin }) => {
                       id="setup-username"
                       type="text"
                       autoComplete="username"
-                      placeholder={t("enterUsername")}
+                      placeholder="Username"
                       value={username}
                       onChange={(e) => {
                         setUsername(e.target.value);
                         if (formError) setFormError("");
                       }}
-                      className="h-11"
+                      className="h-11.5 rounded-[10px]"
                     />
                   </div>
 
@@ -325,13 +328,13 @@ const AdminLoginPage = ({ onLogin }) => {
                           setPassword(e.target.value);
                           if (formError) setFormError("");
                         }}
-                        className="h-11 pr-11"
+                        className="h-11.5 pe-11 rounded-[10px]"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
                         aria-label={showPassword ? "Hide password" : "Show password"}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                        className="absolute end-2 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -344,36 +347,41 @@ const AdminLoginPage = ({ onLogin }) => {
                       id="setup-confirm"
                       type={showPassword ? "text" : "password"}
                       autoComplete="new-password"
-                      placeholder={t("confirmPassword")}
+                      placeholder="Re-enter password"
                       value={confirmPassword}
                       onChange={(e) => {
                         setConfirmPassword(e.target.value);
                         if (formError) setFormError("");
                       }}
-                      className="h-11"
+                      className="h-11.5 rounded-[10px]"
                     />
                   </div>
 
                   {formError && (
-                    <div className="p-3.5 rounded-[12px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
+                    <div className="p-3 rounded-[10px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
                       <FieldError className="mt-0">{formError}</FieldError>
                     </div>
                   )}
 
-                  <Button type="submit" variant="dark" size="lg" loading={isSubmitting} className="w-full mt-1">
-                    {isSubmitting ? t("creatingAccount") : t("createSuperAdminEnter")}
-                    {!isSubmitting && <ArrowRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />}
+                  <Button
+                    type="submit"
+                    variant="dark"
+                    size="lg"
+                    loading={isSubmitting}
+                    className="w-full h-12 rounded-[10px] mt-1 !shadow-none"
+                  >
+                    {isSubmitting ? "Creating account..." : "Create Account"}
                   </Button>
                 </form>
               ) : (
-                <form onSubmit={handleSignIn} className="space-y-4 text-start" noValidate>
+                <form onSubmit={handleSignIn} className="space-y-5 text-start" noValidate>
                   <div>
-                    <Label htmlFor="admin-username">{t("username")}</Label>
+                    <Label htmlFor="admin-username">Username</Label>
                     <Input
                       id="admin-username"
                       type="text"
                       autoComplete="username"
-                      placeholder={t("enterUsername")}
+                      placeholder="Enter username"
                       value={username}
                       disabled={dbUnavailable}
                       invalid={Boolean(formError && !username.trim())}
@@ -381,18 +389,18 @@ const AdminLoginPage = ({ onLogin }) => {
                         setUsername(e.target.value);
                         if (formError) setFormError("");
                       }}
-                      className="h-11"
+                      className="h-11.5 rounded-[10px]"
                     />
                   </div>
 
                   <div>
-                    <Label htmlFor="admin-password">{t("password")}</Label>
+                    <Label htmlFor="admin-password">Password</Label>
                     <div className="relative">
                       <Input
                         id="admin-password"
                         type={showPassword ? "text" : "password"}
                         autoComplete="current-password"
-                        placeholder={t("enterPassword")}
+                        placeholder="Enter password"
                         value={password}
                         disabled={dbUnavailable}
                         invalid={Boolean(formError && !password.trim())}
@@ -400,13 +408,13 @@ const AdminLoginPage = ({ onLogin }) => {
                           setPassword(e.target.value);
                           if (formError) setFormError("");
                         }}
-                        className="h-11 pr-11"
+                        className="h-11.5 pe-11 rounded-[10px]"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
                         aria-label={showPassword ? "Hide password" : "Show password"}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                        className="absolute end-2 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -414,7 +422,7 @@ const AdminLoginPage = ({ onLogin }) => {
                   </div>
 
                   {formError && (
-                    <div className="p-3.5 rounded-[12px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
+                    <div className="p-3 rounded-[10px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
                       <FieldError className="mt-0">{formError}</FieldError>
                     </div>
                   )}
@@ -425,21 +433,25 @@ const AdminLoginPage = ({ onLogin }) => {
                     size="lg"
                     loading={isSubmitting}
                     disabled={dbUnavailable || setupStatus.loading}
-                    className="w-full mt-1"
+                    className="w-full h-12 rounded-[10px] !shadow-none"
                   >
-                    {isSubmitting ? t("signingIn") : t("enterAdminConsole")}
-                    {!isSubmitting && <ArrowRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />}
+                    {isSubmitting ? "Signing in..." : "Sign In"}
                   </Button>
                 </form>
               )}
             </div>
-
-            <div className="flex items-center justify-center gap-2 text-[12.5px] text-[var(--sv-text-muted)] text-center">
-              <ShieldCheck className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-              <span>{t("adminAuditNote")}</span>
-            </div>
           </div>
         </div>
+
+        <footer className="px-4 sm:px-8 py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface)] flex flex-col sm:flex-row items-center justify-between gap-2 text-[12.5px] text-[var(--sv-text-muted)]">
+          <span>&copy; {currentYear} SecureVote</span>
+          <Link
+            to="/login/voter"
+            className="font-medium text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] transition-colors"
+          >
+            Voter Login
+          </Link>
+        </footer>
       </main>
     </div>
   );

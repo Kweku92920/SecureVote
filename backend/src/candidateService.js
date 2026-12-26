@@ -1,4 +1,5 @@
 import { cached, cacheDelByPrefix } from "./cacheService.js";
+import { checkPositionCapacity, ensurePositionExists } from "./positionService.js";
 
 const palette = ["bg-emerald-600", "bg-blue-600", "bg-amber-500", "bg-purple-600", "bg-rose-600", "bg-cyan-600"];
 
@@ -63,13 +64,37 @@ export const isSafePhotoUrl = (raw) => {
   }
 };
 
+const createCapacityError = (message, status = 400) => {
+  const err = new Error(message);
+  err.status = status;
+  err.code = "POSITION_FULL";
+  return err;
+};
+
 export const createCandidate = async (prisma, data) => {
-  const count = await prisma.candidate.count({ where: { electionId: data.electionId } });
+  const electionId = data.electionId;
+  const positionTitle = data.position.trim();
+
+  const capacity = await checkPositionCapacity(prisma, {
+    electionId,
+    positionTitle,
+    additionalCount: 1,
+  });
+  if (!capacity.ok) {
+    throw createCapacityError(capacity.message, capacity.status);
+  }
+
+  const canonicalTitle = capacity.position?.title || positionTitle;
+  if (!capacity.position) {
+    await ensurePositionExists(prisma, { electionId, title: canonicalTitle });
+  }
+
+  const count = await prisma.candidate.count({ where: { electionId } });
   const candidate = await prisma.candidate.create({
     data: {
-      electionId: data.electionId,
+      electionId,
       name: data.name.trim(),
-      position: data.position.trim(),
+      position: canonicalTitle,
       photoUrl: String(data.photoUrl || "").trim(),
       party: data.party?.trim() || "Independent",
       color: data.color || palette[count % palette.length],
@@ -81,6 +106,16 @@ export const createCandidate = async (prisma, data) => {
 
 export const importCandidates = async (prisma, { electionId, candidates = [], updateExisting = true }) => {
   const existingRows = await prisma.candidate.findMany({ where: { electionId } });
+  const existingPositions = await prisma.position.findMany({ where: { electionId } });
+  const positionByLower = new Map(
+    existingPositions.map((p) => [String(p.title || "").trim().toLowerCase(), p])
+  );
+  const countByPosLower = new Map();
+  for (const row of existingRows) {
+    const key = String(row.position || "").trim().toLowerCase();
+    countByPosLower.set(key, (countByPosLower.get(key) || 0) + 1);
+  }
+
   const existingByKey = new Map(
     existingRows.map((row) => [
       `${String(row.name || "").trim().toLowerCase()}::${String(row.position || "").trim().toLowerCase()}`,
@@ -96,16 +131,19 @@ export const importCandidates = async (prisma, { electionId, candidates = [], up
 
   for (const raw of candidates) {
     const name = String(raw?.name || "").trim();
-    const position = String(raw?.position || "").trim();
+    const rawPosition = String(raw?.position || "").trim();
     const party = String(raw?.party || "").trim() || "Independent";
     const photoUrl = String(raw?.photoUrl || "").trim();
 
-    if (!name || !position || !isSafePhotoUrl(photoUrl)) {
+    if (!name || !rawPosition || !isSafePhotoUrl(photoUrl)) {
       skippedCount += 1;
       continue;
     }
 
-    const key = `${name.toLowerCase()}::${position.toLowerCase()}`;
+    const posLower = rawPosition.toLowerCase();
+    let posDoc = positionByLower.get(posLower);
+    const canonicalPosition = posDoc?.title || rawPosition;
+    const key = `${name.toLowerCase()}::${posLower}`;
     const existing = existingByKey.get(key);
 
     if (existing) {
@@ -117,7 +155,7 @@ export const importCandidates = async (prisma, { electionId, candidates = [], up
         where: { id: existing.id },
         data: {
           name,
-          position,
+          position: canonicalPosition,
           party,
           photoUrl: photoUrl || existing.photoUrl || "",
         },
@@ -127,17 +165,27 @@ export const importCandidates = async (prisma, { electionId, candidates = [], up
       imported.push(norm);
       updatedCount += 1;
     } else {
+      const currentPosCount = countByPosLower.get(posLower) || 0;
+      if (posDoc && typeof posDoc.maxCandidates === "number" && currentPosCount >= posDoc.maxCandidates) {
+        skippedCount += 1;
+        continue;
+      }
+      if (!posDoc) {
+        posDoc = await ensurePositionExists(prisma, { electionId, title: canonicalPosition });
+        if (posDoc) positionByLower.set(posLower, posDoc);
+      }
       const created = await prisma.candidate.create({
         data: {
           electionId,
           name,
-          position,
+          position: canonicalPosition,
           party,
           photoUrl,
           color: palette[colorCursor % palette.length],
         },
       });
       colorCursor += 1;
+      countByPosLower.set(posLower, currentPosCount + 1);
       const norm = normalizeCandidate(created);
       existingByKey.set(key, norm);
       imported.push(norm);
@@ -150,6 +198,25 @@ export const importCandidates = async (prisma, { electionId, candidates = [], up
 };
 
 export const updateCandidate = async (prisma, id, data) => {
+  const existing = await prisma.candidate.findUnique({ where: { id } });
+  const targetElectionId = data.electionId !== undefined ? data.electionId : existing?.electionId;
+  const targetPosition = data.position !== undefined ? data.position.trim() : existing?.position;
+
+  if (targetElectionId && targetPosition) {
+    const capacity = await checkPositionCapacity(prisma, {
+      electionId: targetElectionId,
+      positionTitle: targetPosition,
+      excludeCandidateId: id,
+      additionalCount: 1,
+    });
+    if (!capacity.ok) {
+      throw createCapacityError(capacity.message, capacity.status);
+    }
+    if (!capacity.position) {
+      await ensurePositionExists(prisma, { electionId: targetElectionId, title: targetPosition });
+    }
+  }
+
   const payload = {};
   if (data.electionId !== undefined) payload.electionId = data.electionId;
   if (data.name !== undefined) payload.name = data.name.trim();

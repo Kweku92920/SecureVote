@@ -37,6 +37,22 @@ import {
   normalizeCandidate,
 } from "./candidateService.js";
 import { enqueueJob } from "./jobQueue.js";
+import {
+  normalizeMaxCandidates,
+  normalizePosition,
+  syncPositionsFromCandidates,
+} from "./positionService.js";
+import {
+  checkArkeselBalance,
+  dispatchBulkBroadcastSms,
+  dispatchVoterVerificationSms,
+  getSmsConfigStatus,
+  sanitizePhoneBook,
+  sanitizeSenderId,
+  sanitizeSmsBody,
+  syncContactToArkesel,
+  verifyArkeselWebhookSignature,
+} from "./smsService.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -99,7 +115,16 @@ app.use((req, res, next) => {
     return next();
   });
 });
-app.use(express.json({ limit: "2mb" }));
+app.use(
+  express.json({
+    limit: "2mb",
+    verify: (req, _res, buf) => {
+      if (req.path.startsWith("/api/webhooks/")) {
+        req.rawBody = buf.toString("utf8");
+      }
+    },
+  })
+);
 if (process.env.NODE_ENV !== "production") {
   app.use(morgan("dev"));
 }
@@ -109,6 +134,7 @@ const revokeVoterSecret = async (voterId, client = prisma) =>
     where: { id: voterId },
     data: {
       accessRevoked: true,
+      signedOffAt: new Date(),
       secretCode: `REVOKED-${Date.now()}-${generateVoterCode().replace(/^VOT-/, "")}`,
     },
   });
@@ -117,6 +143,16 @@ const getBallotSessionMinutes = async () => {
   const settings = await prisma.setting.upsert({ where: { singleton: "system" }, update: {}, create: {} });
   const minutes = Number(settings.ballotSessionMinutes);
   return Number.isFinite(minutes) && minutes > 0 ? minutes : 15;
+};
+
+const getSmsSettings = async () => {
+  const settings = await prisma.setting.upsert({ where: { singleton: "system" }, update: {}, create: {} });
+  return {
+    smsSenderId: sanitizeSenderId(settings.smsSenderId || process.env.ARKESEL_SENDER_ID || "SecureVote"),
+    arkeselPhoneBook: sanitizePhoneBook(
+      settings.arkeselPhoneBook || process.env.ARKESEL_PHONE_BOOK || "SecureVote Voters"
+    ),
+  };
 };
 
 const logAudit = async (event, details) => {
@@ -259,7 +295,31 @@ const sanitizeSettingsInput = (body = {}) => {
       allowed.ballotSessionMinutes = Math.round(mins);
     }
   }
+  if (typeof body.smsSenderId === "string" && body.smsSenderId.trim()) {
+    allowed.smsSenderId = sanitizeSenderId(body.smsSenderId);
+  }
+  if (typeof body.arkeselPhoneBook === "string" && body.arkeselPhoneBook.trim()) {
+    allowed.arkeselPhoneBook = sanitizePhoneBook(body.arkeselPhoneBook);
+  }
   return allowed;
+};
+
+const normalizeArkeselDeliveryStatus = (raw) => {
+  const val = String(raw || "").trim().toLowerCase();
+  if (/deliver/.test(val)) return "delivered";
+  if (/reject|undeliver|fail|error|invalid|block|dnd/.test(val)) return "failed";
+  if (/expir/.test(val)) return "expired";
+  if (/schedul|queue/.test(val)) return "scheduled";
+  if (/sent|submit|accept|ok|success/.test(val)) return "sent";
+  return "pending";
+};
+
+const readScalarParam = (value) => {
+  if (Array.isArray(value)) return value.length ? String(value[0] ?? "") : "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
 };
 
 const classifyMongoError = (err) => {
@@ -526,23 +586,134 @@ app.post("/api/auth/revoke-access", asyncHandler(async (req, res) => {
 
   await revokeVoterSecret(voterId);
   await logAudit("Revoked voter access", `${voter.name} secret code retired after voting`);
-  res.json({ ok: true });
+
+  const { smsSenderId } = await getSmsSettings();
+  const smsVerification = voter.hasVoted
+    ? await dispatchVoterVerificationSms(prisma, voterId, {
+        trigger: "sign_off",
+        markSignedOff: true,
+        senderId: smsSenderId,
+        onAudit: logAudit,
+      })
+    : null;
+
+  res.json({ ok: true, ...(smsVerification ? { smsVerification } : {}) });
+}));
+
+/** Arkesel SMS delivery callback webhook (supports signed HMAC-SHA256 verification and query-string payloads). */
+app.all("/api/webhooks/arkesel", asyncHandler(async (req, res) => {
+  if (req.method !== "GET" && req.method !== "POST") {
+    return res.status(405).json({ ok: false, message: "Method not allowed." });
+  }
+
+  const queryIndex = req.originalUrl.indexOf("?");
+  const queryString = queryIndex >= 0 ? req.originalUrl.slice(queryIndex + 1) : "";
+  const verification = verifyArkeselWebhookSignature({
+    rawBody: req.rawBody || "",
+    queryString,
+    timestamp: req.get("x-arkesel-webhook-timestamp") || "",
+    signature: req.get("x-arkesel-webhook-signature") || "",
+    webhookId: req.get("x-arkesel-webhook-id") || "",
+  });
+
+  if (!verification.ok) {
+    return res.status(401).json({ ok: false, message: verification.error || "Unauthorized webhook." });
+  }
+
+  const q = req.query && typeof req.query === "object" ? req.query : {};
+  const b = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+
+  const messageId = readScalarParam(q.id || q.message_id || q.sms_id || b.id || b.message_id || b.sms_id)
+    .trim()
+    .slice(0, 120);
+  const rawStatus = readScalarParam(q.status || q.delivery_status || q.state || b.status || b.delivery_status || b.state)
+    .trim()
+    .slice(0, 60);
+  const phone = readScalarParam(q.recipient || q.phone || q.to || b.recipient || b.phone || b.to)
+    .trim()
+    .slice(0, 40);
+  const rawError = readScalarParam(q.error || q.reason || q.description || b.error || b.reason || b.description)
+    .trim()
+    .slice(0, 180);
+
+  const normalizedStatus = normalizeArkeselDeliveryStatus(rawStatus);
+  let matchedLogs = 0;
+
+  if (messageId) {
+    const updateRes = await prisma.smsDeliveryLog.updateMany({
+      where: { messageId },
+      data: {
+        status: normalizedStatus,
+        ...(rawError ? { error: rawError } : {}),
+        webhookVerified: Boolean(verification.verified),
+        webhookUpdatedAt: new Date(),
+      },
+    });
+    matchedLogs = updateRes.count || 0;
+
+    await prisma.voter.updateMany({
+      where: { smsMessageId: messageId },
+      data: {
+        smsStatus: normalizedStatus,
+        ...(rawError ? { smsError: rawError } : normalizedStatus === "delivered" ? { smsError: null } : {}),
+      },
+    });
+  }
+
+  if (matchedLogs === 0 && (messageId || phone || rawStatus)) {
+    await prisma.smsDeliveryLog.create({
+      data: {
+        voterId: null,
+        recipientName: "Webhook callback",
+        phone: phone || "—",
+        type: "webhook_callback",
+        preview: rawStatus ? `Arkesel status: ${rawStatus}` : "Arkesel delivery callback received",
+        status: normalizedStatus,
+        provider: "arkesel",
+        messageId: messageId || null,
+        error: rawError || null,
+        webhookVerified: Boolean(verification.verified),
+      },
+    });
+  }
+
+  res.status(200).json({ ok: true, status: normalizedStatus, verified: Boolean(verification.verified) });
 }));
 
 app.get("/api/dashboard", requirePermission("dashboard:view"), asyncHandler(async (_req, res) => {
-  const [rawElections, totalVotes, voters, alerts] = await Promise.all([
+  const [rawElections, totalVotes, allVoters, voteVoterRows, alerts, positionsCount] = await Promise.all([
     prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.vote.count(),
-    prisma.voter.count(),
+    prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
+    prisma.vote.findMany({ select: { voterId: true } }),
     prisma.auditLog.count({ where: { event: { contains: "Duplicate" } } }),
+    prisma.position.count(),
   ]);
   const elections = await hydrateElectionsWithCandidates(prisma, rawElections);
   const counts = await getElectionVoteCounts();
+
+  const registeredVoters = allVoters.length;
+  const verifiedVoters = allVoters.filter((v) => v.status === "Verified").length;
+  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
+  for (const v of allVoters) {
+    if (v.hasVoted) votedIds.add(v.id);
+  }
+  const votersWhoVoted = votedIds.size;
+  const votersNotVoted = Math.max(registeredVoters - votersWhoVoted, 0);
+  const turnoutPct = registeredVoters
+    ? Number(((votersWhoVoted / registeredVoters) * 100).toFixed(1))
+    : 0;
+
   res.json({
     stats: {
       activeElections: elections.filter((election) => election.status === "active").length,
       totalVotes,
-      registeredVoters: voters,
+      registeredVoters,
+      verifiedVoters,
+      votersWhoVoted,
+      votersNotVoted,
+      turnoutPct,
+      positionsCount,
       fraudAlerts: alerts,
     },
     elections: elections.map((election) => toElectionSummary(election, counts.get(election.id) || 0)),
@@ -733,6 +904,245 @@ app.patch("/api/elections/:id/candidates", requirePermission("candidates:manage"
   res.json(toElectionSummary(hydrated, voteCount));
 }));
 
+app.get("/api/positions", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
+  const electionId = typeof req.query.electionId === "string" && req.query.electionId.trim()
+    ? req.query.electionId.trim()
+    : null;
+
+  await syncPositionsFromCandidates(prisma, electionId);
+
+  const [positions, elections, candidates, voteGroups] = await Promise.all([
+    prisma.position.findMany({
+      where: electionId ? { electionId } : undefined,
+      orderBy: [{ electionId: "asc" }, { order: "asc" }, { createdAt: "asc" }],
+    }),
+    prisma.election.findMany({
+      where: electionId ? { id: electionId } : undefined,
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.candidate.findMany({
+      where: electionId ? { electionId } : undefined,
+      orderBy: [{ createdAt: "asc" }],
+    }),
+    prisma.vote.groupBy({
+      by: ["electionId", "position"],
+      where: electionId ? { electionId } : undefined,
+      _count: { _all: true },
+    }),
+  ]);
+
+  const electionById = new Map(elections.map((e) => [e.id, e]));
+  const votesByKey = new Map(
+    voteGroups.map((row) => [`${row.electionId}::${String(row.position || "").trim().toLowerCase()}`, row._count._all])
+  );
+
+  const payload = positions.map((pos) => {
+    const titleLower = String(pos.title || "").trim().toLowerCase();
+    const assigned = candidates
+      .filter((c) => c.electionId === pos.electionId && String(c.position || "").trim().toLowerCase() === titleLower)
+      .map(normalizeCandidate);
+    const election = electionById.get(pos.electionId);
+    const base = normalizePosition(pos);
+    return {
+      ...base,
+      electionTitle: election?.title || "",
+      electionStatus: election?.status || "draft",
+      candidateCount: assigned.length,
+      voteCount: votesByKey.get(`${pos.electionId}::${titleLower}`) || 0,
+      candidates: assigned,
+    };
+  });
+
+  res.json(payload);
+}));
+
+app.post("/api/positions", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
+  const electionId = typeof req.body?.electionId === "string" ? req.body.electionId.trim() : "";
+  const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+  const description = typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 500) : "";
+  const maxCandidates = normalizeMaxCandidates(req.body?.maxCandidates);
+  const orderInput = req.body?.order !== undefined && req.body?.order !== "" ? Number(req.body.order) : undefined;
+
+  if (!electionId) return res.status(400).json({ message: "Select an election for this position." });
+  if (!title || title.length < 2) return res.status(400).json({ message: "Position title is required." });
+  if (Number.isNaN(maxCandidates)) {
+    return res.status(400).json({ message: "Maximum candidates must be a whole number between 1 and 500 (or blank for unlimited)." });
+  }
+
+  const election = await prisma.election.findUnique({ where: { id: electionId } });
+  if (!election) return res.status(404).json({ message: "Election not found." });
+
+  const existingRows = await prisma.position.findMany({ where: { electionId } });
+  if (existingRows.some((p) => String(p.title || "").trim().toLowerCase() === title.toLowerCase())) {
+    return res.status(409).json({ message: `Position "${title}" already exists in this election.` });
+  }
+
+  const order = Number.isInteger(orderInput) && orderInput >= 0 ? orderInput : existingRows.length;
+  const created = await prisma.position.create({
+    data: { electionId, title, description, maxCandidates, order },
+  });
+  await invalidateCandidateCaches();
+  await logAudit("Created position", `${title} added to ${election.title}`);
+  res.status(201).json({
+    ...normalizePosition(created),
+    electionTitle: election.title,
+    electionStatus: election.status,
+    candidateCount: 0,
+    voteCount: 0,
+    candidates: [],
+  });
+}));
+
+app.patch("/api/positions/:id", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
+  const existing = await prisma.position.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: "Position not found." });
+
+  const nextTitle = typeof req.body?.title === "string" ? req.body.title.trim() : existing.title;
+  const nextDescription = typeof req.body?.description === "string"
+    ? req.body.description.trim().slice(0, 500)
+    : existing.description || "";
+  const nextMaxCandidates = req.body?.maxCandidates !== undefined
+    ? normalizeMaxCandidates(req.body.maxCandidates)
+    : existing.maxCandidates ?? null;
+  const nextOrder = req.body?.order !== undefined && req.body?.order !== ""
+    ? Number(req.body.order)
+    : existing.order ?? 0;
+
+  if (!nextTitle || nextTitle.length < 2) return res.status(400).json({ message: "Position title is required." });
+  if (Number.isNaN(nextMaxCandidates)) {
+    return res.status(400).json({ message: "Maximum candidates must be a whole number between 1 and 500 (or blank for unlimited)." });
+  }
+  if (!Number.isInteger(nextOrder) || nextOrder < 0) {
+    return res.status(400).json({ message: "Display order must be 0 or higher." });
+  }
+
+  const allInElection = await prisma.position.findMany({ where: { electionId: existing.electionId } });
+  if (
+    nextTitle.toLowerCase() !== String(existing.title || "").trim().toLowerCase() &&
+    allInElection.some((p) => p.id !== existing.id && String(p.title || "").trim().toLowerCase() === nextTitle.toLowerCase())
+  ) {
+    return res.status(409).json({ message: `Position "${nextTitle}" already exists in this election.` });
+  }
+
+  const electionCandidates = await prisma.candidate.findMany({ where: { electionId: existing.electionId } });
+  const assignedCount = electionCandidates.filter(
+    (c) => String(c.position || "").trim().toLowerCase() === String(existing.title || "").trim().toLowerCase()
+  ).length;
+  if (nextMaxCandidates !== null && nextMaxCandidates < assignedCount) {
+    return res.status(400).json({
+      message: `Cannot set maximum candidates to ${nextMaxCandidates} because ${assignedCount} candidate${assignedCount === 1 ? " is" : "s are"} already assigned.`,
+    });
+  }
+
+  const renamed = nextTitle !== existing.title;
+  const updated = await prisma.$transaction(async (tx) => {
+    const pos = await tx.position.update({
+      where: { id: existing.id },
+      data: {
+        title: nextTitle,
+        description: nextDescription,
+        maxCandidates: nextMaxCandidates,
+        order: nextOrder,
+      },
+    });
+    if (renamed) {
+      await tx.candidate.updateMany({
+        where: { electionId: existing.electionId, position: existing.title },
+        data: { position: nextTitle },
+      });
+      await tx.vote.updateMany({
+        where: { electionId: existing.electionId, position: existing.title },
+        data: { position: nextTitle },
+      });
+    }
+    return pos;
+  });
+
+  await invalidateCandidateCaches();
+  await logAudit("Updated position", `${existing.title}${renamed ? ` renamed to ${nextTitle}` : ""}`);
+  res.json(normalizePosition(updated));
+}));
+
+app.post("/api/positions/:id/assign-candidates", requirePermission("candidates:manage"), asyncHandler(async (req, res) => {
+  const existing = await prisma.position.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: "Position not found." });
+
+  const candidateIds = Array.isArray(req.body?.candidateIds)
+    ? [...new Set(req.body.candidateIds.map((id) => String(id || "").trim()).filter(Boolean))]
+    : null;
+  if (!candidateIds) {
+    return res.status(400).json({ message: "candidateIds array is required." });
+  }
+
+  const electionCandidates = await prisma.candidate.findMany({ where: { electionId: existing.electionId } });
+  const validIds = new Set(electionCandidates.map((c) => c.id));
+  const invalid = candidateIds.filter((id) => !validIds.has(id));
+  if (invalid.length) {
+    return res.status(400).json({ message: "One or more selected candidates do not belong to this election." });
+  }
+
+  const existingTitleLower = String(existing.title || "").trim().toLowerCase();
+  const alreadyAssignedIds = electionCandidates
+    .filter((c) => String(c.position || "").trim().toLowerCase() === existingTitleLower)
+    .map((c) => c.id);
+
+  const combinedIds = [...new Set([...alreadyAssignedIds, ...candidateIds])];
+  if (existing.maxCandidates !== null && combinedIds.length > existing.maxCandidates) {
+    return res.status(400).json({
+      message: `Position "${existing.title}" allows at most ${existing.maxCandidates} candidate${existing.maxCandidates === 1 ? "" : "s"}. Remove a candidate or increase the limit first.`,
+    });
+  }
+
+  if (candidateIds.length) {
+    await prisma.candidate.updateMany({
+      where: { id: { in: candidateIds }, electionId: existing.electionId },
+      data: { position: existing.title },
+    });
+  }
+
+  await invalidateCandidateCaches();
+  await logAudit("Assigned candidates", `${candidateIds.length} candidate(s) assigned to ${existing.title}`);
+  res.json({ ok: true, assignedCount: combinedIds.length });
+}));
+
+app.delete("/api/positions/:id", requirePermission("elections:delete"), asyncHandler(async (req, res) => {
+  const existing = await prisma.position.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: "Position not found." });
+
+  const voteCount = await prisma.vote.count({
+    where: { electionId: existing.electionId, position: existing.title },
+  });
+  if (voteCount > 0) {
+    return res.status(409).json({
+      message: `Cannot delete "${existing.title}" because ${voteCount} vote${voteCount === 1 ? " has" : "s have"} already been cast for it.`,
+    });
+  }
+
+  const force = String(req.query.force || "").toLowerCase() === "true";
+  const candidates = await prisma.candidate.findMany({
+    where: { electionId: existing.electionId, position: existing.title },
+  });
+  if (candidates.length > 0 && !force) {
+    return res.status(409).json({
+      message: `Position "${existing.title}" has ${candidates.length} assigned candidate${candidates.length === 1 ? "" : "s"}. Reassign them or confirm deletion.`,
+      candidateCount: candidates.length,
+    });
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (candidates.length > 0 && force) {
+      await tx.candidate.deleteMany({
+        where: { electionId: existing.electionId, position: existing.title },
+      });
+    }
+    await tx.position.delete({ where: { id: existing.id } });
+  });
+
+  await invalidateCandidateCaches();
+  await logAudit("Deleted position", `${existing.title} removed by ${req.adminUser.username}`);
+  res.status(204).end();
+}));
+
 app.get("/api/audit-logs", requirePermission("audit:view"), asyncHandler(async (req, res) => {
   const { page, limit, skip } = getPagination(req);
   const type = String(req.query.type || "activity");
@@ -791,9 +1201,16 @@ app.post("/api/candidates", requirePermission("candidates:manage"), asyncHandler
   const election = await prisma.election.findUnique({ where: { id: electionId } });
   if (!election) return res.status(404).json({ message: "Election not found." });
 
-  const candidate = await createCandidate(prisma, { electionId, name, position, photoUrl, party });
-  await logAudit("Created candidate", `${candidate.name} added to ${election.title}`);
-  res.status(201).json(candidate);
+  try {
+    const candidate = await createCandidate(prisma, { electionId, name, position, photoUrl, party });
+    await logAudit("Created candidate", `${candidate.name} added to ${election.title}`);
+    res.status(201).json(candidate);
+  } catch (err) {
+    if (err.code === "POSITION_FULL") {
+      return res.status(err.status || 400).json({ message: err.message });
+    }
+    throw err;
+  }
 }));
 
 app.patch("/api/candidates/:id", requirePermission("candidates:manage"), asyncHandler(async (req, res) => {
@@ -815,9 +1232,16 @@ app.patch("/api/candidates/:id", requirePermission("candidates:manage"), asyncHa
   const election = await prisma.election.findUnique({ where: { id: electionId } });
   if (!election) return res.status(404).json({ message: "Election not found." });
 
-  const candidate = await updateCandidate(prisma, req.params.id, { electionId, name, position, photoUrl, party });
-  await logAudit("Updated candidate", `${candidate.name} updated in ${election.title}`);
-  res.json(candidate);
+  try {
+    const candidate = await updateCandidate(prisma, req.params.id, { electionId, name, position, photoUrl, party });
+    await logAudit("Updated candidate", `${candidate.name} updated in ${election.title}`);
+    res.json(candidate);
+  } catch (err) {
+    if (err.code === "POSITION_FULL") {
+      return res.status(err.status || 400).json({ message: err.message });
+    }
+    throw err;
+  }
 }));
 
 app.delete("/api/candidates/:id", requirePermission("candidates:delete"), asyncHandler(async (req, res) => {
@@ -880,9 +1304,331 @@ app.delete("/api/elections/:id", requirePermission("elections:delete"), asyncHan
   res.status(204).end();
 }));
 
-app.get("/api/voters", requirePermission("voters:manage"), asyncHandler(async (_req, res) => {
-  const voters = await prisma.voter.findMany({ orderBy: { createdAt: "desc" } });
-  res.json(voters);
+app.get("/api/voters/participation", requirePermission("voters:manage"), asyncHandler(async (_req, res) => {
+  const [voters, voteVoterRows] = await Promise.all([
+    prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
+    prisma.vote.findMany({ select: { voterId: true } }),
+  ]);
+  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
+  const enriched = voters.map((v) => ({
+    ...v,
+    hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
+  }));
+  const totalRegisteredVoters = enriched.length;
+  const verifiedVoters = enriched.filter((v) => v.status === "Verified").length;
+  const voted = enriched.filter((v) => v.hasVoted);
+  const notVoted = enriched.filter((v) => !v.hasVoted);
+  const smsSentCount = enriched.filter((v) => v.smsStatus === "sent").length;
+  const smsConfig = getSmsConfigStatus();
+
+  res.json({
+    totalRegisteredVoters,
+    verifiedVoters,
+    votedCount: voted.length,
+    notVotedCount: notVoted.length,
+    turnoutPct: totalRegisteredVoters
+      ? Number(((voted.length / totalRegisteredVoters) * 100).toFixed(1))
+      : 0,
+    smsConfigured: smsConfig.configured,
+    smsProvider: smsConfig.provider,
+    smsSentCount,
+    voted,
+    notVoted,
+  });
+}));
+
+app.post("/api/voters/send-verification-sms", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
+  const mode = typeof req.body?.mode === "string" ? req.body.mode.trim() : "selected";
+  const force = Boolean(req.body?.force);
+  const rawIds = Array.isArray(req.body?.voterIds)
+    ? req.body.voterIds.map((id) => String(id || "").trim()).filter(Boolean)
+    : [];
+
+  const [voters, voteVoterRows] = await Promise.all([
+    prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
+    prisma.vote.findMany({ select: { voterId: true } }),
+  ]);
+  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
+  const isVoted = (v) => Boolean(v.hasVoted || votedIds.has(v.id));
+
+  let targets = [];
+  if (mode === "all_voted_signed_off") {
+    targets = voters.filter((v) => isVoted(v) && (v.accessRevoked || v.signedOffAt));
+  } else if (mode === "all_voted") {
+    targets = voters.filter((v) => isVoted(v));
+  } else {
+    if (!rawIds.length) {
+      return res.status(400).json({ message: "Select at least one voter to send verification SMS." });
+    }
+    const idSet = new Set(rawIds);
+    targets = voters.filter((v) => idSet.has(v.id));
+  }
+
+  if (!targets.length) {
+    return res.status(400).json({ message: "No eligible voters matched for SMS verification." });
+  }
+
+  let sent = 0;
+  let skipped = 0;
+  let failed = 0;
+  let notConfigured = 0;
+  const results = [];
+
+  const { smsSenderId } = await getSmsSettings();
+  for (const target of targets.slice(0, 200)) {
+    const outcome = await dispatchVoterVerificationSms(prisma, target.id, {
+      trigger: mode === "selected" ? "admin_manual" : "admin_bulk",
+      force,
+      senderId: smsSenderId,
+      onAudit: logAudit,
+    });
+    if (outcome.skipped) skipped += 1;
+    else if (outcome.status === "sent") sent += 1;
+    else if (outcome.status === "not_configured") notConfigured += 1;
+    else failed += 1;
+
+    results.push({
+      voterId: target.id,
+      phone: target.phone,
+      code: outcome.code,
+      status: outcome.status,
+      skipped: Boolean(outcome.skipped),
+      sentAt: outcome.sentAt || null,
+      error: outcome.error || null,
+    });
+  }
+
+  const smsConfig = getSmsConfigStatus();
+  res.json({
+    sent,
+    skipped,
+    failed,
+    notConfigured,
+    totalTargeted: targets.length,
+    smsConfigured: smsConfig.configured,
+    smsProvider: smsConfig.provider,
+    results,
+  });
+}));
+
+app.get("/api/voters", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
+  const participation = typeof req.query.participation === "string" ? req.query.participation.trim().toLowerCase() : "all";
+  const [voters, voteVoterRows] = await Promise.all([
+    prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
+    prisma.vote.findMany({ select: { voterId: true } }),
+  ]);
+  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
+  const enriched = voters.map((v) => ({
+    ...v,
+    hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
+    smsStatus: v.smsStatus || "not_sent",
+    smsVerificationCode: v.smsVerificationCode || null,
+    smsSentAt: v.smsSentAt || null,
+    smsError: v.smsError || null,
+    votedAt: v.votedAt || null,
+    signedOffAt: v.signedOffAt || null,
+  }));
+
+  if (participation === "voted") {
+    return res.json(enriched.filter((v) => v.hasVoted));
+  }
+  if (participation === "not_voted") {
+    return res.json(enriched.filter((v) => !v.hasVoted));
+  }
+  res.json(enriched);
+}));
+
+app.get("/api/sms/broadcasts", requirePermission("sms:broadcast"), asyncHandler(async (_req, res) => {
+  const [verifiedVoters, voteVoterRows, broadcasts] = await Promise.all([
+    prisma.voter.findMany({ where: { status: "Verified" }, select: { id: true, hasVoted: true } }),
+    prisma.vote.findMany({ select: { voterId: true } }),
+    prisma.smsBroadcast.findMany({ orderBy: { createdAt: "desc" }, take: 25 }),
+  ]);
+  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
+  const verifiedCount = verifiedVoters.length;
+  const verifiedNotVotedCount = verifiedVoters.filter((v) => !(v.hasVoted || votedIds.has(v.id))).length;
+  const smsConfig = getSmsConfigStatus();
+
+  res.json({
+    smsConfigured: smsConfig.configured,
+    smsProvider: smsConfig.provider,
+    webhookSecretConfigured: Boolean(smsConfig.webhookSecretConfigured),
+    audienceCounts: {
+      verified: verifiedCount,
+      verifiedNotVoted: verifiedNotVotedCount,
+    },
+    broadcasts,
+  });
+}));
+
+app.get("/api/sms/overview", requirePermission("sms:broadcast"), asyncHandler(async (_req, res) => {
+  const [allVoters, voteVoterRows, broadcasts, deliveryLogs, smsSettings] = await Promise.all([
+    prisma.voter.findMany({
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        status: true,
+        hasVoted: true,
+        accessRevoked: true,
+        smsStatus: true,
+      },
+    }),
+    prisma.vote.findMany({ select: { voterId: true } }),
+    prisma.smsBroadcast.findMany({ orderBy: { createdAt: "desc" }, take: 40 }),
+    prisma.smsDeliveryLog.findMany({ orderBy: { createdAt: "desc" }, take: 80 }),
+    getSmsSettings(),
+  ]);
+
+  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
+  const voters = allVoters.map((v) => ({
+    ...v,
+    hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
+    smsStatus: v.smsStatus || "not_sent",
+  }));
+  const verifiedVoters = voters.filter((v) => v.status === "Verified");
+  const verifiedNotVotedCount = verifiedVoters.filter((v) => !v.hasVoted).length;
+  const smsConfig = getSmsConfigStatus();
+
+  res.json({
+    smsConfigured: smsConfig.configured,
+    smsProvider: smsConfig.provider,
+    webhookSecretConfigured: Boolean(smsConfig.webhookSecretConfigured),
+    senderId: smsSettings.smsSenderId,
+    phoneBook: smsSettings.arkeselPhoneBook,
+    webhookPath: "/api/webhooks/arkesel",
+    audienceCounts: {
+      totalVoters: voters.length,
+      verified: verifiedVoters.length,
+      verifiedNotVoted: verifiedNotVotedCount,
+    },
+    voters,
+    broadcasts,
+    deliveryLogs,
+  });
+}));
+
+app.get("/api/sms/balance", requirePermission("sms:broadcast"), asyncHandler(async (_req, res) => {
+  const balance = await checkArkeselBalance();
+  res.json(balance);
+}));
+
+app.put("/api/sms/config", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+  const rawSender = typeof req.body?.smsSenderId === "string" ? req.body.smsSenderId : "";
+  const rawBook = typeof req.body?.arkeselPhoneBook === "string" ? req.body.arkeselPhoneBook : "";
+  const smsSenderId = sanitizeSenderId(rawSender);
+  const arkeselPhoneBook = sanitizePhoneBook(rawBook);
+
+  await prisma.setting.upsert({
+    where: { singleton: "system" },
+    update: { smsSenderId, arkeselPhoneBook },
+    create: { smsSenderId, arkeselPhoneBook },
+  });
+
+  await logAudit(
+    "Updated SMS settings",
+    `Sender ID set to "${smsSenderId}", phone book "${arkeselPhoneBook}" by ${req.adminUser.username}`
+  );
+
+  res.json({ ok: true, senderId: smsSenderId, phoneBook: arkeselPhoneBook });
+}));
+
+app.post("/api/sms/contacts/sync", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+  const smsSettings = await getSmsSettings();
+  const phoneBook = sanitizePhoneBook(
+    typeof req.body?.phoneBook === "string" ? req.body.phoneBook : smsSettings.arkeselPhoneBook
+  );
+  const rawIds = Array.isArray(req.body?.voterIds)
+    ? req.body.voterIds.map((id) => String(id || "").trim()).filter(Boolean)
+    : [];
+
+  const allVoters = await prisma.voter.findMany({
+    where: rawIds.length ? undefined : { status: "Verified" },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, name: true, phone: true, status: true },
+  });
+
+  const selectedSet = new Set(rawIds);
+  const targets = (rawIds.length ? allVoters.filter((v) => selectedSet.has(v.id)) : allVoters).slice(0, 500);
+  if (!targets.length) {
+    return res.status(400).json({ message: "No voters matched to sync to Arkesel." });
+  }
+
+  let synced = 0;
+  let failed = 0;
+  let notConfigured = 0;
+  let firstError = null;
+
+  const chunkSize = 5;
+  for (let i = 0; i < targets.length; i += chunkSize) {
+    const chunk = targets.slice(i, i + chunkSize);
+    const outcomes = await Promise.all(
+      chunk.map((voter) => syncContactToArkesel({ phone: voter.phone, name: voter.name, phoneBook }))
+    );
+    for (const outcome of outcomes) {
+      if (outcome.status === "synced") synced += 1;
+      else if (outcome.status === "not_configured") notConfigured += 1;
+      else failed += 1;
+      if (!firstError && outcome.error) firstError = outcome.error;
+    }
+  }
+
+  await logAudit(
+    "Synced Arkesel contacts",
+    `${synced} synced, ${failed} failed, ${notConfigured} pending setup in "${phoneBook}" by ${req.adminUser.username}`
+  );
+
+  res.json({
+    ok: true,
+    phoneBook,
+    totalTargeted: targets.length,
+    synced,
+    failed,
+    notConfigured,
+    error: firstError,
+  });
+}));
+
+app.post("/api/sms/broadcast", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+  const rawTitle = typeof req.body?.title === "string" ? req.body.title : "";
+  const rawMessage = typeof req.body?.message === "string" ? req.body.message : "";
+  const audience = typeof req.body?.audience === "string" ? req.body.audience.trim() : "verified";
+  const includeAccessCode = Boolean(req.body?.includeAccessCode);
+  const scheduleAt = typeof req.body?.scheduleAt === "string" && req.body.scheduleAt.trim() ? req.body.scheduleAt.trim() : null;
+  const voterIds = Array.isArray(req.body?.voterIds)
+    ? req.body.voterIds.map((id) => String(id || "").trim()).filter(Boolean)
+    : [];
+
+  const safeMessage = sanitizeSmsBody(rawMessage, 480);
+  if (!safeMessage || safeMessage.length < 5) {
+    return res.status(400).json({ message: "Enter a message of at least 5 characters." });
+  }
+  if (!["verified", "verified_not_voted", "selected"].includes(audience)) {
+    return res.status(400).json({ message: "Invalid target audience selected." });
+  }
+  if (audience === "selected" && !voterIds.length) {
+    return res.status(400).json({ message: "Select at least one voter to message." });
+  }
+
+  const { smsSenderId } = await getSmsSettings();
+  const outcome = await dispatchBulkBroadcastSms(prisma, {
+    title: rawTitle,
+    message: safeMessage,
+    audience,
+    voterIds,
+    includeAccessCode,
+    senderId: smsSenderId,
+    scheduleAt,
+    sentBy: req.adminUser?.name || req.adminUser?.username || "Super Admin",
+    onAudit: logAudit,
+  });
+
+  if (!outcome.ok) {
+    return res.status(outcome.status || 400).json({ message: outcome.message });
+  }
+
+  res.status(201).json(outcome);
 }));
 
 app.post("/api/voters", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
@@ -996,13 +1742,14 @@ app.delete("/api/voters/:id", requirePermission("voters:delete"), asyncHandler(a
 app.get("/api/results", requirePermission("results:view"), asyncHandler(async (req, res) => {
   const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
 
-  const [rawElections, totalVoters, voteGroups, voterElectionRows] = await Promise.all([
+  const [rawElections, allVoters, voteGroups, allVoteVoterRows, voterElectionRows] = await Promise.all([
     prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.voter.count({ where: { status: "Verified" } }),
+    prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
     prisma.vote.groupBy({
       by: ["electionId", "candidateId"],
       _count: { _all: true },
     }),
+    prisma.vote.findMany({ select: { voterId: true, electionId: true } }),
     voterId
       ? prisma.vote.findMany({
           where: { voterId },
@@ -1012,25 +1759,44 @@ app.get("/api/results", requirePermission("results:view"), asyncHandler(async (r
   ]);
   const elections = await hydrateElectionsWithCandidates(prisma, rawElections);
 
+  const totalRegisteredVoters = allVoters.length;
+  const totalVoters = allVoters.filter((v) => v.status === "Verified").length;
+
   const countsByElection = new Map();
   for (const row of voteGroups) {
     if (!countsByElection.has(row.electionId)) countsByElection.set(row.electionId, new Map());
     countsByElection.get(row.electionId).set(row.candidateId, row._count._all);
   }
 
+  const votersByElection = new Map();
+  for (const row of allVoteVoterRows) {
+    if (!votersByElection.has(row.electionId)) votersByElection.set(row.electionId, new Set());
+    if (row.voterId) votersByElection.get(row.electionId).add(row.voterId);
+  }
+
   const votedElectionIds = new Set(voterElectionRows.map((v) => v.electionId));
 
   const results = elections.map((election) => {
     const perCandidate = countsByElection.get(election.id) || new Map();
-    const candidates = (Array.isArray(election.candidates) ? election.candidates : []).map((candidate) => ({
+    const rawCandidates = (Array.isArray(election.candidates) ? election.candidates : []).map((candidate) => ({
       ...candidate,
       votes: perCandidate.get(candidate.id) || 0,
     }));
-    const votesCast = candidates.reduce((sum, candidate) => sum + candidate.votes, 0);
+    const votesCast = rawCandidates.reduce((sum, candidate) => sum + candidate.votes, 0);
+    const candidates = rawCandidates.map((candidate) => ({
+      ...candidate,
+      sharePct: votesCast > 0 ? Number(((candidate.votes / votesCast) * 100).toFixed(1)) : 0,
+    }));
+    const votersVoted = votersByElection.get(election.id)?.size || 0;
+    const denominator = totalRegisteredVoters || totalVoters;
+
     return {
       ...election,
+      totalRegisteredVoters,
       totalVoters,
+      votersVoted,
       votesCast,
+      turnoutPct: denominator ? Number(((votersVoted / denominator) * 100).toFixed(1)) : 0,
       candidates,
       ...(voterId ? { hasVoted: votedElectionIds.has(election.id) } : {}),
     };
@@ -1085,10 +1851,20 @@ app.post("/api/ballots/submit", asyncHandler(async (req, res) => {
   await cacheDelByPrefix("elections:");
   await cacheDelByPrefix("results:");
   await logAudit("Submitted full ballot", `${result.positionsSubmitted} position votes recorded`);
+
+  const { smsSenderId } = await getSmsSettings();
+  const smsVerification = await dispatchVoterVerificationSms(prisma, voterId, {
+    trigger: revokeAfterSubmit ? "ballot_submit_sign_off" : "ballot_submit",
+    markSignedOff: Boolean(revokeAfterSubmit),
+    senderId: smsSenderId,
+    onAudit: logAudit,
+  });
+
   res.status(201).json({
     ok: true,
     votes: result.votes,
     positionsSubmitted: result.positionsSubmitted,
+    smsVerification,
   });
 }));
 
@@ -1119,11 +1895,19 @@ app.post("/api/votes", asyncHandler(async (req, res) => {
     throw error;
   }
 
-  await prisma.voter.update({ where: { id: voterId }, data: { hasVoted: true } });
+  await prisma.voter.update({ where: { id: voterId }, data: { hasVoted: true, votedAt: new Date() } });
   await cacheDelByPrefix("elections:");
   await cacheDelByPrefix("results:");
   await logAudit("Cast vote", `vote - ${election.title}`);
-  res.status(201).json(vote);
+
+  const { smsSenderId } = await getSmsSettings();
+  const smsVerification = await dispatchVoterVerificationSms(prisma, voterId, {
+    trigger: "single_vote_cast",
+    senderId: smsSenderId,
+    onAudit: logAudit,
+  });
+
+  res.status(201).json({ ...vote, smsVerification });
 }));
 
 app.get("/api/settings", requirePermission("settings:manage"), asyncHandler(async (_req, res) => {
@@ -1145,8 +1929,21 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
 app.post("/api/settings/reset-elections", requirePermission("danger:reset"), asyncHandler(async (req, res) => {
   await prisma.vote.deleteMany();
   await prisma.candidate.deleteMany();
+  await prisma.position.deleteMany();
   await prisma.election.deleteMany();
-  await prisma.voter.updateMany({ data: { hasVoted: false, accessRevoked: false } });
+  await prisma.voter.updateMany({
+    data: {
+      hasVoted: false,
+      accessRevoked: false,
+      votedAt: null,
+      signedOffAt: null,
+      smsVerificationCode: null,
+      smsStatus: "not_sent",
+      smsSentAt: null,
+      smsError: null,
+      smsMessageId: null,
+    },
+  });
   await invalidateCandidateCaches();
   await logAudit("Reset elections", `All election and vote data reset by ${req.adminUser.username}`);
   res.json({ ok: true });

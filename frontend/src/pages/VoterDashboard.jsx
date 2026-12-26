@@ -16,6 +16,7 @@ import {
   PartyPopper,
   Pencil,
   ArrowRight,
+  MessageSquare,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 import useTimer from "../hooks/useTimer";
@@ -168,6 +169,7 @@ const VoterDashboard = ({ user, onLogout }) => {
         setVoteSummary({
           submittedAt: new Date().toISOString(),
           positionsSubmitted: result?.positionsSubmitted ?? votes.length,
+          smsVerification: result?.smsVerification || null,
           selections: selectedSummary.map(({ position, candidate, colorIndex }) => ({
             positionId: position.positionId,
             positionTitle: position.title,
@@ -423,6 +425,47 @@ const VoterDashboard = ({ user, onLogout }) => {
                       );
                     })}
                   </ul>
+
+                  {voteSummary.smsVerification && (
+                    <div
+                      className={`p-4 rounded-[14px] border flex items-start gap-3 ${
+                        voteSummary.smsVerification.status === "sent"
+                          ? "bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30"
+                          : "bg-[var(--sv-surface-hover)] border-[var(--sv-border)]"
+                      }`}
+                    >
+                      <MessageSquare
+                        className={`w-4.5 h-4.5 shrink-0 mt-0.5 ${
+                          voteSummary.smsVerification.status === "sent"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-[var(--sv-text-muted)]"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-[13px] font-bold text-[var(--sv-text)]">
+                          {voteSummary.smsVerification.status === "sent"
+                            ? `SMS verification sent to ${user?.phone}`
+                            : "SMS verification reference recorded"}
+                        </p>
+                        <p className="text-[12.5px] text-[var(--sv-text-secondary)]">
+                          {voteSummary.smsVerification.status === "sent"
+                            ? "A confirmation text has been sent to your registered phone number."
+                            : voteSummary.smsVerification.status === "not_configured"
+                              ? "Live SMS delivery is not yet enabled by the administrator. Keep this reference code for your records."
+                              : "We could not deliver the text message right now, but your vote is safely recorded."}
+                        </p>
+                        {voteSummary.smsVerification.code && (
+                          <p className="text-[12px] font-semibold text-[var(--sv-text)] pt-0.5">
+                            Verification code:{" "}
+                            <span className="font-mono font-bold px-2 py-0.5 rounded-[6px] bg-[var(--sv-surface)] border border-[var(--sv-border)]">
+                              {voteSummary.smsVerification.code}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="pt-2 flex justify-end">
                     <Button onClick={onLogout} className="w-full sm:w-auto justify-center">

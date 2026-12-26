@@ -18,6 +18,7 @@ export const ROLE_PERMISSIONS = {
     "audit:view",
     "settings:manage",
     "admins:manage",
+    "sms:broadcast",
     "danger:reset",
     "danger:purge",
   ],

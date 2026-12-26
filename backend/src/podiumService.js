@@ -34,7 +34,7 @@ const groupCandidatesByPosition = (candidates) => {
 };
 
 export const buildPodiumResults = async (prisma, { positionId = null } = {}) => {
-  const [rawPositions, voteGroups, totalVoters] = await Promise.all([
+  const [rawPositions, voteGroups, allVoters, positionDocs, distinctVoteRows] = await Promise.all([
     prisma.election.findMany({
       where: positionId ? { id: positionId } : undefined,
       orderBy: { createdAt: "asc" },
@@ -44,9 +44,28 @@ export const buildPodiumResults = async (prisma, { positionId = null } = {}) => 
       _count: { _all: true },
       _max: { candidateName: true },
     }),
-    prisma.voter.count({ where: { status: "Verified" } }),
+    prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
+    prisma.position.findMany({
+      where: positionId ? { electionId: positionId } : undefined,
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    }),
+    prisma.vote.findMany({ select: { voterId: true } }),
   ]);
   const elections = await hydrateElectionsWithCandidates(prisma, rawPositions);
+
+  const totalRegisteredVoters = allVoters.length;
+  const totalVoters = allVoters.filter((v) => v.status === "Verified").length;
+  const votedVoterIds = new Set(distinctVoteRows.map((v) => v.voterId).filter(Boolean));
+  for (const v of allVoters) {
+    if (v.hasVoted) votedVoterIds.add(v.id);
+  }
+  const votersVoted = votedVoterIds.size;
+
+  const posMetaByElection = new Map();
+  for (const doc of positionDocs) {
+    if (!posMetaByElection.has(doc.electionId)) posMetaByElection.set(doc.electionId, []);
+    posMetaByElection.get(doc.electionId).push(doc);
+  }
 
   // Build lookup: key = `${electionId}:${position}:${candidateId}` => vote info
   const countsByVoteKey = new Map();
@@ -65,7 +84,25 @@ export const buildPodiumResults = async (prisma, { positionId = null } = {}) => 
       Array.isArray(election.candidates) ? election.candidates : []
     );
 
-    for (const [positionTitle, candidates] of positionGroups) {
+    const metaList = posMetaByElection.get(election.id) || [];
+    const orderedTitles = [];
+    const used = new Set();
+
+    for (const meta of metaList) {
+      const matched = Array.from(positionGroups.keys()).find(
+        (t) => t.toLowerCase() === String(meta.title || "").trim().toLowerCase()
+      );
+      if (matched) {
+        used.add(matched);
+        orderedTitles.push({ title: matched, meta });
+      }
+    }
+    for (const title of positionGroups.keys()) {
+      if (!used.has(title)) orderedTitles.push({ title, meta: null });
+    }
+
+    for (const { title: positionTitle, meta } of orderedTitles) {
+      const candidates = positionGroups.get(positionTitle) || [];
       const candidatesWithVotes = candidates.map((candidate) => {
         const key = `${election.id}:${positionTitle}:${candidate.id}`;
         const tally = countsByVoteKey.get(key);
@@ -84,17 +121,23 @@ export const buildPodiumResults = async (prisma, { positionId = null } = {}) => 
       const runnersUp = ranked.slice(1, 1 + RUNNER_UP_COUNT).filter((c) => c.votes > 0);
       const tiedAtTop =
         winner && ranked.filter((c) => c.votes === winner.votes && c.votes > 0).length > 1;
+      const denominator = totalRegisteredVoters || totalVoters;
 
       results.push({
         positionId: `${election.id}:${positionTitle}`,
+        positionRecordId: meta?.id || null,
         electionId: election.id,
         electionTitle: election.title,
         title: positionTitle,
-        description: election.description,
+        description: meta?.description || election.description,
+        maxCandidates: meta?.maxCandidates ?? null,
+        candidateCount: candidates.length,
         status: election.status,
+        totalRegisteredVoters,
         totalVoters,
+        votersVoted,
         votesCast,
-        turnoutPct: totalVoters ? Number(((votesCast / totalVoters) * 100).toFixed(1)) : 0,
+        turnoutPct: denominator ? Number(((votesCast / denominator) * 100).toFixed(1)) : 0,
         winner: tiedAtTop ? null : winner,
         tiedLeaders: tiedAtTop ? ranked.filter((c) => c.votes === winner.votes) : [],
         runnersUp,

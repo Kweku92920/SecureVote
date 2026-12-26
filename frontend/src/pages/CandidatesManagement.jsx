@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
 import { Pencil, Plus, Trash2, Upload, Users, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import ImportCandidatesModal from "../components/ImportCandidatesModal";
@@ -20,8 +21,10 @@ import {
 const pageSize = 12;
 
 const CandidatesManagement = ({ user }) => {
+  const navigate = useNavigate();
   const canDelete = hasPermission(user?.roleType, "candidates:delete");
   const [elections, setElections] = useState([]);
+  const [positions, setPositions] = useState([]);
   const [candidates, setCandidates] = useState([]);
   const [selectedElectionId, setSelectedElectionId] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -49,8 +52,12 @@ const CandidatesManagement = ({ user }) => {
   const loadCandidates = useCallback(async (electionId, nextPage) => {
     const query = new URLSearchParams({ page: String(nextPage), limit: String(pageSize) });
     if (electionId) query.set("electionId", electionId);
-    const result = await api.get(`/candidates?${query.toString()}`);
+    const [result, posList] = await Promise.all([
+      api.get(`/candidates?${query.toString()}`),
+      electionId ? api.get(`/positions?electionId=${encodeURIComponent(electionId)}`).catch(() => []) : Promise.resolve([]),
+    ]);
     setCandidates(result.items || []);
+    setPositions(posList || []);
     setTotalPages(Math.max(result.totalPages || 1, 1));
   }, []);
 
@@ -459,14 +466,55 @@ const CandidatesManagement = ({ user }) => {
           </div>
 
           <div>
-            <Label htmlFor="cand-position">Position</Label>
-            <Input
-              id="cand-position"
-              required
-              value={form.position}
-              onChange={(e) => setForm((c) => ({ ...c, position: e.target.value }))}
-              placeholder="e.g. President, Treasurer"
-            />
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <Label htmlFor="cand-position" className="mb-0">Position</Label>
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  navigate("/admin/positions");
+                }}
+                className="text-[12px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+              >
+                Manage positions
+              </button>
+            </div>
+            {positions.length > 0 && (form.electionId || selectedElectionId) === selectedElectionId ? (
+              <Select
+                id="cand-position"
+                required
+                value={form.position}
+                onChange={(e) => setForm((c) => ({ ...c, position: e.target.value }))}
+              >
+                <option value="">Select a position</option>
+                {positions.map((pos) => {
+                  const isCurrent =
+                    editingCandidate &&
+                    String(editingCandidate.position || "").trim().toLowerCase() ===
+                      String(pos.title || "").trim().toLowerCase();
+                  const isFull =
+                    typeof pos.maxCandidates === "number" &&
+                    (pos.candidateCount || 0) >= pos.maxCandidates &&
+                    !isCurrent;
+                  return (
+                    <option key={pos.id} value={pos.title} disabled={isFull}>
+                      {pos.title}
+                      {typeof pos.maxCandidates === "number"
+                        ? ` (${pos.candidateCount || 0}/${pos.maxCandidates}${isFull ? " — Full" : ""})`
+                        : ` (${pos.candidateCount || 0})`}
+                    </option>
+                  );
+                })}
+              </Select>
+            ) : (
+              <Input
+                id="cand-position"
+                required
+                value={form.position}
+                onChange={(e) => setForm((c) => ({ ...c, position: e.target.value }))}
+                placeholder="e.g. President, Treasurer"
+              />
+            )}
           </div>
 
           <div>

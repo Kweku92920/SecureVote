@@ -13,22 +13,71 @@ export const getActivePositions = async (prisma) =>
       where: { status: ACTIVE_STATUS },
       orderBy: { createdAt: "asc" },
     });
-    const hydrated = await hydrateElectionsWithCandidates(prisma, elections);
+    if (!elections.length) return [];
+
+    const electionIds = elections.map((e) => e.id);
+    const [hydrated, positionRows] = await Promise.all([
+      hydrateElectionsWithCandidates(prisma, elections),
+      prisma.position.findMany({
+        where: { electionId: { in: electionIds } },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+      }),
+    ]);
+
+    const metaByElection = new Map();
+    for (const pos of positionRows) {
+      if (!metaByElection.has(pos.electionId)) metaByElection.set(pos.electionId, []);
+      metaByElection.get(pos.electionId).push(pos);
+    }
+
     return hydrated.flatMap((election) => {
+      const candidates = Array.isArray(election.candidates) ? election.candidates : [];
       const groups = new Map();
-      for (const candidate of Array.isArray(election.candidates) ? election.candidates : []) {
-        const title = candidate.position || election.title;
+      for (const candidate of candidates) {
+        const title = String(candidate.position || election.title).trim();
         if (!groups.has(title)) groups.set(title, []);
         groups.get(title).push(candidate);
       }
-      return Array.from(groups.entries()).map(([position, candidates]) => ({
-        id: `${election.id}:${position}`,
-        electionId: election.id,
-        title: position,
-        description: election.description,
-        status: election.status,
-        candidates,
-      }));
+
+      const declared = metaByElection.get(election.id) || [];
+      const orderedEntries = [];
+      const usedTitles = new Set();
+
+      for (const pos of declared) {
+        const matchedTitle = Array.from(groups.keys()).find(
+          (t) => t.toLowerCase() === String(pos.title || "").trim().toLowerCase()
+        );
+        if (!matchedTitle) continue;
+        usedTitles.add(matchedTitle);
+        orderedEntries.push({
+          id: `${election.id}:${matchedTitle}`,
+          positionRecordId: pos.id,
+          electionId: election.id,
+          electionTitle: election.title,
+          title: matchedTitle,
+          description: pos.description || election.description,
+          maxCandidates: pos.maxCandidates ?? null,
+          status: election.status,
+          candidates: groups.get(matchedTitle) || [],
+        });
+      }
+
+      for (const [title, groupCandidates] of groups.entries()) {
+        if (usedTitles.has(title)) continue;
+        orderedEntries.push({
+          id: `${election.id}:${title}`,
+          positionRecordId: null,
+          electionId: election.id,
+          electionTitle: election.title,
+          title,
+          description: election.description,
+          maxCandidates: null,
+          status: election.status,
+          candidates: groupCandidates,
+        });
+      }
+
+      return orderedEntries;
     });
   });
 
@@ -141,7 +190,7 @@ export const submitFullBallot = async (prisma, { voterId, votes, revokeAccess })
 
       await tx.voter.update({
         where: { id: voterId },
-        data: { hasVoted: true },
+        data: { hasVoted: true, votedAt: new Date() },
       });
 
       if (typeof revokeAccess === "function") {

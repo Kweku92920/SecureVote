@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   UserPlus,
@@ -10,8 +11,11 @@ import {
   Users,
   ChevronLeft,
   ChevronRight,
-  UserCheck,
   Clock,
+  Vote,
+  TrendingUp,
+  MessageSquare,
+  Megaphone,
 } from "lucide-react";
 import VoterRow from "../components/VoterRow";
 import AddVoterModal from "../components/AddVoterModal";
@@ -27,7 +31,9 @@ const pageSize = 15;
 
 const VoterManagement = ({ user }) => {
   const { t } = useLanguage();
+  const navigate = useNavigate();
   const canDelete = hasPermission(user?.roleType, "voters:delete");
+  const canBroadcastSms = hasPermission(user?.roleType, "sms:broadcast");
   const [filterType, setFilterType] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState("name");
@@ -42,12 +48,22 @@ const VoterManagement = ({ user }) => {
   const [voters, setVoters] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedVoters, setSelectedVoters] = useState([]);
+  const [smsConfigured, setSmsConfigured] = useState(true);
+  const [sendingSmsIds, setSendingSmsIds] = useState([]);
+  const [bulkSendingSms, setBulkSendingSms] = useState(false);
   const confirm = useConfirm();
 
   const loadVoters = async () => {
     try {
       setIsLoading(true);
-      setVoters(await api.get("/voters"));
+      const [list, participation] = await Promise.all([
+        api.get("/voters"),
+        api.get("/voters/participation").catch(() => null),
+      ]);
+      setVoters(list);
+      if (participation && typeof participation.smsConfigured === "boolean") {
+        setSmsConfigured(participation.smsConfigured);
+      }
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -130,6 +146,66 @@ const VoterManagement = ({ user }) => {
     }
   };
 
+  const handleSendSmsToVoter = async (voter) => {
+    try {
+      setSendingSmsIds((prev) => [...prev, voter.id]);
+      const result = await api.post("/voters/send-verification-sms", {
+        voterIds: [voter.id],
+        force: voter.smsStatus === "sent" || voter.smsStatus === "failed" || voter.smsStatus === "not_configured",
+      });
+      setSmsConfigured(Boolean(result.smsConfigured));
+      const outcome = result.results?.[0];
+      if (outcome) {
+        setVoters((prev) =>
+          prev.map((row) =>
+            row.id === voter.id
+              ? {
+                  ...row,
+                  smsStatus: outcome.status,
+                  smsVerificationCode: outcome.code,
+                  smsSentAt: outcome.sentAt,
+                  smsError: outcome.error,
+                }
+              : row
+          )
+        );
+      }
+      if (result.sent > 0) {
+        toast.success(`SMS verification sent to ${voter.name}.`);
+      } else if (result.notConfigured > 0) {
+        toast.warning("Receipt code generated. Set SMS provider environment variables to deliver live SMS.");
+      } else {
+        toast.error(outcome?.error || "Unable to send SMS verification.");
+      }
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSendingSmsIds((prev) => prev.filter((id) => id !== voter.id));
+    }
+  };
+
+  const handleBulkSendSms = async (mode = "all_voted") => {
+    const payload = mode === "selected" ? { mode: "selected", voterIds: selectedVoters } : { mode };
+    try {
+      setBulkSendingSms(true);
+      const result = await api.post("/voters/send-verification-sms", payload);
+      setSmsConfigured(Boolean(result.smsConfigured));
+      await loadVoters();
+      const parts = [];
+      if (result.sent) parts.push(`${result.sent} sent`);
+      if (result.skipped) parts.push(`${result.skipped} already sent`);
+      if (result.notConfigured) parts.push(`${result.notConfigured} pending SMS setup`);
+      if (result.failed) parts.push(`${result.failed} failed`);
+      if (result.sent > 0) toast.success(`SMS verification: ${parts.join(", ")}.`);
+      else if (result.notConfigured > 0) toast.warning(`SMS verification: ${parts.join(", ")}.`);
+      else toast.info(parts.length ? `SMS verification: ${parts.join(", ")}.` : "No SMS messages dispatched.");
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setBulkSendingSms(false);
+    }
+  };
+
   const processedVoters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = voters.filter((voter) => {
@@ -137,9 +213,14 @@ const VoterManagement = ({ user }) => {
         !q ||
         voter.name.toLowerCase().includes(q) ||
         String(voter.phone || "").includes(q) ||
-        String(voter.secretCode || "").toLowerCase().includes(q);
+        String(voter.secretCode || "").toLowerCase().includes(q) ||
+        String(voter.smsVerificationCode || "").toLowerCase().includes(q);
       const matchesTab =
-        filterType === "all" || voter.status.toLowerCase() === filterType.toLowerCase();
+        filterType === "all" ||
+        (filterType === "voted" && Boolean(voter.hasVoted)) ||
+        (filterType === "not_voted" && !voter.hasVoted) ||
+        (filterType === "verified" && voter.status === "Verified") ||
+        (filterType === "pending" && voter.status === "Pending");
       return matchesSearch && matchesTab;
     });
     return [...filtered].sort((a, b) => {
@@ -225,14 +306,23 @@ const VoterManagement = ({ user }) => {
     }
   };
 
-  const metrics = useMemo(
-    () => ({
-      total: voters.length,
-      verified: voters.filter((v) => v.status === "Verified").length,
-      pending: voters.filter((v) => v.status === "Pending").length,
-    }),
-    [voters]
-  );
+  const metrics = useMemo(() => {
+    const total = voters.length;
+    const voted = voters.filter((v) => v.hasVoted).length;
+    const notVoted = Math.max(total - voted, 0);
+    const turnoutPct = total ? Number(((voted / total) * 100).toFixed(1)) : 0;
+    const verified = voters.filter((v) => v.status === "Verified").length;
+    const pending = voters.filter((v) => v.status === "Pending").length;
+    return { total, voted, notVoted, turnoutPct, verified, pending };
+  }, [voters]);
+
+  const filterTabs = [
+    { key: "all", label: `All (${metrics.total})` },
+    { key: "voted", label: `Voted (${metrics.voted})` },
+    { key: "not_voted", label: `Not voted (${metrics.notVoted})` },
+    { key: "verified", label: `Verified (${metrics.verified})` },
+    { key: "pending", label: `Pending (${metrics.pending})` },
+  ];
 
   return (
     <div className="space-y-6 text-left">
@@ -241,6 +331,21 @@ const VoterManagement = ({ user }) => {
         description={t("manageVoterCredentials")}
         actions={
           <>
+            {canBroadcastSms && (
+              <Button variant="secondary" onClick={() => navigate("/admin/sms")}>
+                <Megaphone className="w-4 h-4" aria-hidden="true" />
+                Broadcast SMS
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              loading={bulkSendingSms}
+              disabled={bulkSendingSms || metrics.voted === 0}
+              onClick={() => handleBulkSendSms("all_voted_signed_off")}
+            >
+              <MessageSquare className="w-4 h-4" aria-hidden="true" />
+              Send SMS to voted
+            </Button>
             <Button variant="secondary" onClick={() => setIsImportCsvOpen(true)}>
               <Upload className="w-4 h-4" aria-hidden="true" />
               {t("importCsv")}
@@ -253,15 +358,22 @@ const VoterManagement = ({ user }) => {
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard label={t("totalVoters")} value={metrics.total.toLocaleString()} tone="indigo" icon={Users} />
-        <StatCard label={t("verified")} value={metrics.verified.toLocaleString()} tone="success" icon={UserCheck} />
+      {!smsConfigured && (
+        <div className="px-4 py-3 rounded-[12px] bg-[var(--sv-warning-soft)] border border-[var(--sv-warning-border)] text-[13px] text-[var(--sv-warning-text)]">
+          Live SMS delivery is not configured yet. Verification codes are still generated after voters vote and sign off; add <span className="font-mono font-semibold">ARKESEL_API_KEY</span> in server Secrets to send real SMS messages.
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard label="Total registered voters" value={metrics.total.toLocaleString()} tone="indigo" icon={Users} />
+        <StatCard label="Voters who voted" value={metrics.voted.toLocaleString()} tone="success" icon={Vote} />
         <StatCard
-          label={t("pending")}
-          value={metrics.pending.toLocaleString()}
-          tone={metrics.pending > 0 ? "warning" : "neutral"}
+          label="Not voted yet"
+          value={metrics.notVoted.toLocaleString()}
+          tone={metrics.notVoted > 0 ? "warning" : "neutral"}
           icon={Clock}
         />
+        <StatCard label="Voter turnout" value={`${metrics.turnoutPct}%`} tone="cyan" icon={TrendingUp} />
       </div>
 
       {/* Toolbar */}
@@ -285,26 +397,26 @@ const VoterManagement = ({ user }) => {
 
         <div
           role="tablist"
-          aria-label="Filter voters by status"
+          aria-label="Filter voters by participation or status"
           className="inline-flex flex-wrap items-center gap-1.5 self-start sm:self-auto max-w-full"
         >
-          {["all", "verified", "pending"].map((type) => (
+          {filterTabs.map((tab) => (
             <button
-              key={type}
+              key={tab.key}
               type="button"
               role="tab"
-              aria-selected={filterType === type}
+              aria-selected={filterType === tab.key}
               onClick={() => {
-                setFilterType(type);
+                setFilterType(tab.key);
                 setPage(1);
               }}
-              className={`px-3.5 py-1.5 text-[12.5px] font-bold rounded-full capitalize transition-all border ${
-                filterType === type
-                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-transparent shadow-sm"
+              className={`px-3 py-1.5 text-[12.5px] font-semibold rounded-[10px] transition-all border tabular-nums ${
+                filterType === tab.key
+                  ? "bg-indigo-600 text-white border-transparent shadow-sm"
                   : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border)] hover:border-indigo-300"
               }`}
             >
-              {type}
+              {tab.label}
             </button>
           ))}
         </div>
@@ -316,6 +428,15 @@ const VoterManagement = ({ user }) => {
             {selectedVoters.length} {t("selectedVoters")}
           </p>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={bulkSendingSms}
+              onClick={() => handleBulkSendSms("selected")}
+            >
+              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+              Send SMS verification
+            </Button>
             <Button variant="secondary" size="sm" onClick={handleBulkEditOpen}>
               <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
               Edit selected
@@ -401,6 +522,8 @@ const VoterManagement = ({ user }) => {
                       <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
                     </button>
                   </th>
+                  <th className="py-2.5 px-4 font-medium">Voting</th>
+                  <th className="py-2.5 px-4 font-medium">SMS verification</th>
                   <th className="py-2.5 px-4 pr-5 font-medium text-right">{t("actions")}</th>
                 </tr>
               </thead>
@@ -411,7 +534,9 @@ const VoterManagement = ({ user }) => {
                     {...voter}
                     rowIndex={idx}
                     selected={selectedVoters.includes(voter.id)}
+                    sendingSms={sendingSmsIds.includes(voter.id)}
                     onSelect={() => toggleVoterSelection(voter.id)}
+                    onSendSms={() => handleSendSmsToVoter(voter)}
                     onEdit={() => setEditingVoter(voter)}
                     onRegenerate={() => handleRegenerate(voter.id)}
                     onDelete={canDelete ? () => handleDelete(voter.id) : undefined}

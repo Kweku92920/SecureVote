@@ -11,6 +11,7 @@ import {
   Crown,
   Zap,
   Tv,
+  Megaphone,
 } from "lucide-react";
 import StatCard from "../components/StatCard";
 import useLivePolling from "../hooks/useLivePolling";
@@ -33,6 +34,7 @@ import {
 const AdminDashboard = ({ user }) => {
   const navigate = useNavigate();
   const canViewAudit = hasPermission(user?.roleType, "audit:view");
+  const canBroadcastSms = hasPermission(user?.roleType, "sms:broadcast");
 
   const fetchDashboardBundle = useCallback(async () => {
     const [dashboard, podium] = await Promise.all([
@@ -60,12 +62,12 @@ const AdminDashboard = ({ user }) => {
   );
 
   const turnoutPct = useMemo(() => {
+    if (typeof stats.turnoutPct === "number") return stats.turnoutPct;
     const voters = Number(stats.registeredVoters || 0);
-    const votes = Number(stats.totalVotes || 0);
-    const activeCount = Math.max(activeElections.length, 1);
+    const voted = Number(stats.votersWhoVoted || 0);
     if (!voters) return 0;
-    return Number(Math.min((votes / (voters * activeCount)) * 100, 100).toFixed(1));
-  }, [stats.registeredVoters, stats.totalVotes, activeElections.length]);
+    return Number(Math.min((voted / voters) * 100, 100).toFixed(1));
+  }, [stats.turnoutPct, stats.registeredVoters, stats.votersWhoVoted]);
 
   const quickActions = [
     {
@@ -89,6 +91,17 @@ const AdminDashboard = ({ user }) => {
       icon: Vote,
       color: "bg-cyan-100 text-cyan-600 dark:bg-cyan-500/20 dark:text-cyan-300",
     },
+    ...(canBroadcastSms
+      ? [
+          {
+            label: "SMS Messaging",
+            desc: "Send or schedule updates via Arkesel",
+            path: "/admin/sms",
+            icon: Megaphone,
+            color: "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
+          },
+        ]
+      : []),
     ...(canViewAudit
       ? [
           {
@@ -138,25 +151,25 @@ const AdminDashboard = ({ user }) => {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
-            label="Total voters"
+            label="Total registered voters"
             value={<AnimatedNumber value={stats.registeredVoters ?? 0} />}
             tone="indigo"
             icon={Users}
-            hint="Registered accounts"
+            hint={`${stats.votersWhoVoted ?? 0} voted · ${stats.votersNotVoted ?? 0} not voted`}
           />
           <StatCard
-            label="Live votes cast"
+            label="Total votes cast"
             value={<AnimatedNumber value={stats.totalVotes ?? 0} />}
             tone="success"
             icon={Zap}
-            hint="Updating automatically"
+            hint="Across all positions"
           />
           <StatCard
-            label="Turnout rate"
+            label="Voter turnout"
             value={<AnimatedNumber value={turnoutPct} decimals={1} suffix="%" />}
             tone="cyan"
             icon={TrendingUp}
-            hint="Estimated participation"
+            hint={`${stats.votersWhoVoted ?? 0} of ${stats.registeredVoters ?? 0} voters`}
           />
           <StatCard
             label="Active elections"
@@ -255,7 +268,7 @@ const AdminDashboard = ({ user }) => {
                 Live participation
               </p>
               <p className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
-                {stats.totalVotes ?? 0} votes recorded
+                {stats.votersWhoVoted ?? 0} voted · {stats.votersNotVoted ?? 0} remaining
               </p>
             </div>
             <TurnoutRing percentage={turnoutPct} size={92} strokeWidth={9} />

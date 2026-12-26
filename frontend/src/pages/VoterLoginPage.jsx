@@ -3,13 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   KeyRound,
-  ArrowRight,
   Globe,
-  CheckCircle2,
   Eye,
   EyeOff,
-  Lock,
-  Sparkles,
 } from "lucide-react";
 import { languages, useLanguage } from "../context/LanguageContext";
 import { api } from "../lib/api";
@@ -50,71 +46,81 @@ const VoterLoginPage = ({ onLogin }) => {
     }
   };
 
+  const currentYear = new Date().getFullYear();
+
   return (
     <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] grid grid-cols-1 lg:grid-cols-12">
-      {/* Vibrant Voter Illustration Left Panel */}
-      <aside className="hidden lg:flex lg:col-span-5 relative overflow-hidden bg-gradient-to-br from-indigo-900 via-violet-900 to-indigo-950 text-white p-10 xl:p-12 flex-col justify-between">
+      {/* Left Architectural Editorial Panel */}
+      <aside className="hidden lg:flex lg:col-span-5 relative overflow-hidden bg-[#0f172a] text-white p-10 xl:p-12 flex-col justify-between border-r border-slate-800/80">
         <img
-          src="/images/voter-login.jpg"
-          alt="Illustrated ballot envelope opening with colorful ribbons and emerald checkmarks"
+          src="/images/voter-portal-hero.jpg"
+          alt="Minimalist sunlit civic hall with natural oak voting booths and slate stone walls"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-55 mix-blend-lighten"
+          className="absolute inset-0 w-full h-full object-cover object-center"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-t from-indigo-950/95 via-indigo-950/45 to-violet-950/65"
+          className="absolute inset-0 bg-gradient-to-t from-[#090e1a]/95 via-[#090e1a]/55 to-[#090e1a]/50"
           aria-hidden="true"
         />
 
-        <button
-          type="button"
-          onClick={() => navigate("/")}
-          className="relative z-10 inline-flex items-center gap-2.5 text-[17px] font-extrabold tracking-[-0.025em] text-white self-start"
-        >
-          <BrandLogo size="md" />
-          SecureVote
-        </button>
-
-        <div className="relative z-10 space-y-5 max-w-sm">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-sm border border-white/20 text-[12px] font-semibold text-cyan-200">
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            {t("officialVoterPortal")}
+        <div className="relative z-10 flex items-center gap-3 self-start">
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="inline-flex items-center gap-2.5 focus-visible:outline-offset-4 rounded-lg"
+          >
+            <BrandLogo size="md" />
+            <span className="text-[17px] font-bold tracking-[-0.02em] text-white whitespace-nowrap">
+              SecureVote
+            </span>
+          </button>
+          <span className="h-4 w-px bg-white/25" aria-hidden="true" />
+          <span className="text-[12.5px] font-medium text-slate-200/85 whitespace-nowrap">
+            Voter Portal
           </span>
-          <h2 className="text-[32px] xl:text-[36px] font-extrabold leading-[1.1] tracking-[-0.03em] text-white">
-            {t("voterHeroTitle")}
-          </h2>
-          <p className="text-[15px] text-indigo-100/90 leading-relaxed">
-            {t("voterHeroDesc")}
-          </p>
-
-          <ul className="space-y-3 pt-2 text-[13.5px] text-indigo-100">
-            <li className="flex items-start gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{t("voterBullet1")}</span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-cyan-300 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{t("voterBullet2")}</span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{t("voterBullet3")}</span>
-            </li>
-          </ul>
         </div>
 
-        <div className="relative z-10 flex items-center gap-2 text-[12.5px] text-indigo-200/80">
-          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{t("privateEncryptedSession")}</span>
+        <div className="relative z-10 space-y-7 max-w-md">
+          <div className="space-y-3">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-300/90">
+              {t("officialVoterPortal")}
+            </p>
+            <h2 className="text-[30px] xl:text-[34px] font-bold leading-[1.14] tracking-[-0.025em] text-white [text-wrap:balance]">
+              {t("voterHeroTitle")}
+            </h2>
+            <p className="text-[14.5px] text-slate-200/85 leading-relaxed">
+              {t("voterHeroDesc")}
+            </p>
+          </div>
+
+          <dl className="divide-y divide-white/15 border-t border-white/15 text-[13px] text-slate-200/90">
+            <div className="py-3 flex items-baseline gap-3.5">
+              <dt className="font-mono text-[11px] text-slate-300/70 tabular-nums shrink-0">01</dt>
+              <dd>{t("voterBullet1")}</dd>
+            </div>
+            <div className="py-3 flex items-baseline gap-3.5">
+              <dt className="font-mono text-[11px] text-slate-300/70 tabular-nums shrink-0">02</dt>
+              <dd>{t("voterBullet2")}</dd>
+            </div>
+            <div className="py-3 flex items-baseline gap-3.5">
+              <dt className="font-mono text-[11px] text-slate-300/70 tabular-nums shrink-0">03</dt>
+              <dd>{t("voterBullet3")}</dd>
+            </div>
+          </dl>
         </div>
       </aside>
 
       {/* Right Voter Sign-In Form */}
-      <main className="lg:col-span-7 flex flex-col min-h-[100dvh] sv-hero-mesh">
-        <header className="h-16 px-3.5 sm:px-8 flex items-center justify-between gap-2.5 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]/80 backdrop-blur-md">
-          <div className="flex items-center gap-2 min-w-0">
-            <BrandLogo size="sm" className="lg:hidden shrink-0" />
-            <span className="text-[15.5px] sm:text-[16px] font-extrabold tracking-[-0.025em] text-[var(--sv-text)] truncate lg:invisible">
+      <main className="lg:col-span-7 flex flex-col min-h-[100dvh] bg-[var(--sv-bg)]">
+        <header className="h-16 px-4 sm:px-8 flex items-center justify-between gap-3 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]">
+          <div className="flex items-center gap-2.5 min-w-0 lg:invisible">
+            <BrandLogo size="sm" className="shrink-0" />
+            <span className="text-[15.5px] font-bold tracking-[-0.02em] text-[var(--sv-text)] truncate">
               SecureVote
+            </span>
+            <span className="hidden sm:inline-block h-3.5 w-px bg-[var(--sv-border-strong)]" aria-hidden="true" />
+            <span className="hidden sm:inline-block text-[12px] font-medium text-[var(--sv-text-muted)] whitespace-nowrap">
+              Voter Portal
             </span>
           </div>
 
@@ -135,27 +141,27 @@ const VoterLoginPage = ({ onLogin }) => {
           </div>
         </header>
 
-        <div className="flex-1 flex items-center justify-center p-5 sm:p-8">
-          <div className="w-full max-w-[440px] space-y-6 sv-animate-slide-up">
-            <div className="space-y-2 text-start">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-[12px] font-bold">
+        <div className="flex-1 flex items-center justify-center p-5 sm:p-10">
+          <div className="w-full max-w-[430px] space-y-6">
+            <div className="space-y-1.5 text-start">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.07em] text-[var(--sv-text-muted)]">
                 {t("voterCheckIn")}
-              </span>
-              <h1 className="text-[28px] sm:text-[32px] font-extrabold tracking-[-0.03em] text-[var(--sv-text)] leading-tight">
+              </p>
+              <h1 className="text-[28px] sm:text-[32px] font-bold tracking-[-0.025em] text-[var(--sv-text)] leading-[1.15]">
                 {t("readyToCastTitle")}
               </h1>
-              <p className="text-[15px] text-[var(--sv-text-secondary)]">
+              <p className="text-[14.5px] text-[var(--sv-text-secondary)] leading-relaxed">
                 {t("readyToCastDesc")}
               </p>
             </div>
 
-            <div className="bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[20px] p-6 sm:p-7 shadow-[var(--sv-shadow-card-hover)]">
+            <div className="bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] p-6 sm:p-8 shadow-[0_1px_3px_rgba(15,23,42,0.04),0_12px_32px_-16px_rgba(15,23,42,0.08)]">
               <form onSubmit={handleSubmit} className="space-y-5 text-start" noValidate>
                 <div>
                   <Label htmlFor="voter-secret-code">{t("secretCode")}</Label>
                   <div className="relative">
                     <KeyRound
-                      className="w-4 h-4 text-[var(--sv-indigo)] absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      className="w-4 h-4 text-[var(--sv-text-muted)] absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                       aria-hidden="true"
                     />
                     <Input
@@ -169,13 +175,13 @@ const VoterLoginPage = ({ onLogin }) => {
                         setSecretCode(e.target.value.toUpperCase());
                         if (formError) setFormError("");
                       }}
-                      className="h-12 ps-10 pe-11 font-mono text-[15px] font-semibold tracking-wider tabular-nums uppercase"
+                      className="h-11.5 ps-10 pe-11 rounded-[10px] font-mono text-[15px] font-semibold tracking-wider tabular-nums uppercase"
                     />
                     <button
                       type="button"
                       onClick={() => setShowCode((v) => !v)}
                       aria-label={showCode ? t("hideAccessCode") : t("showAccessCode")}
-                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                      className="absolute end-2 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
                     >
                       {showCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -186,24 +192,28 @@ const VoterLoginPage = ({ onLogin }) => {
                 </div>
 
                 {formError && (
-                  <div className="p-3.5 rounded-[12px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
+                  <div className="p-3 rounded-[10px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
                     <FieldError className="mt-0">{formError}</FieldError>
                   </div>
                 )}
 
-                <Button type="submit" size="lg" loading={isSubmitting} className="w-full">
+                <Button
+                  type="submit"
+                  size="lg"
+                  loading={isSubmitting}
+                  className="w-full h-12 rounded-[10px] !bg-none !bg-indigo-600 hover:!bg-indigo-700 dark:!bg-indigo-500 dark:hover:!bg-indigo-400 !shadow-none"
+                >
                   {isSubmitting ? t("signingIn") : t("unlockMyBallot")}
-                  {!isSubmitting && <ArrowRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />}
                 </Button>
               </form>
             </div>
-
-            <div className="flex items-center justify-center gap-2 text-[12.5px] text-[var(--sv-text-muted)]">
-              <Lock className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
-              <span>{t("confidentialFooter")}</span>
-            </div>
           </div>
         </div>
+
+        <footer className="px-4 sm:px-8 py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface)] flex flex-col sm:flex-row items-center justify-between gap-2 text-[12.5px] text-[var(--sv-text-muted)]">
+          <span>&copy; {currentYear} SecureVote</span>
+          <span>{t("privateEncryptedSession")}</span>
+        </footer>
       </main>
     </div>
   );

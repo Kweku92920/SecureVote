@@ -13,6 +13,8 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
+  Layers,
+  MessageSquare,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 import { getRoleHomePath, hasPermission } from "../lib/permissions";
@@ -36,16 +38,18 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
       label: t("management"),
       items: [
         { id: "elections", path: "/admin/elections", label: t("elections"), icon: Vote, permission: "elections:manage" },
+        { id: "positions", path: "/admin/positions", label: "Positions", icon: Layers, permission: "elections:manage" },
         { id: "candidates", path: "/admin/candidates", label: t("candidates"), icon: Users, permission: "candidates:manage" },
         { id: "voters", path: "/admin/voters", label: t("voters"), icon: UserCheck, permission: "voters:manage" },
         { id: "cards", path: "/admin/cards", label: t("voterCards"), icon: IdCard, permission: "cards:view" },
       ],
     },
     {
-      label: t("governance"),
+      label: "Settings",
       items: [
         { id: "audit", path: "/admin/audit-logs", label: t("auditLogs"), icon: FileText, permission: "audit:view" },
-        { id: "settings", path: "/admin/settings", label: t("settings"), icon: Settings, permission: "settings:manage" },
+        { id: "sms", path: "/admin/sms", label: "SMS Messaging", icon: MessageSquare, permission: "sms:broadcast" },
+        { id: "settings", path: "/admin/settings", label: "General Settings", icon: Settings, permission: "settings:manage" },
       ],
     },
   ];
@@ -76,14 +80,11 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
         >
           <BrandLogo size="sm" />
           <span
-            className={`flex flex-col items-start leading-none ${collapsed ? "lg:hidden" : ""}`}
+            className={`text-[15.5px] font-extrabold tracking-[-0.025em] text-[var(--sv-text)] whitespace-nowrap ${
+              collapsed ? "lg:hidden" : ""
+            }`}
           >
-            <span className="text-[15.5px] font-extrabold tracking-[-0.025em] text-[var(--sv-text)] whitespace-nowrap">
-              SecureVote
-            </span>
-            <span className="text-[10.5px] font-bold text-indigo-600 dark:text-indigo-400 mt-0.5 whitespace-nowrap">
-              {t("adminConsole")}
-            </span>
+            SecureVote
           </span>
         </button>
 

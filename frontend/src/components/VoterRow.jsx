@@ -1,16 +1,44 @@
 import React from "react";
-import { Pencil, RefreshCw, Trash2, CheckCircle2, Clock } from "lucide-react";
+import {
+  Pencil,
+  RefreshCw,
+  Trash2,
+  CheckCircle2,
+  Clock,
+  MessageSquare,
+  AlertCircle,
+  Vote,
+} from "lucide-react";
 import { Badge, Button, getAccentPalette, statusToTone } from "./ui";
+
+const smsMeta = (smsStatus) => {
+  switch (smsStatus) {
+    case "sent":
+      return { tone: "success", label: "Sent" };
+    case "failed":
+      return { tone: "danger", label: "Failed" };
+    case "not_configured":
+      return { tone: "warning", label: "Pending setup" };
+    default:
+      return { tone: "neutral", label: "Not sent" };
+  }
+};
 
 const VoterRow = ({
   name,
   phone,
   secretCode,
   status,
+  hasVoted,
   accessRevoked,
+  smsStatus,
+  smsVerificationCode,
+  smsError,
   selected,
   onSelect,
   onRegenerate,
+  onSendSms,
+  sendingSms,
   onEdit,
   onDelete,
   rowIndex = 0,
@@ -23,6 +51,7 @@ const VoterRow = ({
     .map((p) => p[0])
     .join("")
     .toUpperCase();
+  const sms = smsMeta(smsStatus);
 
   return (
     <tr className="border-b border-[var(--sv-border)] last:border-b-0 hover:bg-[var(--sv-surface-hover)] transition-colors duration-100">
@@ -64,7 +93,7 @@ const VoterRow = ({
           {accessRevoked ? (
             <>
               <Clock className="w-3 h-3" aria-hidden="true" />
-              Retired
+              Signed off
             </>
           ) : status === "Verified" ? (
             <>
@@ -79,8 +108,50 @@ const VoterRow = ({
           )}
         </Badge>
       </td>
+      <td className="py-3.5 px-4 text-left">
+        <Badge tone={hasVoted ? "success" : "neutral"}>
+          {hasVoted ? (
+            <>
+              <Vote className="w-3 h-3" aria-hidden="true" />
+              Voted
+            </>
+          ) : (
+            "Not voted"
+          )}
+        </Badge>
+      </td>
+      <td className="py-3.5 px-4 text-left">
+        <div className="flex flex-col items-start gap-0.5" title={smsError || undefined}>
+          <Badge tone={sms.tone}>
+            {smsStatus === "failed" ? (
+              <AlertCircle className="w-3 h-3" aria-hidden="true" />
+            ) : smsStatus === "sent" ? (
+              <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+            ) : null}
+            {sms.label}
+          </Badge>
+          {smsVerificationCode && (
+            <span className="font-mono text-[11px] text-[var(--sv-text-muted)] tabular-nums">
+              {smsVerificationCode}
+            </span>
+          )}
+        </div>
+      </td>
       <td className="py-3.5 px-4 pr-5 text-right">
         <div className="inline-flex items-center gap-1">
+          {onSendSms && hasVoted && (
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={sendingSms}
+              onClick={onSendSms}
+              title="Send SMS verification"
+              aria-label={`Send SMS verification to ${name}`}
+              className="h-8.5 w-8.5"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+            </Button>
+          )}
           {onEdit && (
             <Button
               variant="ghost"
