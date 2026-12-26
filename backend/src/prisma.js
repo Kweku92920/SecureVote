@@ -951,6 +951,11 @@ const makeCrudClient = (session = null) => {
 
     smsBroadcast: {
       findMany: async (args = {}) => runQueryList("smsBroadcast", args),
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("smsBroadcast");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
       count: async ({ where } = {}) => {
         const col = await getCollection("smsBroadcast");
         return col.countDocuments(toMongoFilter(where), opts);
@@ -979,6 +984,17 @@ const makeCrudClient = (session = null) => {
         }
         return serializeDoc(doc);
       },
+      delete: async ({ where }) => {
+        const col = await getCollection("smsBroadcast");
+        const result = await col.findOneAndDelete(toMongoFilter(where), opts);
+        const doc = result?.value !== undefined ? result.value : result;
+        if (!doc) {
+          const err = new Error("Record not found.");
+          err.code = "P2025";
+          throw err;
+        }
+        return serializeDoc(doc);
+      },
       deleteMany: async ({ where } = {}) => {
         const col = await getCollection("smsBroadcast");
         const result = await col.deleteMany(toMongoFilter(where), opts);
@@ -988,6 +1004,11 @@ const makeCrudClient = (session = null) => {
 
     smsDeliveryLog: {
       findMany: async (args = {}) => runQueryList("smsDeliveryLog", args),
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("smsDeliveryLog");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
       count: async ({ where } = {}) => {
         const col = await getCollection("smsDeliveryLog");
         return col.countDocuments(toMongoFilter(where), opts);
@@ -1001,6 +1022,21 @@ const makeCrudClient = (session = null) => {
         const result = await col.insertOne(doc, opts);
         return serializeDoc({ _id: result.insertedId, ...doc });
       },
+      update: async ({ where, data }) => {
+        const col = await getCollection("smsDeliveryLog");
+        const result = await col.findOneAndUpdate(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          { ...opts, returnDocument: "after" }
+        );
+        const doc = result?.value !== undefined ? result.value : result;
+        if (!doc) {
+          const err = new Error("Record not found.");
+          err.code = "P2025";
+          throw err;
+        }
+        return serializeDoc(doc);
+      },
       updateMany: async ({ where, data } = {}) => {
         const col = await getCollection("smsDeliveryLog");
         const result = await col.updateMany(
@@ -1009,6 +1045,17 @@ const makeCrudClient = (session = null) => {
           opts
         );
         return { count: result.modifiedCount };
+      },
+      delete: async ({ where }) => {
+        const col = await getCollection("smsDeliveryLog");
+        const result = await col.findOneAndDelete(toMongoFilter(where), opts);
+        const doc = result?.value !== undefined ? result.value : result;
+        if (!doc) {
+          const err = new Error("Record not found.");
+          err.code = "P2025";
+          throw err;
+        }
+        return serializeDoc(doc);
       },
       deleteMany: async ({ where } = {}) => {
         const col = await getCollection("smsDeliveryLog");

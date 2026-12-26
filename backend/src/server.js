@@ -1631,6 +1631,138 @@ app.post("/api/sms/broadcast", requirePermission("sms:broadcast"), asyncHandler(
   res.status(201).json(outcome);
 }));
 
+app.patch("/api/sms/broadcasts/:id", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const existing = await prisma.smsBroadcast.findUnique({ where: { id } });
+  if (!existing) return res.status(404).json({ message: "SMS broadcast not found." });
+
+  const updates = {};
+  if (typeof req.body?.title === "string") {
+    const safeTitle = sanitizeSmsBody(req.body.title, 100);
+    if (!safeTitle) return res.status(400).json({ message: "Message label cannot be empty." });
+    updates.title = safeTitle;
+  }
+  if (typeof req.body?.message === "string") {
+    const safeMessage = sanitizeSmsBody(req.body.message, 480);
+    if (safeMessage.length < 5) {
+      return res.status(400).json({ message: "Message must be at least 5 characters." });
+    }
+    updates.message = safeMessage;
+  }
+  if (typeof req.body?.senderId === "string" && req.body.senderId.trim()) {
+    updates.senderId = sanitizeSenderId(req.body.senderId);
+  }
+  if (req.body?.scheduledFor !== undefined) {
+    if (!req.body.scheduledFor) {
+      updates.scheduledFor = null;
+    } else {
+      const dt = new Date(String(req.body.scheduledFor));
+      if (Number.isNaN(dt.getTime())) {
+        return res.status(400).json({ message: "Invalid scheduled date and time." });
+      }
+      updates.scheduledFor = dt.toISOString();
+    }
+  }
+
+  if (!Object.keys(updates).length) {
+    return res.status(400).json({ message: "No valid fields provided to update." });
+  }
+
+  const updated = await prisma.smsBroadcast.update({ where: { id }, data: updates });
+  await logAudit(
+    "Updated SMS broadcast",
+    `"${updated.title || existing.title}" edited by ${req.adminUser.username}`
+  );
+  res.json(updated);
+}));
+
+app.delete("/api/sms/broadcasts/:id", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const existing = await prisma.smsBroadcast.findUnique({ where: { id } });
+  if (!existing) return res.status(404).json({ message: "SMS broadcast not found." });
+
+  await prisma.smsBroadcast.delete({ where: { id } });
+  const linkedLogs = await prisma.smsDeliveryLog.deleteMany({ where: { broadcastId: id } });
+  await logAudit(
+    "Deleted SMS broadcast",
+    `"${existing.title || "Broadcast"}" and ${linkedLogs.count || 0} delivery log(s) deleted by ${req.adminUser.username}`
+  );
+  res.json({ ok: true, id, deletedLogs: linkedLogs.count || 0 });
+}));
+
+const ALLOWED_SMS_STATUSES = new Set([
+  "delivered",
+  "sent",
+  "scheduled",
+  "failed",
+  "expired",
+  "pending",
+  "not_configured",
+]);
+
+app.patch("/api/sms/logs/:id", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const existing = await prisma.smsDeliveryLog.findUnique({ where: { id } });
+  if (!existing) return res.status(404).json({ message: "SMS delivery record not found." });
+
+  const updates = {};
+  if (typeof req.body?.recipientName === "string") {
+    updates.recipientName = sanitizeSmsBody(req.body.recipientName, 120) || "Recipient";
+  }
+  if (typeof req.body?.phone === "string") {
+    const safePhone = sanitizeSmsBody(req.body.phone, 40);
+    if (!safePhone) return res.status(400).json({ message: "Phone number cannot be empty." });
+    updates.phone = safePhone;
+  }
+  if (typeof req.body?.preview === "string") {
+    const safePreview = sanitizeSmsBody(req.body.preview, 480);
+    if (!safePreview) return res.status(400).json({ message: "Message text cannot be empty." });
+    updates.preview = safePreview;
+  }
+  if (typeof req.body?.status === "string") {
+    const normalized = req.body.status.trim().toLowerCase();
+    if (!ALLOWED_SMS_STATUSES.has(normalized)) {
+      return res.status(400).json({ message: "Invalid delivery status." });
+    }
+    updates.status = normalized;
+  }
+  if (req.body?.scheduledFor !== undefined) {
+    if (!req.body.scheduledFor) {
+      updates.scheduledFor = null;
+    } else {
+      const dt = new Date(String(req.body.scheduledFor));
+      if (Number.isNaN(dt.getTime())) {
+        return res.status(400).json({ message: "Invalid scheduled date and time." });
+      }
+      updates.scheduledFor = dt.toISOString();
+    }
+  }
+
+  if (!Object.keys(updates).length) {
+    return res.status(400).json({ message: "No valid fields provided to update." });
+  }
+
+  const updated = await prisma.smsDeliveryLog.update({ where: { id }, data: updates });
+  await logAudit(
+    "Updated SMS record",
+    `Delivery record for ${updated.recipientName || existing.recipientName || "recipient"} edited by ${req.adminUser.username}`
+  );
+  res.json(updated);
+}));
+
+app.delete("/api/sms/logs/:id", requirePermission("sms:broadcast"), asyncHandler(async (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const existing = await prisma.smsDeliveryLog.findUnique({ where: { id } });
+  if (!existing) return res.status(404).json({ message: "SMS delivery record not found." });
+
+  await prisma.smsDeliveryLog.delete({ where: { id } });
+  await logAudit(
+    "Deleted SMS record",
+    `Delivery record for ${existing.recipientName || "recipient"} deleted by ${req.adminUser.username}`
+  );
+  res.json({ ok: true, id });
+}));
+
 app.post("/api/voters", requirePermission("voters:manage"), asyncHandler(async (req, res) => {
   const { name, phone, status = "Verified" } = req.body;
   if (!name?.trim() || !phone?.trim()) return res.status(400).json({ message: "Name and phone are required." });

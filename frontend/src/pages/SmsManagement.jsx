@@ -16,6 +16,8 @@ import {
   CalendarClock,
   Save,
   CloudUpload,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import StatCard from "../components/StatCard";
 import { api } from "../lib/api";
@@ -29,6 +31,7 @@ import {
   EmptyState,
   Input,
   Label,
+  Modal,
   PageHeader,
   Select,
   Skeleton,
@@ -166,6 +169,141 @@ const SmsManagement = () => {
 
   // Activity tabs
   const [activityTab, setActivityTab] = useState("broadcasts");
+
+  // Edit / Delete sent SMS records
+  const [editingBroadcast, setEditingBroadcast] = useState(null);
+  const [broadcastForm, setBroadcastForm] = useState({
+    title: "",
+    message: "",
+    senderId: "",
+    scheduledFor: "",
+  });
+  const [savingBroadcast, setSavingBroadcast] = useState(false);
+
+  const [editingLog, setEditingLog] = useState(null);
+  const [logForm, setLogForm] = useState({
+    recipientName: "",
+    phone: "",
+    preview: "",
+    status: "sent",
+    scheduledFor: "",
+  });
+  const [savingLog, setSavingLog] = useState(false);
+
+  const toDateTimeLocal = (value) => {
+    if (!value) return "";
+    const dt = new Date(value);
+    if (Number.isNaN(dt.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  };
+
+  const openEditBroadcast = (item) => {
+    setEditingBroadcast(item);
+    setBroadcastForm({
+      title: item.title || "",
+      message: item.message || "",
+      senderId: item.senderId || senderId || "SecureVote",
+      scheduledFor: toDateTimeLocal(item.scheduledFor),
+    });
+  };
+
+  const handleSaveBroadcast = async (event) => {
+    event.preventDefault();
+    if (!editingBroadcast) return;
+    if (broadcastForm.message.trim().length < 5) {
+      toast.error("Message must be at least 5 characters.");
+      return;
+    }
+    try {
+      setSavingBroadcast(true);
+      const updated = await api.patch(`/sms/broadcasts/${editingBroadcast.id}`, {
+        title: broadcastForm.title.trim(),
+        message: broadcastForm.message.trim(),
+        senderId: broadcastForm.senderId.trim(),
+        scheduledFor: broadcastForm.scheduledFor || null,
+      });
+      setBroadcasts((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+      setEditingBroadcast(null);
+      toast.success("SMS broadcast updated.");
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSavingBroadcast(false);
+    }
+  };
+
+  const handleDeleteBroadcast = async (item) => {
+    const ok = await confirm({
+      title: "Delete SMS broadcast?",
+      message: `Remove "${item.title || "this broadcast"}" and its linked delivery logs from SecureVote? Messages already delivered by the carrier are not recalled.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/sms/broadcasts/${item.id}`);
+      setBroadcasts((prev) => prev.filter((b) => b.id !== item.id));
+      setDeliveryLogs((prev) => prev.filter((l) => l.broadcastId !== item.id));
+      toast.success("SMS broadcast deleted.");
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
+  const openEditLog = (log) => {
+    setEditingLog(log);
+    setLogForm({
+      recipientName: log.recipientName || "",
+      phone: log.phone || "",
+      preview: log.preview || "",
+      status: log.status || "sent",
+      scheduledFor: toDateTimeLocal(log.scheduledFor),
+    });
+  };
+
+  const handleSaveLog = async (event) => {
+    event.preventDefault();
+    if (!editingLog) return;
+    if (!logForm.preview.trim()) {
+      toast.error("Message text cannot be empty.");
+      return;
+    }
+    try {
+      setSavingLog(true);
+      const updated = await api.patch(`/sms/logs/${editingLog.id}`, {
+        recipientName: logForm.recipientName.trim(),
+        phone: logForm.phone.trim(),
+        preview: logForm.preview.trim(),
+        status: logForm.status,
+        scheduledFor: logForm.scheduledFor || null,
+      });
+      setDeliveryLogs((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      setEditingLog(null);
+      toast.success("SMS record updated.");
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSavingLog(false);
+    }
+  };
+
+  const handleDeleteLog = async (log) => {
+    const ok = await confirm({
+      title: "Delete SMS record?",
+      message: `Remove the SMS record for ${log.recipientName || log.phone || "this recipient"} from the delivery log? Messages already delivered by the carrier are not recalled.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/sms/logs/${log.id}`);
+      setDeliveryLogs((prev) => prev.filter((l) => l.id !== log.id));
+      toast.success("SMS record deleted.");
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
 
   const webhookUrl = useMemo(() => {
     if (typeof window === "undefined") return webhookPath;
@@ -970,6 +1108,26 @@ const SmsManagement = () => {
                         {item.notConfiguredCount > 0 && (
                           <Badge tone="warning">{item.notConfiguredCount} pending setup</Badge>
                         )}
+                        <div className="flex items-center gap-1 ml-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditBroadcast(item)}
+                            className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                            aria-label={`Edit ${item.title || "broadcast"}`}
+                            title="Edit record"
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBroadcast(item)}
+                            className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
+                            aria-label={`Delete ${item.title || "broadcast"}`}
+                            title="Delete record"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                     <p className="text-[13px] text-[var(--sv-text-secondary)] whitespace-pre-wrap">
@@ -999,7 +1157,8 @@ const SmsManagement = () => {
                     <th className="py-3 px-4">Type</th>
                     <th className="py-3 px-4">Message</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 sm:px-6">Time</th>
+                    <th className="py-3 px-4">Time</th>
+                    <th className="py-3 px-4 sm:px-6 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--sv-border)] text-[13px]">
@@ -1031,10 +1190,32 @@ const SmsManagement = () => {
                         <td className="py-3 px-4 whitespace-nowrap">
                           <Badge tone={meta.tone}>{meta.label}</Badge>
                         </td>
-                        <td className="py-3 px-4 sm:px-6 text-[12px] text-[var(--sv-text-muted)] whitespace-nowrap">
+                        <td className="py-3 px-4 text-[12px] text-[var(--sv-text-muted)] whitespace-nowrap">
                           {log.scheduledFor
                             ? `Sched. ${formatTimestamp(log.scheduledFor)}`
                             : formatTimestamp(log.createdAt)}
+                        </td>
+                        <td className="py-3 px-4 sm:px-6 whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditLog(log)}
+                              className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                              aria-label={`Edit SMS record for ${log.recipientName || log.phone}`}
+                              title="Edit record"
+                            >
+                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLog(log)}
+                              className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
+                              aria-label={`Delete SMS record for ${log.recipientName || log.phone}`}
+                              title="Delete record"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1045,6 +1226,168 @@ const SmsManagement = () => {
           )}
         </CardBody>
       </Card>
+
+      {/* Edit Broadcast Modal */}
+      <Modal
+        open={Boolean(editingBroadcast)}
+        onClose={() => setEditingBroadcast(null)}
+        title="Edit SMS Broadcast"
+        description="Updates the saved broadcast record in SecureVote. Already transmitted messages cannot be recalled from carriers."
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setEditingBroadcast(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="edit-sms-broadcast-form"
+              loading={savingBroadcast}
+              disabled={savingBroadcast}
+            >
+              Save changes
+            </Button>
+          </div>
+        }
+      >
+        <form id="edit-sms-broadcast-form" onSubmit={handleSaveBroadcast} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <Label htmlFor="edit-broadcast-title">Message label</Label>
+              <Input
+                id="edit-broadcast-title"
+                value={broadcastForm.title}
+                onChange={(e) => setBroadcastForm((prev) => ({ ...prev, title: e.target.value }))}
+                maxLength={100}
+                required
+              />
+            </div>
+            <div>
+              <Label htmlFor="edit-broadcast-sender">Sender ID</Label>
+              <Input
+                id="edit-broadcast-sender"
+                value={broadcastForm.senderId}
+                onChange={(e) => setBroadcastForm((prev) => ({ ...prev, senderId: e.target.value }))}
+                maxLength={11}
+              />
+            </div>
+          </div>
+
+          <div>
+            <Label htmlFor="edit-broadcast-schedule">Scheduled date &amp; time (optional)</Label>
+            <Input
+              id="edit-broadcast-schedule"
+              type="datetime-local"
+              value={broadcastForm.scheduledFor}
+              onChange={(e) =>
+                setBroadcastForm((prev) => ({ ...prev, scheduledFor: e.target.value }))
+              }
+            />
+          </div>
+
+          <div>
+            <Label htmlFor="edit-broadcast-message">Message</Label>
+            <Textarea
+              id="edit-broadcast-message"
+              rows={4}
+              value={broadcastForm.message}
+              onChange={(e) => setBroadcastForm((prev) => ({ ...prev, message: e.target.value }))}
+              maxLength={480}
+              required
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Delivery Log Modal */}
+      <Modal
+        open={Boolean(editingLog)}
+        onClose={() => setEditingLog(null)}
+        title="Edit SMS Record"
+        description="Updates this saved delivery log entry in SecureVote."
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="secondary" type="button" onClick={() => setEditingLog(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="edit-sms-log-form"
+              loading={savingLog}
+              disabled={savingLog}
+            >
+              Save changes
+            </Button>
+          </div>
+        }
+      >
+        <form id="edit-sms-log-form" onSubmit={handleSaveLog} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <Label htmlFor="edit-log-recipient">Recipient name</Label>
+              <Input
+                id="edit-log-recipient"
+                value={logForm.recipientName}
+                onChange={(e) =>
+                  setLogForm((prev) => ({ ...prev, recipientName: e.target.value }))
+                }
+                maxLength={120}
+              />
+            </div>
+            <div>
+              <Label htmlFor="edit-log-phone">Phone number</Label>
+              <Input
+                id="edit-log-phone"
+                value={logForm.phone}
+                onChange={(e) => setLogForm((prev) => ({ ...prev, phone: e.target.value }))}
+                maxLength={40}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <Label htmlFor="edit-log-status">Status</Label>
+              <Select
+                id="edit-log-status"
+                value={logForm.status}
+                onChange={(e) => setLogForm((prev) => ({ ...prev, status: e.target.value }))}
+              >
+                <option value="delivered">Delivered</option>
+                <option value="sent">Sent</option>
+                <option value="scheduled">Scheduled</option>
+                <option value="pending">Pending</option>
+                <option value="failed">Failed</option>
+                <option value="expired">Expired</option>
+                <option value="not_configured">Pending setup</option>
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="edit-log-schedule">Scheduled time (optional)</Label>
+              <Input
+                id="edit-log-schedule"
+                type="datetime-local"
+                value={logForm.scheduledFor}
+                onChange={(e) =>
+                  setLogForm((prev) => ({ ...prev, scheduledFor: e.target.value }))
+                }
+              />
+            </div>
+          </div>
+
+          <div>
+            <Label htmlFor="edit-log-preview">Message</Label>
+            <Textarea
+              id="edit-log-preview"
+              rows={3}
+              value={logForm.preview}
+              onChange={(e) => setLogForm((prev) => ({ ...prev, preview: e.target.value }))}
+              maxLength={480}
+              required
+            />
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };
