@@ -243,8 +243,8 @@ const RoleFormModal = ({
       description={
         isEditing
           ? isSystem
-            ? "Built-in roles keep their name; you can update description and color."
-            : "Update this role's display name, summary, and accent color."
+            ? "The Super Admin system role keeps its name; you can update its description and color."
+            : "Update this custom role's display name, summary, and accent color."
           : "Define the role details and allocate exact module permissions right away."
       }
       footer={
@@ -279,7 +279,7 @@ const RoleFormModal = ({
             />
             {isSystem && (
               <p className="text-[12px] text-[var(--sv-text-muted)] mt-1">
-                Built-in role names are locked to preserve system integrity.
+                The Super Admin system role name is locked to preserve full system access.
               </p>
             )}
             <FieldError>{error}</FieldError>

@@ -20,34 +20,69 @@ export const invalidateRolesCache = () => {
 
 export const ensureSystemRoles = async (prisma) => {
   if (seedChecked) return;
-  for (const def of SYSTEM_ROLE_DEFINITIONS) {
-    const existing = await prisma.role.findUnique({ where: { name: def.name } });
-    if (!existing) {
+  const allExisting = await prisma.role.findMany();
+  const superAdmin = allExisting.find((r) => r.name === ROLES.SUPER_ADMIN);
+  const superDef = SYSTEM_ROLE_DEFINITIONS.find((d) => d.name === ROLES.SUPER_ADMIN);
+
+  if (!superAdmin) {
+    await prisma.role.create({
+      data: {
+        name: ROLES.SUPER_ADMIN,
+        description:
+          superDef?.description ||
+          "Unrestricted access across every module, user account, role, and system setting.",
+        color: superDef?.color || "violet",
+        isSystem: true,
+        isLocked: true,
+        permissions: [...ALL_PERMISSION_KEYS],
+      },
+    });
+  } else {
+    // Always guarantee Super Admin retains the full permission catalog as the sole system role.
+    const current = sanitizePermissionList(superAdmin.permissions);
+    if (current.length !== ALL_PERMISSION_KEYS.length || !superAdmin.isLocked || !superAdmin.isSystem) {
+      await prisma.role.update({
+        where: { id: superAdmin.id },
+        data: {
+          isSystem: true,
+          isLocked: true,
+          permissions: [...ALL_PERMISSION_KEYS],
+        },
+      });
+    }
+  }
+
+  const nonSuperRoles = allExisting.filter((r) => r.name !== ROLES.SUPER_ADMIN);
+  if (nonSuperRoles.length === 0) {
+    // Fresh database: seed starter Admin and Viewer roles as editable custom roles.
+    for (const def of SYSTEM_ROLE_DEFINITIONS) {
+      if (def.name === ROLES.SUPER_ADMIN) continue;
       await prisma.role.create({
         data: {
           name: def.name,
           description: def.description,
           color: def.color,
-          isSystem: def.isSystem,
-          isLocked: def.isLocked,
+          isSystem: false,
+          isLocked: false,
           permissions: def.permissions,
         },
       });
-    } else if (def.name === ROLES.SUPER_ADMIN) {
-      // Always guarantee Super Admin retains the full permission catalog.
-      const current = sanitizePermissionList(existing.permissions);
-      if (current.length !== ALL_PERMISSION_KEYS.length || !existing.isLocked || !existing.isSystem) {
+    }
+  } else {
+    // Migrate any previously seeded non-Super Admin roles so all other roles are custom.
+    for (const role of nonSuperRoles) {
+      if (role.isSystem || role.isLocked) {
         await prisma.role.update({
-          where: { id: existing.id },
+          where: { id: role.id },
           data: {
-            isSystem: true,
-            isLocked: true,
-            permissions: [...ALL_PERMISSION_KEYS],
+            isSystem: false,
+            isLocked: false,
           },
         });
       }
     }
   }
+
   seedChecked = true;
   invalidateRolesCache();
 };
@@ -58,23 +93,21 @@ export const listRoles = async (prisma) => {
     return rolesCache;
   }
   const rows = await prisma.role.findMany({ orderBy: { createdAt: "asc" } });
-  const normalized = rows.map((role) => ({
-    ...role,
-    permissions:
-      role.name === ROLES.SUPER_ADMIN
+  const normalized = rows.map((role) => {
+    const isSuper = role.name === ROLES.SUPER_ADMIN;
+    return {
+      ...role,
+      isSystem: isSuper,
+      isLocked: isSuper,
+      permissions: isSuper
         ? [...ALL_PERMISSION_KEYS]
         : sanitizePermissionList(role.permissions),
-  }));
-  // Keep system roles ordered cleanly at the top.
-  const priority = new Map([
-    [ROLES.SUPER_ADMIN, 0],
-    [ROLES.ADMIN, 1],
-    [ROLES.VIEWER, 2],
-  ]);
+    };
+  });
+  // Keep Super Admin at the top, followed by custom roles sorted alphabetically.
   normalized.sort((a, b) => {
-    const pa = priority.has(a.name) ? priority.get(a.name) : 10;
-    const pb = priority.has(b.name) ? priority.get(b.name) : 10;
-    if (pa !== pb) return pa - pb;
+    if (a.name === ROLES.SUPER_ADMIN && b.name !== ROLES.SUPER_ADMIN) return -1;
+    if (b.name === ROLES.SUPER_ADMIN && a.name !== ROLES.SUPER_ADMIN) return 1;
     return String(a.name).localeCompare(String(b.name));
   });
   rolesCache = normalized;
@@ -96,7 +129,7 @@ export const resolveRoleRecord = async (prisma, roleName) => {
 export const getAdminEffectiveAccess = async (prisma, dbAdmin, providedRolesMap = null) => {
   const rolesMap = providedRolesMap || (await getRolesMap(prisma));
   const rawRoleName = normalizeRole(dbAdmin?.role);
-  const roleDoc = rolesMap.get(rawRoleName) || rolesMap.get(ROLES.VIEWER);
+  const roleDoc = rolesMap.get(rawRoleName) || rolesMap.get(ROLES.VIEWER) || null;
   const roleName = roleDoc?.name || rawRoleName;
   const isSuperAdmin = roleName === ROLES.SUPER_ADMIN;
   const rolePermissions = isSuperAdmin
@@ -119,7 +152,7 @@ export const getAdminEffectiveAccess = async (prisma, dbAdmin, providedRolesMap 
     roleName,
     roleId: roleDoc?.id || null,
     roleColor: roleDoc?.color || "indigo",
-    isSystemRole: Boolean(roleDoc?.isSystem),
+    isSystemRole: isSuperAdmin,
     isSuperAdmin,
     rolePermissions,
     customPermissions,

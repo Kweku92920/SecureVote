@@ -897,8 +897,8 @@ app.patch(
 
     const nextName =
       typeof req.body?.name === "string" && req.body.name.trim() ? req.body.name.trim() : existing.name;
-    if (existing.isSystem && nextName !== existing.name) {
-      return res.status(400).json({ message: "Built-in system roles cannot be renamed." });
+    if ((existing.isSystem || existing.isLocked || existing.name === ROLES.SUPER_ADMIN) && nextName !== existing.name) {
+      return res.status(400).json({ message: "The Super Admin system role cannot be renamed." });
     }
     if (!nextName || nextName.length < 2 || nextName.length > 48) {
       return res.status(400).json({ message: "Role name must be between 2 and 48 characters." });
@@ -971,8 +971,8 @@ app.delete(
   asyncHandler(async (req, res) => {
     const existing = await prisma.role.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ message: "Role not found." });
-    if (existing.isSystem || existing.isLocked) {
-      return res.status(400).json({ message: "Built-in system roles cannot be deleted." });
+    if (existing.isSystem || existing.isLocked || existing.name === ROLES.SUPER_ADMIN) {
+      return res.status(400).json({ message: "The Super Admin system role cannot be deleted." });
     }
     const assignedCount = await prisma.admin.count({ where: { role: existing.name } });
     if (assignedCount > 0) {
