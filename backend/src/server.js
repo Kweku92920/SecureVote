@@ -2365,11 +2365,29 @@ app.post("/api/voters/bulk-update", requirePermission("voters:approve"), asyncHa
 }));
 
 app.post("/api/voters/bulk-delete", requirePermission("voters:delete"), asyncHandler(async (req, res) => {
-  const ids = Array.isArray(req.body.ids) ? req.body.ids.filter(Boolean) : [];
+  const ids = Array.isArray(req.body?.ids)
+    ? Array.from(
+        new Set(
+          req.body.ids
+            .map((id) => (typeof id === "string" ? id.trim() : ""))
+            .filter(Boolean)
+        )
+      )
+    : [];
   if (!ids.length) return res.status(400).json({ message: "Select at least one voter to delete." });
 
   const result = await prisma.voter.deleteMany({ where: { id: { in: ids } } });
   await logAudit("Deleted voters", `${result.count} voter records deleted by ${req.adminUser.username}`);
+  res.json({ deleted: result.count });
+}));
+
+app.post("/api/voters/delete-all", requirePermission("voters:delete"), asyncHandler(async (req, res) => {
+  if (req.body?.confirm !== true) {
+    return res.status(400).json({ message: "Confirmation is required to delete all voters." });
+  }
+
+  const result = await prisma.voter.deleteMany({ where: {} });
+  await logAudit("Deleted all voters", `${result.count} voter records deleted by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
 

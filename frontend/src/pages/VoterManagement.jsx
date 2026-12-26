@@ -51,6 +51,8 @@ const VoterManagement = ({ user }) => {
   const [isBulkEditOpen, setIsBulkEditOpen] = useState(false);
   const [bulkStatus, setBulkStatus] = useState("Verified");
   const [isBulkUpdating, setIsBulkUpdating] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [isDeletingAll, setIsDeletingAll] = useState(false);
   const [isImportCsvOpen, setIsImportCsvOpen] = useState(false);
   const [voters, setVoters] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -256,6 +258,10 @@ const VoterManagement = ({ user }) => {
     });
   };
 
+  const selectAllMatching = () => {
+    setSelectedVoters(processedVoters.map((voter) => voter.id));
+  };
+
   const handleBulkEditOpen = () => {
     if (selectedVoters.length === 1) {
       const target = voters.find((v) => v.id === selectedVoters[0]);
@@ -293,23 +299,53 @@ const VoterManagement = ({ user }) => {
   };
 
   const handleBulkDelete = async () => {
-    const count = selectedVoters.length;
+    const toDelete = [...selectedVoters];
+    const count = toDelete.length;
     if (!count) return;
     const shouldDelete = await confirm({
       title: "Delete selected voters?",
-      message: `This will permanently delete ${count} selected voter record${count === 1 ? "" : "s"}.`,
+      message: `This will permanently delete ${count} selected voter record${count === 1 ? "" : "s"} and their access codes.`,
       confirmText: "Delete selected",
       cancelText: "Keep voters",
     });
     if (!shouldDelete) return;
 
     try {
-      const result = await api.post("/voters/bulk-delete", { ids: selectedVoters });
-      setVoters((prev) => prev.filter((voter) => !selectedVoters.includes(voter.id)));
+      setIsBulkDeleting(true);
+      const result = await api.post("/voters/bulk-delete", { ids: toDelete });
+      const deleteSet = new Set(toDelete);
+      setVoters((prev) => prev.filter((voter) => !deleteSet.has(voter.id)));
       setSelectedVoters([]);
-      toast.success(`${result.deleted} voter records deleted.`);
+      toast.success(`${result.deleted} voter record${result.deleted === 1 ? "" : "s"} deleted.`);
     } catch (error) {
       toast.error(error.message);
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
+
+  const handleDeleteAllVoters = async () => {
+    const total = voters.length;
+    if (!total) return;
+    const shouldDelete = await confirm({
+      title: "Delete all voters?",
+      message: `This will permanently delete all ${total} voter record${total === 1 ? "" : "s"}, their access codes, and associated ballots. This action cannot be undone.`,
+      confirmText: "Delete all voters",
+      cancelText: "Keep voters",
+    });
+    if (!shouldDelete) return;
+
+    try {
+      setIsDeletingAll(true);
+      const result = await api.post("/voters/delete-all", { confirm: true });
+      setVoters([]);
+      setSelectedVoters([]);
+      setPage(1);
+      toast.success(`All ${result.deleted} voter record${result.deleted === 1 ? "" : "s"} deleted.`);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setIsDeletingAll(false);
     }
   };
 
@@ -437,15 +473,34 @@ const VoterManagement = ({ user }) => {
 
       {selectedVoters.length > 0 && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-2.5 bg-[var(--sv-accent-soft)] border border-[var(--sv-accent-border)] rounded-[var(--sv-radius-md)]">
-          <p className="text-[13px] font-medium text-[var(--sv-text)] tabular-nums">
-            {selectedVoters.length} {t("selectedVoters")}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+            <p className="font-medium text-[var(--sv-text)] tabular-nums">
+              {selectedVoters.length} {t("selectedVoters")}
+            </p>
+            {processedVoters.length > selectedVoters.length && (
+              <button
+                type="button"
+                onClick={selectAllMatching}
+                className="font-semibold text-[var(--sv-accent)] hover:underline cursor-pointer tabular-nums"
+              >
+                Select all {processedVoters.length}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedVoters([])}
+              className="font-medium text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             {canVerifySms && (
               <Button
                 variant="secondary"
                 size="sm"
                 loading={bulkSendingSms}
+                disabled={isBulkDeleting || isDeletingAll}
                 onClick={() => handleBulkSendSms("selected")}
               >
                 <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
@@ -453,16 +508,40 @@ const VoterManagement = ({ user }) => {
               </Button>
             )}
             {canApprove && (
-              <Button variant="secondary" size="sm" onClick={handleBulkEditOpen}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={isBulkDeleting || isDeletingAll}
+                onClick={handleBulkEditOpen}
+              >
                 <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                 Edit selected
               </Button>
             )}
             {canDelete && (
-              <Button variant="danger" size="sm" onClick={handleBulkDelete}>
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                {t("deleteSelected")}
-              </Button>
+              <>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  loading={isBulkDeleting}
+                  disabled={isDeletingAll}
+                  onClick={handleBulkDelete}
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t("deleteSelected")}
+                </Button>
+                <Button
+                  variant="dangerGhost"
+                  size="sm"
+                  className="border border-[var(--sv-danger-border)]"
+                  loading={isDeletingAll}
+                  disabled={isBulkDeleting}
+                  onClick={handleDeleteAllVoters}
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Delete all voters ({voters.length})
+                </Button>
+              </>
             )}
           </div>
         </div>
