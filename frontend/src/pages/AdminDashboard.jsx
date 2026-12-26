@@ -9,7 +9,7 @@ import {
   Vote,
   TrendingUp,
   Crown,
-  Zap,
+  CalendarCheck,
   Tv,
   Megaphone,
 } from "lucide-react";
@@ -161,8 +161,8 @@ const AdminDashboard = ({ user }) => {
             label="Total votes cast"
             value={<AnimatedNumber value={stats.totalVotes ?? 0} />}
             tone="success"
-            icon={Zap}
-            hint="Across all positions"
+            icon={Vote}
+            hint="1 ballot counted per voter"
           />
           <StatCard
             label="Voter turnout"
@@ -175,7 +175,7 @@ const AdminDashboard = ({ user }) => {
             label="Active elections"
             value={stats.activeElections ?? 0}
             tone={(stats.fraudAlerts ?? 0) > 0 ? "warning" : "violet"}
-            icon={Vote}
+            icon={CalendarCheck}
             hint={
               (stats.fraudAlerts ?? 0) > 0
                 ? `${stats.fraudAlerts} duplicate alerts`

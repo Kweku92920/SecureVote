@@ -160,10 +160,17 @@ const logAudit = async (event, details) => {
 };
 
 const getElectionVoteCounts = async () => {
-  const votes = await cached("elections:vote-counts", () =>
-    prisma.vote.groupBy({ by: ["electionId"], _count: { _all: true } })
-  );
-  return new Map(votes.map((vote) => [vote.electionId, vote._count._all]));
+  const entries = await cached("elections:vote-counts", async () => {
+    const rows = await prisma.vote.findMany({ select: { electionId: true, voterId: true } });
+    const byElection = new Map();
+    for (const row of rows) {
+      if (!row.electionId || !row.voterId) continue;
+      if (!byElection.has(row.electionId)) byElection.set(row.electionId, new Set());
+      byElection.get(row.electionId).add(row.voterId);
+    }
+    return Array.from(byElection.entries(), ([electionId, set]) => [electionId, set.size]);
+  });
+  return new Map(entries);
 };
 
 const getPagination = (req, { defaultLimit = 25, maxLimit = 100 } = {}) => {
@@ -681,7 +688,7 @@ app.all("/api/webhooks/arkesel", asyncHandler(async (req, res) => {
 }));
 
 app.get("/api/dashboard", requirePermission("dashboard:view"), asyncHandler(async (_req, res) => {
-  const [rawElections, totalVotes, allVoters, voteVoterRows, alerts, positionsCount] = await Promise.all([
+  const [rawElections, totalSelections, allVoters, voteVoterRows, alerts, positionsCount] = await Promise.all([
     prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.vote.count(),
     prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
@@ -707,7 +714,8 @@ app.get("/api/dashboard", requirePermission("dashboard:view"), asyncHandler(asyn
   res.json({
     stats: {
       activeElections: elections.filter((election) => election.status === "active").length,
-      totalVotes,
+      totalVotes: votersWhoVoted,
+      totalSelections,
       registeredVoters,
       verifiedVoters,
       votersWhoVoted,
@@ -1914,10 +1922,10 @@ app.get("/api/results", requirePermission("results:view"), asyncHandler(async (r
       ...candidate,
       votes: perCandidate.get(candidate.id) || 0,
     }));
-    const votesCast = rawCandidates.reduce((sum, candidate) => sum + candidate.votes, 0);
+    const totalCandidateVotes = rawCandidates.reduce((sum, candidate) => sum + candidate.votes, 0);
     const candidates = rawCandidates.map((candidate) => ({
       ...candidate,
-      sharePct: votesCast > 0 ? Number(((candidate.votes / votesCast) * 100).toFixed(1)) : 0,
+      sharePct: totalCandidateVotes > 0 ? Number(((candidate.votes / totalCandidateVotes) * 100).toFixed(1)) : 0,
     }));
     const votersVoted = votersByElection.get(election.id)?.size || 0;
     const denominator = totalRegisteredVoters || totalVoters;
@@ -1927,7 +1935,8 @@ app.get("/api/results", requirePermission("results:view"), asyncHandler(async (r
       totalRegisteredVoters,
       totalVoters,
       votersVoted,
-      votesCast,
+      votesCast: votersVoted,
+      totalCandidateVotes,
       turnoutPct: denominator ? Number(((votersVoted / denominator) * 100).toFixed(1)) : 0,
       candidates,
       ...(voterId ? { hasVoted: votedElectionIds.has(election.id) } : {}),
