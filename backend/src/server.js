@@ -160,10 +160,30 @@ const logAudit = async (event, details) => {
 };
 
 const getElectionVoteCounts = async () => {
-  const votes = await cached("elections:vote-counts", () =>
-    prisma.vote.groupBy({ by: ["electionId"], _count: { _all: true } })
-  );
-  return new Map(votes.map((vote) => [vote.electionId, vote._count._all]));
+  const entries = await cached("elections:vote-counts", async () => {
+    const rows = await prisma.vote.findMany({
+      select: { electionId: true, voterId: true },
+    });
+    const byElection = new Map();
+    for (const row of rows) {
+      if (!row.electionId || !row.voterId) continue;
+      if (!byElection.has(row.electionId)) byElection.set(row.electionId, new Set());
+      byElection.get(row.electionId).add(row.voterId);
+    }
+    return Array.from(byElection.entries(), ([electionId, voterSet]) => [
+      electionId,
+      voterSet.size,
+    ]);
+  });
+  return new Map(entries);
+};
+
+const countDistinctElectionVoters = async (electionId) => {
+  const rows = await prisma.vote.findMany({
+    where: { electionId },
+    select: { voterId: true },
+  });
+  return new Set(rows.map((row) => row.voterId).filter(Boolean)).size;
 };
 
 const getPagination = (req, { defaultLimit = 25, maxLimit = 100 } = {}) => {
@@ -681,9 +701,8 @@ app.all("/api/webhooks/arkesel", asyncHandler(async (req, res) => {
 }));
 
 app.get("/api/dashboard", requirePermission("dashboard:view"), asyncHandler(async (_req, res) => {
-  const [rawElections, totalVotes, allVoters, voteVoterRows, alerts, positionsCount] = await Promise.all([
+  const [rawElections, allVoters, voteVoterRows, alerts, positionsCount] = await Promise.all([
     prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.vote.count(),
     prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
     prisma.vote.findMany({ select: { voterId: true } }),
     prisma.auditLog.count({ where: { event: { contains: "Duplicate" } } }),
@@ -707,7 +726,7 @@ app.get("/api/dashboard", requirePermission("dashboard:view"), asyncHandler(asyn
   res.json({
     stats: {
       activeElections: elections.filter((election) => election.status === "active").length,
-      totalVotes,
+      totalVotes: votersWhoVoted,
       registeredVoters,
       verifiedVoters,
       votersWhoVoted,
@@ -900,7 +919,7 @@ app.patch("/api/elections/:id/candidates", requirePermission("candidates:manage"
   await invalidateCandidateCaches();
   const hydrated = (await hydrateElectionsWithCandidates(prisma, [election]))[0];
   await logAudit("Updated candidates", `${election.title}`);
-  const voteCount = await prisma.vote.count({ where: { electionId: election.id } });
+  const voteCount = await countDistinctElectionVoters(election.id);
   res.json(toElectionSummary(hydrated, voteCount));
 }));
 
@@ -911,7 +930,7 @@ app.get("/api/positions", requirePermission("elections:manage"), asyncHandler(as
 
   await syncPositionsFromCandidates(prisma, electionId);
 
-  const [positions, elections, candidates, voteGroups] = await Promise.all([
+  const [positions, elections, candidates, voteRows] = await Promise.all([
     prisma.position.findMany({
       where: electionId ? { electionId } : undefined,
       orderBy: [{ electionId: "asc" }, { order: "asc" }, { createdAt: "asc" }],
@@ -924,16 +943,22 @@ app.get("/api/positions", requirePermission("elections:manage"), asyncHandler(as
       where: electionId ? { electionId } : undefined,
       orderBy: [{ createdAt: "asc" }],
     }),
-    prisma.vote.groupBy({
-      by: ["electionId", "position"],
+    prisma.vote.findMany({
       where: electionId ? { electionId } : undefined,
-      _count: { _all: true },
+      select: { electionId: true, position: true, voterId: true },
     }),
   ]);
 
   const electionById = new Map(elections.map((e) => [e.id, e]));
+  const votersByKey = new Map();
+  for (const row of voteRows) {
+    if (!row.voterId) continue;
+    const key = `${row.electionId}::${String(row.position || "").trim().toLowerCase()}`;
+    if (!votersByKey.has(key)) votersByKey.set(key, new Set());
+    votersByKey.get(key).add(row.voterId);
+  }
   const votesByKey = new Map(
-    voteGroups.map((row) => [`${row.electionId}::${String(row.position || "").trim().toLowerCase()}`, row._count._all])
+    Array.from(votersByKey.entries(), ([key, set]) => [key, set.size])
   );
 
   const payload = positions.map((pos) => {
@@ -1259,7 +1284,7 @@ app.patch("/api/elections/:id/status", requirePermission("elections:manage"), as
   await cacheDelByPrefix("positions:");
   await cacheDelByPrefix("elections:");
   await logAudit("Updated election", `${election.title} changed to ${status}`);
-  const voteCount = await prisma.vote.count({ where: { electionId: election.id } });
+  const voteCount = await countDistinctElectionVoters(election.id);
   res.json(toElectionSummary(election, voteCount));
 }));
 
@@ -1293,7 +1318,7 @@ app.patch("/api/elections/:id", requirePermission("elections:manage"), asyncHand
   await invalidateCandidateCaches();
   const hydrated = (await hydrateElectionsWithCandidates(prisma, [updated]))[0];
   await logAudit("Updated election", `election - ${updated.title}`);
-  const voteCount = await prisma.vote.count({ where: { electionId: updated.id } });
+  const voteCount = await countDistinctElectionVoters(updated.id);
   res.json(toElectionSummary(hydrated, voteCount));
 }));
 
@@ -1914,10 +1939,11 @@ app.get("/api/results", requirePermission("results:view"), asyncHandler(async (r
       ...candidate,
       votes: perCandidate.get(candidate.id) || 0,
     }));
-    const votesCast = rawCandidates.reduce((sum, candidate) => sum + candidate.votes, 0);
+    const totalCandidateVotes = rawCandidates.reduce((sum, candidate) => sum + candidate.votes, 0);
     const candidates = rawCandidates.map((candidate) => ({
       ...candidate,
-      sharePct: votesCast > 0 ? Number(((candidate.votes / votesCast) * 100).toFixed(1)) : 0,
+      sharePct:
+        totalCandidateVotes > 0 ? Number(((candidate.votes / totalCandidateVotes) * 100).toFixed(1)) : 0,
     }));
     const votersVoted = votersByElection.get(election.id)?.size || 0;
     const denominator = totalRegisteredVoters || totalVoters;
@@ -1927,7 +1953,9 @@ app.get("/api/results", requirePermission("results:view"), asyncHandler(async (r
       totalRegisteredVoters,
       totalVoters,
       votersVoted,
-      votesCast,
+      electionBallotsCast: votersVoted,
+      positionVotesCast: totalCandidateVotes,
+      votesCast: votersVoted,
       turnoutPct: denominator ? Number(((votersVoted / denominator) * 100).toFixed(1)) : 0,
       candidates,
       ...(voterId ? { hasVoted: votedElectionIds.has(election.id) } : {}),

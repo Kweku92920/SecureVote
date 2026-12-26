@@ -44,8 +44,16 @@ const rankAndCompute = (race, prevRanks = new Map(), prevVotes = new Map()) => {
     };
   });
 
-  const totalVoters = Math.max(race.totalVoters || 0, totalVotes);
-  const turnoutPct = totalVoters > 0 ? Number(((totalVotes / totalVoters) * 100).toFixed(1)) : 0;
+  const ballotsCast =
+    typeof race.electionBallotsCast === "number"
+      ? race.electionBallotsCast
+      : typeof race.votersVoted === "number"
+        ? race.votersVoted
+        : typeof race.votesCast === "number"
+          ? race.votesCast
+          : totalVotes;
+  const totalVoters = Math.max(race.totalRegisteredVoters || race.totalVoters || 0, ballotsCast);
+  const turnoutPct = totalVoters > 0 ? Number(((ballotsCast / totalVoters) * 100).toFixed(1)) : 0;
 
   // Lead status summary for lower-third broadcast bar
   let leadSummary;
@@ -79,7 +87,7 @@ const rankAndCompute = (race, prevRanks = new Map(), prevVotes = new Map()) => {
     leadSummary = {
       status: "leading",
       headline: `${rankings[0]?.name || "Candidate"} leads`,
-      detail: `${totalVotes.toLocaleString()} total votes cast`,
+      detail: `${ballotsCast.toLocaleString()} unique vote${ballotsCast === 1 ? "" : "s"} cast`,
       marginVotes: totalVotes,
       marginPct: 100,
     };
@@ -87,9 +95,10 @@ const rankAndCompute = (race, prevRanks = new Map(), prevVotes = new Map()) => {
 
   return {
     ...race,
-    votesCast: totalVotes,
+    votesCast: ballotsCast,
+    positionVotesCast: totalVotes,
     totalVoters,
-    remainingVotes: Math.max(totalVoters - totalVotes, 0),
+    remainingVotes: Math.max(totalVoters - ballotsCast, 0),
     turnoutPct,
     rankings,
     leadSummary,
@@ -116,7 +125,11 @@ const filterOpenRaces = (apiRaces, prevRanksByRace, prevCandidateVotesByRace) =>
           electionTitle: r.electionTitle || r.title,
           title: r.title,
           status: r.status,
+          totalRegisteredVoters: r.totalRegisteredVoters,
           totalVoters: r.totalVoters || 0,
+          votersVoted: r.votersVoted,
+          electionBallotsCast: r.electionBallotsCast,
+          votesCast: r.votesCast,
           rankings: stableList,
         },
         prevRanksByRace.get(r.positionId) || new Map(),

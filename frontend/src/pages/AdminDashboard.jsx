@@ -162,7 +162,7 @@ const AdminDashboard = ({ user }) => {
             value={<AnimatedNumber value={stats.totalVotes ?? 0} />}
             tone="success"
             icon={Vote}
-            hint="Across all positions"
+            hint="1 ballot counted per voter"
           />
           <StatCard
             label="Voter turnout"
