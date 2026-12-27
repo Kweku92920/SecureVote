@@ -17,6 +17,7 @@ import Settings from "./pages/Settings";
 import RolesPermissions from "./pages/RolesPermissions";
 import SmsManagement from "./pages/SmsManagement";
 import VoterCardsRoute from "./pages/VoterCardsRoute";
+import DeviceEnrollPage from "./pages/DeviceEnrollPage";
 import AdminLayout from "./layouts/AdminLayout";
 import { ConfirmProvider } from "./context/ConfirmContext";
 import { LanguageProvider } from "./context/LanguageContext";
@@ -171,6 +172,8 @@ const AppRoutes = () => {
         {/* Voter login routes (separate from Admin) */}
         <Route path="/login" element={<VoterLoginPage onLogin={setUser} />} />
         <Route path="/login/voter" element={<VoterLoginPage onLogin={setUser} />} />
+        {/* Public one-time device enrollment route */}
+        <Route path="/device-enroll" element={<DeviceEnrollPage />} />
         {/* Admin login route (separate from Voter) */}
         <Route
           path="/login/admin"

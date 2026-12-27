@@ -97,7 +97,10 @@ const VoterDashboard = ({ user, onLogout }) => {
       setIpBlocked(false);
       setPositions(await api.get(`/positions/active?voterId=${encodeURIComponent(voterId)}`));
     } catch (error) {
-      if (error?.status === 403 && error?.data?.code === "IP_RESTRICTED") {
+      if (
+        error?.status === 403 &&
+        (error?.data?.code === "IP_RESTRICTED" || error?.data?.code === "DEVICE_RESTRICTED")
+      ) {
         setIpBlocked(true);
       }
       setLoadError(error.message);

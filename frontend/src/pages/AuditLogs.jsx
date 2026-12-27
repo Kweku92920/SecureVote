@@ -7,7 +7,7 @@ import { Button, Card, EmptyState, Input, PageHeader, Skeleton } from "../compon
 const tabs = [
   { id: "login", label: "Login history" },
   { id: "activity", label: "Activity logs" },
-  { id: "security", label: "Security & IP blocks" },
+  { id: "security", label: "Security & access" },
 ];
 const pageSize = 20;
 

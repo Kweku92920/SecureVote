@@ -8,6 +8,7 @@ import { useConfirm } from "../context/ConfirmContext";
 import { useTheme } from "../context/ThemeContext";
 import AddAdminModal from "../components/AddAdminModal";
 import IpRestrictionPanel from "../components/IpRestrictionPanel";
+import DeviceRestrictionPanel from "../components/DeviceRestrictionPanel";
 import { Badge, Button, Card, PageHeader, Skeleton, getAccentPalette } from "../components/ui";
 
 const ToggleRow = ({ id, label, description, checked, onToggle }) => (
@@ -49,6 +50,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
     language: "English",
     auditLogging: true,
     ipRestriction: false,
+    deviceRestriction: false,
     allowedIps: [],
     voteConfirmation: true,
   });
@@ -57,7 +59,15 @@ const SettingsContent = ({ user, onRefreshUser }) => {
     trustProxyMode: "",
     ipRestrictionWarning: null,
   });
+  const [deviceMeta, setDeviceMeta] = useState({
+    activeDeviceCount: 0,
+    deviceRestrictionWarning: null,
+  });
+  const [devices, setDevices] = useState([]);
+  const [loadingDevices, setLoadingDevices] = useState(false);
+  const [currentDeviceRegistered, setCurrentDeviceRegistered] = useState(false);
   const [savingIpSettings, setSavingIpSettings] = useState(false);
+  const [savingDeviceSettings, setSavingDeviceSettings] = useState(false);
   const confirm = useConfirm();
   const { setTheme } = useTheme();
 
@@ -99,6 +109,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
         language: settings.language || "English",
         auditLogging: settings.auditLogging !== false,
         ipRestriction: Boolean(settings.ipRestriction),
+        deviceRestriction: Boolean(settings.deviceRestriction),
         allowedIps: Array.isArray(settings.allowedIps) ? settings.allowedIps : [],
         voteConfirmation: settings.voteConfirmation !== false,
       });
@@ -107,9 +118,31 @@ const SettingsContent = ({ user, onRefreshUser }) => {
         trustProxyMode: settings.trustProxyMode || "",
         ipRestrictionWarning: settings.ipRestrictionWarning || null,
       });
+      setDeviceMeta({
+        activeDeviceCount: Number(settings.activeDeviceCount || 0),
+        deviceRestrictionWarning: settings.deviceRestrictionWarning || null,
+      });
     },
     [setTheme]
   );
+
+  const fetchDevices = useCallback(async () => {
+    if (!canViewSettings) return;
+    setLoadingDevices(true);
+    try {
+      const data = await api.get("/devices");
+      setDevices(Array.isArray(data?.items) ? data.items : []);
+      setCurrentDeviceRegistered(Boolean(data?.currentDeviceRegistered));
+      setDeviceMeta((prev) => ({
+        ...prev,
+        activeDeviceCount: Number(data?.activeCount || 0),
+      }));
+    } catch {
+      // Quiet fallback if unavailable
+    } finally {
+      setLoadingDevices(false);
+    }
+  }, [canViewSettings]);
 
   useEffect(() => {
     if (!canViewSettings) return;
@@ -117,7 +150,8 @@ const SettingsContent = ({ user, onRefreshUser }) => {
       .get("/settings")
       .then((settings) => applyServerSettings(settings))
       .catch((error) => toast.error(error.message));
-  }, [applyServerSettings, canViewSettings]);
+    fetchDevices();
+  }, [applyServerSettings, canViewSettings, fetchDevices]);
 
   const savePreferences = async (nextPreferences, successMessage = "Settings saved.") => {
     const previous = preferences;
@@ -129,6 +163,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
         language: nextPreferences.language,
         auditLogging: nextPreferences.auditLogging,
         ipRestriction: nextPreferences.ipRestriction,
+        deviceRestriction: nextPreferences.deviceRestriction,
         voteConfirmation: nextPreferences.voteConfirmation,
       });
       applyServerSettings(saved);
@@ -183,6 +218,116 @@ const SettingsContent = ({ user, onRefreshUser }) => {
       return { ok: false, error: error.message };
     } finally {
       setSavingIpSettings(false);
+    }
+  };
+
+  const refreshSettingsOnly = async () => {
+    try {
+      const settings = await api.get("/settings");
+      applyServerSettings(settings);
+    } catch {
+      // Ignore quiet refresh errors
+    }
+  };
+
+  const handleToggleDeviceRestriction = async () => {
+    if (!canManageSettings || savingDeviceSettings) return;
+    const nextEnabled = !preferences.deviceRestriction;
+    setSavingDeviceSettings(true);
+    try {
+      const saved = await api.put("/settings", { deviceRestriction: nextEnabled });
+      applyServerSettings(saved);
+      if (nextEnabled && saved?.deviceRestrictionWarning) {
+        toast.warning("Device restriction enabled, but no active devices are registered yet.");
+      } else {
+        toast.success(
+          nextEnabled ? "Device restriction enabled." : "Device restriction disabled."
+        );
+      }
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSavingDeviceSettings(false);
+    }
+  };
+
+  const handleRegisterCurrentDevice = async (payload) => {
+    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    setSavingDeviceSettings(true);
+    try {
+      const res = await api.post("/devices/register-current", payload);
+      toast.success(`Registered "${res.device?.name || payload.name}" as an authorized device.`);
+      await Promise.all([fetchDevices(), refreshSettingsOnly()]);
+      return { ok: true, device: res.device };
+    } catch (error) {
+      toast.error(error.message);
+      return { ok: false, error: error.message };
+    } finally {
+      setSavingDeviceSettings(false);
+    }
+  };
+
+  const handleCreateDevice = async (payload) => {
+    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    setSavingDeviceSettings(true);
+    try {
+      const res = await api.post("/devices", payload);
+      toast.success(`Enrollment code generated for "${res.device?.name || payload.name}".`);
+      await Promise.all([fetchDevices(), refreshSettingsOnly()]);
+      return { ok: true, ...res };
+    } catch (error) {
+      toast.error(error.message);
+      return { ok: false, error: error.message };
+    } finally {
+      setSavingDeviceSettings(false);
+    }
+  };
+
+  const handleUpdateDevice = async (id, payload, successMessage = "Device updated.") => {
+    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    setSavingDeviceSettings(true);
+    try {
+      await api.patch(`/devices/${id}`, payload);
+      toast.success(successMessage);
+      await Promise.all([fetchDevices(), refreshSettingsOnly()]);
+      return { ok: true };
+    } catch (error) {
+      toast.error(error.message);
+      return { ok: false, error: error.message };
+    } finally {
+      setSavingDeviceSettings(false);
+    }
+  };
+
+  const handleReissueDeviceCode = async (id) => {
+    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    setSavingDeviceSettings(true);
+    try {
+      const res = await api.post(`/devices/${id}/reissue-code`, {});
+      toast.success("New enrollment code issued and previous token revoked.");
+      await Promise.all([fetchDevices(), refreshSettingsOnly()]);
+      return { ok: true, ...res };
+    } catch (error) {
+      toast.error(error.message);
+      return { ok: false, error: error.message };
+    } finally {
+      setSavingDeviceSettings(false);
+    }
+  };
+
+  const handleDeleteDevice = async (id, successMessage = "Device removed.") => {
+    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    setSavingDeviceSettings(true);
+    try {
+      await api.delete(`/devices/${id}`);
+      toast.success(successMessage);
+      await Promise.all([fetchDevices(), refreshSettingsOnly()]);
+      return { ok: true };
+    } catch (error) {
+      toast.error(error.message);
+      return { ok: false, error: error.message };
+    } finally {
+      setSavingDeviceSettings(false);
     }
   };
 
@@ -401,6 +546,26 @@ const SettingsContent = ({ user, onRefreshUser }) => {
           saving={savingIpSettings}
           onToggleEnabled={handleToggleIpRestriction}
           onSaveRules={handleSaveAllowedIps}
+        />
+      )}
+
+      {/* Registered Device Restriction Management */}
+      {canViewSettings && (
+        <DeviceRestrictionPanel
+          enabled={preferences.deviceRestriction}
+          devices={devices}
+          activeCount={deviceMeta.activeDeviceCount}
+          warning={deviceMeta.deviceRestrictionWarning}
+          currentDeviceRegistered={currentDeviceRegistered}
+          canManage={canManageSettings}
+          saving={savingDeviceSettings}
+          loading={loadingDevices}
+          onToggleEnabled={handleToggleDeviceRestriction}
+          onRegisterCurrent={handleRegisterCurrentDevice}
+          onCreateDevice={handleCreateDevice}
+          onUpdateDevice={handleUpdateDevice}
+          onReissueCode={handleReissueDeviceCode}
+          onDeleteDevice={handleDeleteDevice}
         />
       )}
 

@@ -14,6 +14,7 @@ const COLLECTIONS = {
   smsBroadcast: "SmsBroadcast",
   smsDeliveryLog: "SmsDeliveryLog",
   setting: "Setting",
+  authorizedDevice: "AuthorizedDevice",
 };
 
 const stripWrappingQuotes = (input) => {
@@ -237,6 +238,15 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.smsDeliveryLog).createIndex({ messageId: 1 }),
     db.collection(COLLECTIONS.smsDeliveryLog).createIndex({ phone: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.setting).createIndex({ singleton: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.authorizedDevice).createIndex(
+      { tokenHash: 1 },
+      { unique: true, partialFilterExpression: { tokenHash: { $type: "string" } } }
+    ),
+    db.collection(COLLECTIONS.authorizedDevice).createIndex(
+      { enrollmentCodeHash: 1 },
+      { unique: true, partialFilterExpression: { enrollmentCodeHash: { $type: "string" } } }
+    ),
+    db.collection(COLLECTIONS.authorizedDevice).createIndex({ status: 1, createdAt: -1 }),
   ]);
   globalStore.indexesReady = true;
 };
@@ -418,6 +428,7 @@ const DEFAULT_SETTINGS = {
   auditLogging: true,
   ipRestriction: false,
   allowedIps: [],
+  deviceRestriction: false,
   voteConfirmation: true,
   ballotSessionMinutes: 15,
   smsSenderId: "SecureVote",
@@ -1205,6 +1216,91 @@ const makeCrudClient = (session = null) => {
       },
     },
 
+    authorizedDevice: {
+      findMany: async (args = {}) => runQueryList("authorizedDevice", args),
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("authorizedDevice");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      findFirst: async ({ where, orderBy, select } = {}) => {
+        const col = await getCollection("authorizedDevice");
+        const options = { ...opts };
+        const sort = toMongoSort(orderBy);
+        if (sort) options.sort = sort;
+        const doc = await col.findOne(toMongoFilter(where), options);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("authorizedDevice");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("authorizedDevice");
+        const now = new Date();
+        const doc = {
+          notes: "",
+          status: "pending",
+          autoApproveOnEnroll: false,
+          enrolledAt: null,
+          enrolledIp: null,
+          lastSeenAt: null,
+          lastIp: null,
+          userAgentHint: "",
+          registeredBy: "",
+          approvedBy: null,
+          approvedAt: null,
+          revokedAt: null,
+          tokenIssuedAt: null,
+          enrollmentExpiresAt: null,
+          ...sanitizeDataForWrite(data),
+          createdAt: now,
+          updatedAt: now,
+        };
+        if (doc.tokenHash === null || doc.tokenHash === undefined) delete doc.tokenHash;
+        if (doc.enrollmentCodeHash === null || doc.enrollmentCodeHash === undefined) {
+          delete doc.enrollmentCodeHash;
+        }
+        try {
+          const result = await col.insertOne(doc, opts);
+          return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("authorizedDevice");
+        const rawSet = sanitizeDataForWrite(data);
+        const $set = { updatedAt: new Date() };
+        const $unset = {};
+        for (const [key, value] of Object.entries(rawSet)) {
+          if ((key === "tokenHash" || key === "enrollmentCodeHash") && value === null) {
+            $unset[key] = "";
+          } else {
+            $set[key] = value;
+          }
+        }
+        const updateOp = Object.keys($unset).length ? { $set, $unset } : { $set };
+        try {
+          const result = await col.findOneAndUpdate(
+            toMongoFilter(where),
+            updateOp,
+            { returnDocument: "after", ...opts }
+          );
+          if (!result) throw createError("P2025", "Authorized device not found", 404);
+          return serializeDoc(result);
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      delete: async ({ where }) => {
+        const col = await getCollection("authorizedDevice");
+        const doc = await col.findOneAndDelete(toMongoFilter(where), opts);
+        if (!doc) throw createError("P2025", "Authorized device not found", 404);
+        return serializeDoc(doc);
+      },
+    },
+
     $transaction: async (input) => {
       if (Array.isArray(input)) {
         return Promise.all(input);
@@ -1270,6 +1366,7 @@ const MEMORY_UNIQUE_INDEXES = {
   role: [["name"]],
   adminSession: [["tokenHash"]],
   setting: [["singleton"]],
+  authorizedDevice: [["tokenHash"], ["enrollmentCodeHash"]],
 };
 
 const MEMORY_DEFAULT_FIELDS = {
@@ -1318,6 +1415,24 @@ const MEMORY_DEFAULT_FIELDS = {
   smsBroadcast: () => ({}),
   smsDeliveryLog: () => ({}),
   setting: () => ({ ...DEFAULT_SETTINGS, allowedIps: [] }),
+  authorizedDevice: () => ({
+    notes: "",
+    status: "pending",
+    autoApproveOnEnroll: false,
+    tokenHash: null,
+    tokenIssuedAt: null,
+    enrollmentCodeHash: null,
+    enrollmentExpiresAt: null,
+    enrolledAt: null,
+    enrolledIp: null,
+    lastSeenAt: null,
+    lastIp: null,
+    userAgentHint: "",
+    registeredBy: "",
+    approvedBy: null,
+    approvedAt: null,
+    revokedAt: null,
+  }),
 };
 
 const cloneValue = (value) => {
@@ -1445,8 +1560,13 @@ const checkUnique = (store, collectionName, candidateDoc, ignoreId = null) => {
   const indexes = MEMORY_UNIQUE_INDEXES[collectionName] || [];
   const rows = store[collectionName] || [];
   for (const fields of indexes) {
+    // Match sparse/partial string unique semantics: skip when any indexed field is null/undefined.
+    if (fields.some((f) => candidateDoc[f] === null || candidateDoc[f] === undefined)) {
+      continue;
+    }
     const conflict = rows.some((row) => {
       if (ignoreId !== null && row.id === ignoreId) return false;
+      if (fields.some((f) => row[f] === null || row[f] === undefined)) return false;
       return fields.every((f) => valuesEqual(row[f], candidateDoc[f]));
     });
     if (conflict) {
