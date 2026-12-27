@@ -20,8 +20,15 @@ export const isHttpsRequest = (req) => {
     .trim()
     .toLowerCase();
   if (forwardedProto === "https") return true;
+  if (forwardedProto === "http") return false;
   if (req?.secure) return true;
-  return process.env.NODE_ENV === "production";
+  const origin = String(req?.headers?.origin || "").trim().toLowerCase();
+  if (origin.startsWith("https://")) return true;
+  if (origin.startsWith("http://")) return false;
+  const referer = String(req?.headers?.referer || "").trim().toLowerCase();
+  if (referer.startsWith("https://")) return true;
+  if (referer.startsWith("http://")) return false;
+  return false;
 };
 
 /**

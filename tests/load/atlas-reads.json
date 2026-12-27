@@ -1,0 +1,824 @@
+{
+  "phase": "reads",
+  "executedAt": "2026-12-26T23:52:14.776Z",
+  "environment": {
+    "database": "MongoDB Atlas (replica set, real multi-doc transactions)",
+    "stagingDb": "securevote_loadtest_staging",
+    "prodDbUntouched": true,
+    "smsDisabled": true,
+    "maxPoolSize": 50,
+    "minPoolSize": 5,
+    "nodeVersion": "v22.24.0"
+  },
+  "indexes": {
+    "Voter": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "phone_1",
+        "key": {
+          "phone": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "secretCode_1",
+        "key": {
+          "secretCode": 1
+        },
+        "unique": true
+      }
+    ],
+    "Election": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "status_1_createdAt_-1",
+        "key": {
+          "status": 1,
+          "createdAt": -1
+        },
+        "unique": false
+      }
+    ],
+    "Position": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "electionId_1_title_1",
+        "key": {
+          "electionId": 1,
+          "title": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "electionId_1_order_1",
+        "key": {
+          "electionId": 1,
+          "order": 1
+        },
+        "unique": false
+      }
+    ],
+    "Candidate": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "electionId_1",
+        "key": {
+          "electionId": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "electionId_1_position_1",
+        "key": {
+          "electionId": 1,
+          "position": 1
+        },
+        "unique": false
+      }
+    ],
+    "Vote": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "voterId_1_electionId_1_position_1",
+        "key": {
+          "voterId": 1,
+          "electionId": 1,
+          "position": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "electionId_1_candidateId_1_position_1",
+        "key": {
+          "electionId": 1,
+          "candidateId": 1,
+          "position": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "electionId_1_candidateId_1",
+        "key": {
+          "electionId": 1,
+          "candidateId": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "voterId_1_electionId_1",
+        "key": {
+          "voterId": 1,
+          "electionId": 1
+        },
+        "unique": false
+      }
+    ],
+    "Admin": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "username_1",
+        "key": {
+          "username": 1
+        },
+        "unique": true
+      }
+    ],
+    "AdminSession": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "tokenHash_1",
+        "key": {
+          "tokenHash": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "expiresAt_1",
+        "key": {
+          "expiresAt": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "adminId_1",
+        "key": {
+          "adminId": 1
+        },
+        "unique": false
+      }
+    ],
+    "AuditLog": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        },
+        "unique": false
+      },
+      {
+        "name": "createdAt_-1",
+        "key": {
+          "createdAt": -1
+        },
+        "unique": false
+      },
+      {
+        "name": "event_1_createdAt_-1",
+        "key": {
+          "event": 1,
+          "createdAt": -1
+        },
+        "unique": false
+      }
+    ]
+  },
+  "portalAccess": [
+    {
+      "label": "atlas_portal_100",
+      "concurrency": 100,
+      "totalRequests": 100,
+      "ok": 100,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 231.69,
+      "rps": 431.62,
+      "avgMs": 140.97,
+      "p50Ms": 143.41,
+      "p90Ms": 213.43,
+      "p95Ms": 220.66,
+      "p99Ms": 222.4,
+      "eldP99Ms": 13.55,
+      "cpuPct1Core": 125.17,
+      "rssBeforeMb": 194.53,
+      "rssAfterMb": 209.77,
+      "heapUsedMb": 23.55,
+      "statusCounts": {
+        "200": 100
+      },
+      "mongo": {
+        "commandsStarted": 0,
+        "commandsSucceeded": 0,
+        "commandsFailed": 0,
+        "opsPerSec": 0,
+        "cmdAvgMs": 0,
+        "cmdP50Ms": 0,
+        "cmdP95Ms": 0,
+        "cmdP99Ms": 0,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 0,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 0,
+        "poolWaitQueuePeak": 0,
+        "poolCreatedTotal": 17,
+        "failedCommands": {},
+        "commandByName": {}
+      }
+    },
+    {
+      "label": "atlas_portal_200",
+      "concurrency": 200,
+      "totalRequests": 200,
+      "ok": 200,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 326.36,
+      "rps": 612.83,
+      "avgMs": 215.96,
+      "p50Ms": 182.68,
+      "p90Ms": 294.86,
+      "p95Ms": 307.02,
+      "p99Ms": 314.67,
+      "eldP99Ms": 53.74,
+      "cpuPct1Core": 153.21,
+      "rssBeforeMb": 209.77,
+      "rssAfterMb": 213.54,
+      "heapUsedMb": 32.42,
+      "statusCounts": {
+        "200": 200
+      },
+      "mongo": {
+        "commandsStarted": 0,
+        "commandsSucceeded": 0,
+        "commandsFailed": 0,
+        "opsPerSec": 0,
+        "cmdAvgMs": 0,
+        "cmdP50Ms": 0,
+        "cmdP95Ms": 0,
+        "cmdP99Ms": 0,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 0,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 0,
+        "poolWaitQueuePeak": 0,
+        "poolCreatedTotal": 17,
+        "failedCommands": {},
+        "commandByName": {}
+      }
+    },
+    {
+      "label": "atlas_portal_500",
+      "concurrency": 500,
+      "totalRequests": 500,
+      "ok": 500,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 786.24,
+      "rps": 635.94,
+      "avgMs": 453.24,
+      "p50Ms": 401.84,
+      "p90Ms": 701.19,
+      "p95Ms": 719.82,
+      "p99Ms": 747.23,
+      "eldP99Ms": 97.39,
+      "cpuPct1Core": 155.17,
+      "rssBeforeMb": 213.54,
+      "rssAfterMb": 239.8,
+      "heapUsedMb": 28.07,
+      "statusCounts": {
+        "200": 500
+      },
+      "mongo": {
+        "commandsStarted": 0,
+        "commandsSucceeded": 0,
+        "commandsFailed": 0,
+        "opsPerSec": 0,
+        "cmdAvgMs": 0,
+        "cmdP50Ms": 0,
+        "cmdP95Ms": 0,
+        "cmdP99Ms": 0,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 0,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 0,
+        "poolWaitQueuePeak": 0,
+        "poolCreatedTotal": 17,
+        "failedCommands": {},
+        "commandByName": {}
+      }
+    },
+    {
+      "label": "atlas_portal_1000",
+      "concurrency": 1000,
+      "totalRequests": 1000,
+      "ok": 1000,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 1316.71,
+      "rps": 759.47,
+      "avgMs": 787.51,
+      "p50Ms": 626.79,
+      "p90Ms": 1163.63,
+      "p95Ms": 1214.84,
+      "p99Ms": 1255.25,
+      "eldP99Ms": 155.19,
+      "cpuPct1Core": 134.43,
+      "rssBeforeMb": 239.8,
+      "rssAfterMb": 265.33,
+      "heapUsedMb": 65.23,
+      "statusCounts": {
+        "200": 1000
+      },
+      "mongo": {
+        "commandsStarted": 0,
+        "commandsSucceeded": 0,
+        "commandsFailed": 0,
+        "opsPerSec": 0,
+        "cmdAvgMs": 0,
+        "cmdP50Ms": 0,
+        "cmdP95Ms": 0,
+        "cmdP99Ms": 0,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 0,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 0,
+        "poolWaitQueuePeak": 0,
+        "poolCreatedTotal": 17,
+        "failedCommands": {},
+        "commandByName": {}
+      }
+    },
+    {
+      "label": "atlas_portal_2000",
+      "concurrency": 2000,
+      "totalRequests": 2000,
+      "ok": 2000,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 3933.41,
+      "rps": 508.46,
+      "avgMs": 1837.68,
+      "p50Ms": 1208.06,
+      "p90Ms": 3565.19,
+      "p95Ms": 3697.3,
+      "p99Ms": 3806.32,
+      "eldP99Ms": 94.7,
+      "cpuPct1Core": 96.1,
+      "rssBeforeMb": 265.33,
+      "rssAfterMb": 303.05,
+      "heapUsedMb": 90.31,
+      "statusCounts": {
+        "200": 2000
+      },
+      "mongo": {
+        "commandsStarted": 0,
+        "commandsSucceeded": 0,
+        "commandsFailed": 0,
+        "opsPerSec": 0,
+        "cmdAvgMs": 0,
+        "cmdP50Ms": 0,
+        "cmdP95Ms": 0,
+        "cmdP99Ms": 0,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 0,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 0,
+        "poolWaitQueuePeak": 0,
+        "poolCreatedTotal": 17,
+        "failedCommands": {},
+        "commandByName": {}
+      }
+    }
+  ],
+  "voterAuth": [
+    {
+      "label": "atlas_auth_100",
+      "concurrency": 100,
+      "totalRequests": 100,
+      "ok": 100,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 2346.31,
+      "rps": 42.62,
+      "avgMs": 1583.65,
+      "p50Ms": 1565.08,
+      "p90Ms": 2110.55,
+      "p95Ms": 2113.48,
+      "p99Ms": 2263.96,
+      "eldP99Ms": 30.49,
+      "cpuPct1Core": 35.8,
+      "rssBeforeMb": 303.05,
+      "rssAfterMb": 303.41,
+      "heapUsedMb": 96.63,
+      "statusCounts": {
+        "200": 100
+      },
+      "mongo": {
+        "commandsStarted": 201,
+        "commandsSucceeded": 201,
+        "commandsFailed": 0,
+        "opsPerSec": 85.67,
+        "cmdAvgMs": 104.99,
+        "cmdP50Ms": 80,
+        "cmdP95Ms": 347,
+        "cmdP99Ms": 385,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 201,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 13,
+        "poolWaitQueuePeak": 93,
+        "poolCreatedTotal": 25,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 100,
+          "findAndModify": 99,
+          "insert": 2
+        }
+      }
+    },
+    {
+      "label": "atlas_auth_200",
+      "concurrency": 200,
+      "totalRequests": 200,
+      "ok": 200,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 2993.94,
+      "rps": 66.8,
+      "avgMs": 1358.86,
+      "p50Ms": 1167.29,
+      "p90Ms": 2002.87,
+      "p95Ms": 2073.81,
+      "p99Ms": 2077.43,
+      "eldP99Ms": 17.89,
+      "cpuPct1Core": 23.71,
+      "rssBeforeMb": 303.41,
+      "rssAfterMb": 307.4,
+      "heapUsedMb": 110.93,
+      "statusCounts": {
+        "200": 200
+      },
+      "mongo": {
+        "commandsStarted": 202,
+        "commandsSucceeded": 201,
+        "commandsFailed": 0,
+        "opsPerSec": 67.14,
+        "cmdAvgMs": 169.38,
+        "cmdP50Ms": 80,
+        "cmdP95Ms": 633,
+        "cmdP99Ms": 721,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 202,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 19,
+        "poolWaitQueuePeak": 174,
+        "poolCreatedTotal": 31,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 200,
+          "insert": 2
+        }
+      }
+    },
+    {
+      "label": "atlas_auth_500",
+      "concurrency": 500,
+      "totalRequests": 500,
+      "ok": 500,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 6013.89,
+      "rps": 83.14,
+      "avgMs": 3148.52,
+      "p50Ms": 3019.3,
+      "p90Ms": 4923.23,
+      "p95Ms": 4994.21,
+      "p99Ms": 5745.17,
+      "eldP99Ms": 23.77,
+      "cpuPct1Core": 30.1,
+      "rssBeforeMb": 307.4,
+      "rssAfterMb": 339.11,
+      "heapUsedMb": 135.38,
+      "statusCounts": {
+        "200": 500
+      },
+      "mongo": {
+        "commandsStarted": 502,
+        "commandsSucceeded": 502,
+        "commandsFailed": 0,
+        "opsPerSec": 83.47,
+        "cmdAvgMs": 243.71,
+        "cmdP50Ms": 80,
+        "cmdP95Ms": 776,
+        "cmdP99Ms": 853,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 502,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 29,
+        "poolWaitQueuePeak": 478,
+        "poolCreatedTotal": 41,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 500,
+          "insert": 2
+        }
+      }
+    },
+    {
+      "label": "atlas_auth_1000",
+      "concurrency": 1000,
+      "totalRequests": 1000,
+      "ok": 998,
+      "failed": 2,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 2,
+      "errorRatePct": 0.2,
+      "elapsedMs": 10757.18,
+      "rps": 92.96,
+      "avgMs": 5355.58,
+      "p50Ms": 4967.45,
+      "p90Ms": 9747.8,
+      "p95Ms": 9808.06,
+      "p99Ms": 9869.78,
+      "eldP99Ms": 24.71,
+      "cpuPct1Core": 32.63,
+      "rssBeforeMb": 339.11,
+      "rssAfterMb": 400.8,
+      "heapUsedMb": 40.71,
+      "statusCounts": {
+        "200": 998,
+        "TIMEOUT": 2
+      },
+      "mongo": {
+        "commandsStarted": 1002,
+        "commandsSucceeded": 1002,
+        "commandsFailed": 0,
+        "opsPerSec": 93.15,
+        "cmdAvgMs": 362.66,
+        "cmdP50Ms": 85,
+        "cmdP95Ms": 983,
+        "cmdP99Ms": 1009,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 1002,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 43,
+        "poolWaitQueuePeak": 919,
+        "poolCreatedTotal": 55,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 1005,
+          "insert": 7
+        }
+      }
+    }
+  ],
+  "isolationCheck": {
+    "positionCount": 4,
+    "voter0PresidentVoted": true,
+    "voter1PresidentNotVoted": true,
+    "piiLeaked": false
+  },
+  "ballotLoad": [
+    {
+      "label": "atlas_ballot_100",
+      "concurrency": 100,
+      "totalRequests": 100,
+      "ok": 100,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 1103.24,
+      "rps": 90.64,
+      "avgMs": 201.73,
+      "p50Ms": 184.38,
+      "p90Ms": 222.33,
+      "p95Ms": 263.8,
+      "p99Ms": 1070.99,
+      "eldP99Ms": 13.86,
+      "cpuPct1Core": 20.85,
+      "rssBeforeMb": 400.8,
+      "rssAfterMb": 400.8,
+      "heapUsedMb": 45.82,
+      "statusCounts": {
+        "200": 100
+      },
+      "mongo": {
+        "commandsStarted": 101,
+        "commandsSucceeded": 101,
+        "commandsFailed": 0,
+        "opsPerSec": 91.55,
+        "cmdAvgMs": 95.14,
+        "cmdP50Ms": 79,
+        "cmdP95Ms": 89,
+        "cmdP99Ms": 647,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 101,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 45,
+        "poolWaitQueuePeak": 55,
+        "poolCreatedTotal": 57,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 100,
+          "insert": 1
+        }
+      }
+    },
+    {
+      "label": "atlas_ballot_200",
+      "concurrency": 200,
+      "totalRequests": 200,
+      "ok": 200,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 1823.13,
+      "rps": 109.7,
+      "avgMs": 764.44,
+      "p50Ms": 776.31,
+      "p90Ms": 1740.68,
+      "p95Ms": 1741.64,
+      "p99Ms": 1742.67,
+      "eldP99Ms": 33.88,
+      "cpuPct1Core": 27.43,
+      "rssBeforeMb": 400.8,
+      "rssAfterMb": 400.8,
+      "heapUsedMb": 38.64,
+      "statusCounts": {
+        "200": 200
+      },
+      "mongo": {
+        "commandsStarted": 200,
+        "commandsSucceeded": 200,
+        "commandsFailed": 0,
+        "opsPerSec": 109.7,
+        "cmdAvgMs": 307.61,
+        "cmdP50Ms": 101,
+        "cmdP95Ms": 895,
+        "cmdP99Ms": 908,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 200,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 47,
+        "poolWaitQueuePeak": 99,
+        "poolCreatedTotal": 59,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 200
+        }
+      }
+    },
+    {
+      "label": "atlas_ballot_500",
+      "concurrency": 500,
+      "totalRequests": 500,
+      "ok": 500,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 3938.03,
+      "rps": 126.97,
+      "avgMs": 1860.14,
+      "p50Ms": 1943.55,
+      "p90Ms": 3063.56,
+      "p95Ms": 3913.27,
+      "p99Ms": 3915.48,
+      "eldP99Ms": 38.86,
+      "cpuPct1Core": 40.12,
+      "rssBeforeMb": 400.8,
+      "rssAfterMb": 401.04,
+      "heapUsedMb": 53.8,
+      "statusCounts": {
+        "200": 500
+      },
+      "mongo": {
+        "commandsStarted": 500,
+        "commandsSucceeded": 500,
+        "commandsFailed": 0,
+        "opsPerSec": 126.97,
+        "cmdAvgMs": 367.96,
+        "cmdP50Ms": 89,
+        "cmdP95Ms": 910,
+        "cmdP99Ms": 930,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 500,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 50,
+        "poolWaitQueuePeak": 365,
+        "poolCreatedTotal": 60,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 500
+        }
+      }
+    },
+    {
+      "label": "atlas_ballot_1000",
+      "concurrency": 1000,
+      "totalRequests": 1000,
+      "ok": 1000,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 8058.18,
+      "rps": 124.1,
+      "avgMs": 3969.9,
+      "p50Ms": 4002.69,
+      "p90Ms": 7048.11,
+      "p95Ms": 7957.17,
+      "p99Ms": 7964.84,
+      "eldP99Ms": 32.13,
+      "cpuPct1Core": 29.91,
+      "rssBeforeMb": 401.04,
+      "rssAfterMb": 401.53,
+      "heapUsedMb": 89.95,
+      "statusCounts": {
+        "200": 1000
+      },
+      "mongo": {
+        "commandsStarted": 1000,
+        "commandsSucceeded": 1000,
+        "commandsFailed": 0,
+        "opsPerSec": 124.1,
+        "cmdAvgMs": 393.69,
+        "cmdP50Ms": 88,
+        "cmdP95Ms": 917,
+        "cmdP99Ms": 929,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 1000,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 50,
+        "poolWaitQueuePeak": 871,
+        "poolCreatedTotal": 60,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 1000
+        }
+      }
+    }
+  ]
+}

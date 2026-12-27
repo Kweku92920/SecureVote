@@ -582,11 +582,27 @@ app.post("/api/auth/admin/setup", asyncHandler(async (req, res) => {
     revokedPermissions: [],
   };
   const { token } = await createAdminSession(prisma, user);
+  res.setHeader("Cache-Control", "no-store, private");
   res.setHeader("Set-Cookie", buildSessionCookie(req, token));
   res.status(201).json({ user, token });
 }));
 
+const serializeAdminSessionUser = (admin) => ({
+  role: "admin",
+  id: admin.id,
+  username: admin.username,
+  name: admin.name,
+  roleType: admin.roleType,
+  roleColor: admin.roleColor,
+  isSuperAdmin: admin.isSuperAdmin,
+  isEnvAdmin: admin.isEnvAdmin,
+  permissions: admin.permissions,
+  customPermissions: admin.customPermissions,
+  revokedPermissions: admin.revokedPermissions,
+});
+
 app.post("/api/auth/admin", asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
   const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   if (!username || !password.trim()) {
@@ -642,6 +658,7 @@ app.post("/api/auth/admin", asyncHandler(async (req, res) => {
 }));
 
 app.post("/api/auth/admin/logout", asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
   const header = String(req.headers.authorization || "");
   const bearerToken = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
   const cookieToken = parseCookieHeader(req.headers.cookie, SESSION_COOKIE_NAME);
@@ -659,25 +676,26 @@ app.post("/api/auth/admin/logout", asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.get("/api/auth/admin/session", asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  const { admin } = await resolveAdminSession(req);
+  if (!admin) {
+    return res.json({ authenticated: false, user: null });
+  }
+  res.json({
+    authenticated: true,
+    user: serializeAdminSessionUser(admin),
+  });
+}));
+
 app.get("/api/auth/admin/me", asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
   const { admin } = await resolveAdminSession(req);
   if (!admin) {
     return res.status(401).json({ message: "Session expired.", code: "AUTH_REQUIRED" });
   }
   res.json({
-    user: {
-      role: "admin",
-      id: admin.id,
-      username: admin.username,
-      name: admin.name,
-      roleType: admin.roleType,
-      roleColor: admin.roleColor,
-      isSuperAdmin: admin.isSuperAdmin,
-      isEnvAdmin: admin.isEnvAdmin,
-      permissions: admin.permissions,
-      customPermissions: admin.customPermissions,
-      revokedPermissions: admin.revokedPermissions,
-    },
+    user: serializeAdminSessionUser(admin),
   });
 }));
 

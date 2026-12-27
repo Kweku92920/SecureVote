@@ -67,15 +67,15 @@ const AppRoutes = () => {
     if (authReady) return undefined;
 
     api
-      .get("/auth/admin/me", { skipAuthRedirect: true })
+      .get("/auth/admin/session", { skipAuthRedirect: true })
       .then((data) => {
         if (!active) return;
-        if (data?.user?.role === "admin") {
+        if (data?.authenticated && data?.user?.role === "admin") {
           setUser((current) => current || data.user);
         }
       })
       .catch(() => {
-        // No active cookie session; leave user unauthenticated.
+        // Unable to verify session; leave user unauthenticated.
       })
       .finally(() => {
         if (active) setAuthReady(true);

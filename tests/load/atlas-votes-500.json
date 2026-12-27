@@ -1,0 +1,133 @@
+{
+  "phase": "votes",
+  "executedAt": "2026-12-26T23:56:08.371Z",
+  "environment": {
+    "database": "MongoDB Atlas (replica set, real multi-doc transactions)",
+    "stagingDb": "securevote_loadtest_staging",
+    "prodDbUntouched": true,
+    "smsDisabled": true,
+    "maxPoolSize": 50,
+    "minPoolSize": 5,
+    "nodeVersion": "v22.24.0"
+  },
+  "voteSubmissions": [
+    {
+      "label": "atlas_vote_500",
+      "concurrency": 500,
+      "totalRequests": 500,
+      "ok": 414,
+      "failed": 86,
+      "status500": 86,
+      "status502_503": 0,
+      "timeouts": 0,
+      "gt5s": 500,
+      "gt10s": 500,
+      "gt30s": 0,
+      "errorRatePct": 17.2,
+      "elapsedMs": 28908.87,
+      "rps": 17.3,
+      "avgMs": 25463.99,
+      "p50Ms": 26841.65,
+      "p90Ms": 28758.98,
+      "p95Ms": 28799,
+      "p99Ms": 28841.24,
+      "eldP99Ms": 17.53,
+      "cpuPct1Core": 21.55,
+      "rssBeforeMb": 199.9,
+      "rssAfterMb": 260.34,
+      "heapUsedMb": 25.92,
+      "statusCounts": {
+        "201": 414,
+        "500": 86
+      },
+      "sampleFailures": [
+        {
+          "status": 500,
+          "timeout": false,
+          "error": null,
+          "latencyMs": 24796.7,
+          "bodySnippet": "{\"message\":\"Server error. Please try again.\"}"
+        },
+        {
+          "status": 500,
+          "timeout": false,
+          "error": null,
+          "latencyMs": 22787.73,
+          "bodySnippet": "{\"message\":\"Server error. Please try again.\"}"
+        },
+        {
+          "status": 500,
+          "timeout": false,
+          "error": null,
+          "latencyMs": 24881.96,
+          "bodySnippet": "{\"message\":\"Server error. Please try again.\"}"
+        },
+        {
+          "status": 500,
+          "timeout": false,
+          "error": null,
+          "latencyMs": 24881.94,
+          "bodySnippet": "{\"message\":\"Server error. Please try again.\"}"
+        },
+        {
+          "status": 500,
+          "timeout": false,
+          "error": null,
+          "latencyMs": 25797.3,
+          "bodySnippet": "{\"message\":\"Server error. Please try again.\"}"
+        }
+      ],
+      "mongo": {
+        "commandsStarted": 2287,
+        "commandsSucceeded": 2280,
+        "commandsFailed": 0,
+        "opsPerSec": 78.87,
+        "cmdAvgMs": 406.83,
+        "cmdP50Ms": 86,
+        "cmdP95Ms": 1005,
+        "cmdP99Ms": 1018,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 2287,
+        "poolCheckOutFailures": 86,
+        "poolPeakActive": 50,
+        "poolWaitQueuePeak": 958,
+        "poolCreatedTotal": 60,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 1425,
+          "insert": 876,
+          "findAndModify": 834,
+          "commitTransaction": 414,
+          "abortTransaction": 12,
+          "aggregate": 4,
+          "distinct": 1,
+          "getMore": 2
+        }
+      },
+      "transactionsSupported": true,
+      "ballotsPerMinute": 859.25,
+      "smsQueueDrain": {
+        "drained": true,
+        "drainMs": 19532,
+        "stats": {
+          "active": 0,
+          "pending": 0
+        }
+      },
+      "dbVerification": {
+        "dbVoteRows": 1656,
+        "expectedRows": 1656,
+        "distinctVoters": 414,
+        "auditLogRows": 830,
+        "partialBallots": false,
+        "lostVotes": 0,
+        "duplicateVotes": 0,
+        "exactMatch": true,
+        "resultsApiMatchDb": true,
+        "dupRejectStatus": 409,
+        "idempReplayStatus": 200,
+        "idempAlreadyRecorded": true
+      }
+    }
+  ]
+}

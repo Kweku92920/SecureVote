@@ -1,0 +1,429 @@
+{
+  "phase": "stress",
+  "executedAt": "2026-12-27T00:00:06.945Z",
+  "environment": {
+    "database": "MongoDB Atlas (replica set, real multi-doc transactions)",
+    "stagingDb": "securevote_loadtest_staging",
+    "prodDbUntouched": true,
+    "smsDisabled": true,
+    "maxPoolSize": 50,
+    "minPoolSize": 5,
+    "nodeVersion": "v22.24.0"
+  },
+  "spikeTest": [
+    {
+      "label": "atlas_spike_100",
+      "concurrency": 100,
+      "totalRequests": 100,
+      "ok": 100,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "gt5s": 0,
+      "gt10s": 0,
+      "gt30s": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 1028.74,
+      "rps": 97.21,
+      "avgMs": 411.18,
+      "p50Ms": 375.17,
+      "p90Ms": 799.83,
+      "p95Ms": 808.26,
+      "p99Ms": 1004.63,
+      "eldP99Ms": 23.46,
+      "cpuPct1Core": 51.52,
+      "rssBeforeMb": 178.28,
+      "rssAfterMb": 201.28,
+      "heapUsedMb": 33.24,
+      "statusCounts": {
+        "200": 100
+      },
+      "sampleFailures": [],
+      "mongo": {
+        "commandsStarted": 80,
+        "commandsSucceeded": 80,
+        "commandsFailed": 0,
+        "opsPerSec": 77.77,
+        "cmdAvgMs": 85.94,
+        "cmdP50Ms": 78,
+        "cmdP95Ms": 138,
+        "cmdP99Ms": 159,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 80,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 10,
+        "poolWaitQueuePeak": 64,
+        "poolCreatedTotal": 22,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 80
+        }
+      }
+    },
+    {
+      "label": "atlas_spike_500",
+      "concurrency": 500,
+      "totalRequests": 500,
+      "ok": 500,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "gt5s": 0,
+      "gt10s": 0,
+      "gt30s": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 3964.74,
+      "rps": 126.11,
+      "avgMs": 1550.65,
+      "p50Ms": 1151.93,
+      "p90Ms": 2994.33,
+      "p95Ms": 3663.89,
+      "p99Ms": 3727.19,
+      "eldP99Ms": 25.48,
+      "cpuPct1Core": 41.62,
+      "rssBeforeMb": 201.5,
+      "rssAfterMb": 221.92,
+      "heapUsedMb": 49.19,
+      "statusCounts": {
+        "200": 500
+      },
+      "sampleFailures": [],
+      "mongo": {
+        "commandsStarted": 400,
+        "commandsSucceeded": 400,
+        "commandsFailed": 0,
+        "opsPerSec": 100.89,
+        "cmdAvgMs": 151.9,
+        "cmdP50Ms": 81,
+        "cmdP95Ms": 599,
+        "cmdP99Ms": 664,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 400,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 20,
+        "poolWaitQueuePeak": 318,
+        "poolCreatedTotal": 32,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 400
+        }
+      }
+    },
+    {
+      "label": "atlas_spike_1000",
+      "concurrency": 1000,
+      "totalRequests": 1000,
+      "ok": 1000,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "gt5s": 199,
+      "gt10s": 0,
+      "gt30s": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 7024.49,
+      "rps": 142.36,
+      "avgMs": 2969.86,
+      "p50Ms": 2754.88,
+      "p90Ms": 5942.38,
+      "p95Ms": 6790.91,
+      "p99Ms": 6891.7,
+      "eldP99Ms": 26.64,
+      "cpuPct1Core": 44.84,
+      "rssBeforeMb": 222.31,
+      "rssAfterMb": 260.8,
+      "heapUsedMb": 73.88,
+      "statusCounts": {
+        "200": 1000
+      },
+      "sampleFailures": [],
+      "mongo": {
+        "commandsStarted": 800,
+        "commandsSucceeded": 800,
+        "commandsFailed": 0,
+        "opsPerSec": 113.89,
+        "cmdAvgMs": 238.12,
+        "cmdP50Ms": 81,
+        "cmdP95Ms": 792,
+        "cmdP99Ms": 836,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 800,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 34,
+        "poolWaitQueuePeak": 607,
+        "poolCreatedTotal": 46,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 800
+        }
+      }
+    },
+    {
+      "label": "atlas_spike_2000",
+      "concurrency": 2000,
+      "totalRequests": 2000,
+      "ok": 2000,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "gt5s": 998,
+      "gt10s": 403,
+      "gt30s": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 13750.83,
+      "rps": 145.45,
+      "avgMs": 5862.86,
+      "p50Ms": 4909.7,
+      "p90Ms": 11752.57,
+      "p95Ms": 12702.78,
+      "p99Ms": 13624.95,
+      "eldP99Ms": 30.06,
+      "cpuPct1Core": 44.72,
+      "rssBeforeMb": 261.21,
+      "rssAfterMb": 343.95,
+      "heapUsedMb": 98.77,
+      "statusCounts": {
+        "200": 2000
+      },
+      "sampleFailures": [],
+      "mongo": {
+        "commandsStarted": 1600,
+        "commandsSucceeded": 1600,
+        "commandsFailed": 0,
+        "opsPerSec": 116.36,
+        "cmdAvgMs": 359.84,
+        "cmdP50Ms": 88,
+        "cmdP95Ms": 899,
+        "cmdP99Ms": 922,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 1600,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 50,
+        "poolWaitQueuePeak": 1195,
+        "poolCreatedTotal": 60,
+        "failedCommands": {},
+        "commandByName": {
+          "find": 1600
+        }
+      }
+    },
+    {
+      "label": "atlas_spike_100",
+      "concurrency": 100,
+      "totalRequests": 100,
+      "ok": 100,
+      "failed": 0,
+      "status500": 0,
+      "status502_503": 0,
+      "timeouts": 0,
+      "gt5s": 0,
+      "gt10s": 0,
+      "gt30s": 0,
+      "errorRatePct": 0,
+      "elapsedMs": 2153.01,
+      "rps": 46.45,
+      "avgMs": 1685.78,
+      "p50Ms": 2086.81,
+      "p90Ms": 2135.8,
+      "p95Ms": 2145.58,
+      "p99Ms": 2149.88,
+      "eldP99Ms": 25.38,
+      "cpuPct1Core": 35.76,
+      "rssBeforeMb": 344.26,
+      "rssAfterMb": 348.49,
+      "heapUsedMb": 110.18,
+      "statusCounts": {
+        "200": 100
+      },
+      "sampleFailures": [],
+      "mongo": {
+        "commandsStarted": 320,
+        "commandsSucceeded": 320,
+        "commandsFailed": 0,
+        "opsPerSec": 148.63,
+        "cmdAvgMs": 324.18,
+        "cmdP50Ms": 90,
+        "cmdP95Ms": 905,
+        "cmdP99Ms": 922,
+        "poolMaxSize": 50,
+        "poolCheckOuts": 320,
+        "poolCheckOutFailures": 0,
+        "poolPeakActive": 50,
+        "poolWaitQueuePeak": 110,
+        "poolCreatedTotal": 60,
+        "failedCommands": {
+          "insert:112": 19,
+          "abortTransaction:251": 32
+        },
+        "commandByName": {
+          "find": 405,
+          "listCollections": 2,
+          "delete": 24,
+          "ping": 2,
+          "findAndModify": 7,
+          "insert": 75,
+          "abortTransaction": 32,
+          "commitTransaction": 2,
+          "aggregate": 3
+        }
+      }
+    }
+  ],
+  "failureRecovery": {
+    "concurrentDoubleClick": {
+      "attempts": 10,
+      "accepted201": 1,
+      "statuses": [
+        201,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409
+      ],
+      "committedRows": 4,
+      "passed": true
+    },
+    "concurrentIdempotentRetry": {
+      "attempts": 5,
+      "statuses": [
+        201,
+        200,
+        200,
+        200,
+        200
+      ],
+      "committedRows": 4,
+      "passed": true
+    },
+    "partialBallotRejection": {
+      "status": 400,
+      "committedRows": 0,
+      "passed": true
+    }
+  },
+  "endurance": {
+    "durationSec": 61.42,
+    "virtualUsers": 25,
+    "totalRequests": 3180,
+    "ok": 3180,
+    "failed": 0,
+    "errorRatePct": 0,
+    "votesAccepted": 208,
+    "dbVoteRows": 832,
+    "expectedRows": 832,
+    "exactMatch": true,
+    "auditLogRows": 1918,
+    "sustainedRps": 51.78,
+    "sustainedBallotsPerMinute": 203.2,
+    "eldP99Ms": 20.71,
+    "smsQueueDrain": {
+      "drained": true,
+      "drainMs": 307.7,
+      "stats": {
+        "active": 0,
+        "pending": 0
+      }
+    },
+    "mongo": {
+      "commandsStarted": 4796,
+      "commandsSucceeded": 4796,
+      "commandsFailed": 0,
+      "opsPerSec": 78.09,
+      "cmdAvgMs": 370.8,
+      "cmdP50Ms": 86,
+      "cmdP95Ms": 874,
+      "cmdP99Ms": 897,
+      "poolMaxSize": 50,
+      "poolCheckOuts": 4796,
+      "poolCheckOutFailures": 0,
+      "poolPeakActive": 36,
+      "poolWaitQueuePeak": 2,
+      "poolCreatedTotal": 70,
+      "failedCommands": {},
+      "commandByName": {
+        "find": 3648,
+        "insert": 512,
+        "findAndModify": 426,
+        "commitTransaction": 208,
+        "aggregate": 2
+      }
+    },
+    "samples": [
+      {
+        "sec": 10.04,
+        "reqs": 536,
+        "p50Ms": 128.14,
+        "p95Ms": 1083.8,
+        "rssMb": 236.54,
+        "heapMb": 26.44,
+        "votes": 35,
+        "poolActive": 29,
+        "poolPeak": 36
+      },
+      {
+        "sec": 20.04,
+        "reqs": 541,
+        "p50Ms": 116.43,
+        "p95Ms": 1135.95,
+        "rssMb": 237.94,
+        "heapMb": 34.67,
+        "votes": 70,
+        "poolActive": 30,
+        "poolPeak": 36
+      },
+      {
+        "sec": 30.06,
+        "reqs": 513,
+        "p50Ms": 108.81,
+        "p95Ms": 1145.94,
+        "rssMb": 237.06,
+        "heapMb": 32.44,
+        "votes": 101,
+        "poolActive": 26,
+        "poolPeak": 36
+      },
+      {
+        "sec": 40.06,
+        "reqs": 520,
+        "p50Ms": 116.67,
+        "p95Ms": 1094.31,
+        "rssMb": 238.41,
+        "heapMb": 35.16,
+        "votes": 136,
+        "poolActive": 25,
+        "poolPeak": 36
+      },
+      {
+        "sec": 50.08,
+        "reqs": 526,
+        "p50Ms": 113.02,
+        "p95Ms": 1131.47,
+        "rssMb": 240.68,
+        "heapMb": 26.26,
+        "votes": 171,
+        "poolActive": 29,
+        "poolPeak": 36
+      },
+      {
+        "sec": 60.08,
+        "reqs": 536,
+        "p50Ms": 123.6,
+        "p95Ms": 1136.89,
+        "rssMb": 238.04,
+        "heapMb": 40.33,
+        "votes": 206,
+        "poolActive": 10,
+        "poolPeak": 36
+      }
+    ]
+  }
+}

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { MongoClient, ObjectId } from "mongodb";
 
 const COLLECTIONS = {
@@ -79,7 +80,9 @@ const getDatabaseUrlInfo = () => {
 
 const getDatabaseUrl = () => getDatabaseUrlInfo().uri;
 
-export const isDatabaseConfigured = () => Boolean(getDatabaseUrl());
+export const hasExternalDatabaseUrl = () => Boolean(getDatabaseUrl());
+
+export const isDatabaseConfigured = () => true;
 
 export const diagnoseDatabaseUri = (err) => {
   const { key, uri } = getDatabaseUrlInfo();
@@ -1255,4 +1258,461 @@ const makeCrudClient = (session = null) => {
   return client;
 };
 
-export const prisma = makeCrudClient(null);
+// ─── In-Memory Fallback Adapter (AI Studio runtime when no MongoDB URI is set) ───
+
+const MEMORY_UNIQUE_INDEXES = {
+  voter: [["phone"], ["secretCode"]],
+  position: [["electionId", "title"]],
+  vote: [["voterId", "electionId", "position"]],
+  admin: [["username"]],
+  role: [["name"]],
+  adminSession: [["tokenHash"]],
+  setting: [["singleton"]],
+};
+
+const MEMORY_DEFAULT_FIELDS = {
+  voter: () => ({
+    status: "Pending",
+    hasVoted: false,
+    accessRevoked: false,
+    votedAt: null,
+    signedOffAt: null,
+    smsVerificationCode: null,
+    smsStatus: "not_sent",
+    smsSentAt: null,
+    smsError: null,
+    smsMessageId: null,
+  }),
+  election: () => ({
+    status: "draft",
+    maxVotes: 1,
+    allowWriteIn: false,
+    candidates: [],
+  }),
+  position: () => ({
+    description: "",
+    maxCandidates: null,
+    order: 0,
+  }),
+  candidate: () => ({
+    party: "Independent",
+    color: "bg-emerald-600",
+  }),
+  vote: () => ({
+    position: "General",
+  }),
+  admin: () => ({
+    role: "Admin",
+  }),
+  role: () => ({
+    description: "",
+    color: "indigo",
+    permissions: [],
+    isSystem: false,
+    isLocked: false,
+  }),
+  adminSession: () => ({}),
+  auditLog: () => ({}),
+  smsBroadcast: () => ({}),
+  smsDeliveryLog: () => ({}),
+  setting: () => ({ ...DEFAULT_SETTINGS }),
+};
+
+const cloneValue = (value) => {
+  if (value === null || typeof value !== "object") return value;
+  if (value instanceof Date) return new Date(value.getTime());
+  if (Array.isArray(value)) return value.map(cloneValue);
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = cloneValue(v);
+  }
+  return out;
+};
+
+const getMemoryStore = () => {
+  if (!globalThis.__securevoteMemoryDb) {
+    const store = {};
+    for (const key of Object.keys(COLLECTIONS)) {
+      store[key] = [];
+    }
+    globalThis.__securevoteMemoryDb = store;
+  }
+  return globalThis.__securevoteMemoryDb;
+};
+
+const snapshotMemoryStore = (store) => {
+  const snap = {};
+  for (const [key, list] of Object.entries(store)) {
+    snap[key] = list.map(cloneValue);
+  }
+  return snap;
+};
+
+const restoreMemoryStore = (store, snap) => {
+  for (const [key, list] of Object.entries(snap)) {
+    store[key] = list;
+  }
+};
+
+const newHexId = () => randomBytes(12).toString("hex");
+
+const valuesEqual = (a, b) => {
+  if (a === b) return true;
+  if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  return false;
+};
+
+const toComparable = (v) => {
+  if (v instanceof Date) return v.getTime();
+  if (v === null || v === undefined) return null;
+  if (typeof v === "boolean") return v ? 1 : 0;
+  return v;
+};
+
+const matchesCondition = (docValue, condition) => {
+  if (condition === undefined) return true;
+  if (condition === null || typeof condition !== "object" || condition instanceof Date) {
+    return valuesEqual(docValue, condition);
+  }
+  if ("in" in condition && Array.isArray(condition.in)) {
+    return condition.in.some((item) => valuesEqual(docValue, item));
+  }
+  if ("contains" in condition) {
+    return String(docValue ?? "")
+      .toLowerCase()
+      .includes(String(condition.contains ?? "").toLowerCase());
+  }
+  if ("lt" in condition) {
+    const lhs = toComparable(docValue);
+    const rhs = toComparable(condition.lt);
+    if (lhs === null || rhs === null || !(lhs < rhs)) return false;
+  }
+  if ("gt" in condition) {
+    const lhs = toComparable(docValue);
+    const rhs = toComparable(condition.gt);
+    if (lhs === null || rhs === null || !(lhs > rhs)) return false;
+  }
+  return true;
+};
+
+const matchesWhere = (doc, where) => {
+  if (!where || typeof where !== "object") return true;
+  for (const [field, condition] of Object.entries(where)) {
+    if (condition === undefined) continue;
+    if (!matchesCondition(doc[field], condition)) return false;
+  }
+  return true;
+};
+
+const sortDocs = (docs, orderBy) => {
+  if (!orderBy) return docs;
+  const rules = (Array.isArray(orderBy) ? orderBy : [orderBy]).flatMap((rule) =>
+    Object.entries(rule || {})
+  );
+  if (!rules.length) return docs;
+  return [...docs].sort((a, b) => {
+    for (const [field, dir] of rules) {
+      const mul = String(dir).toLowerCase() === "desc" ? -1 : 1;
+      const av = toComparable(a[field]);
+      const bv = toComparable(b[field]);
+      if (av === bv) continue;
+      if (av === null) return 1 * mul;
+      if (bv === null) return -1 * mul;
+      if (typeof av === "string" || typeof bv === "string") {
+        const cmp = String(av).localeCompare(String(bv));
+        if (cmp !== 0) return cmp * mul;
+      } else {
+        return (av < bv ? -1 : 1) * mul;
+      }
+    }
+    return 0;
+  });
+};
+
+const projectDoc = (doc, select) => {
+  if (!doc) return null;
+  if (!select) return cloneValue(doc);
+  const out = {};
+  for (const [key, enabled] of Object.entries(select)) {
+    if (enabled) out[key] = cloneValue(doc[key]);
+  }
+  return out;
+};
+
+const checkUnique = (store, collectionName, candidateDoc, ignoreId = null) => {
+  const indexes = MEMORY_UNIQUE_INDEXES[collectionName] || [];
+  const rows = store[collectionName] || [];
+  for (const fields of indexes) {
+    const conflict = rows.some((row) => {
+      if (ignoreId !== null && row.id === ignoreId) return false;
+      return fields.every((f) => valuesEqual(row[f], candidateDoc[f]));
+    });
+    if (conflict) {
+      throw createError("P2002", `Unique constraint failed on field: ${fields[0]}`, 409);
+    }
+  }
+};
+
+const makeMemoryCrud = (store, name) => {
+  const listFiltered = ({ where, orderBy, skip, take, select } = {}) => {
+    let rows = (store[name] || []).filter((doc) => matchesWhere(doc, where));
+    rows = sortDocs(rows, orderBy);
+    if (typeof skip === "number" && skip > 0) rows = rows.slice(skip);
+    if (typeof take === "number" && take >= 0) rows = rows.slice(0, take);
+    return rows.map((doc) => projectDoc(doc, select));
+  };
+
+  const ensureElectionExists = (electionId) => {
+    const exists = (store.election || []).some((e) => e.id === String(electionId ?? ""));
+    if (!exists) throw createError("P2003", "Election not found", 400);
+  };
+
+  const createOne = (data, { enforceElectionFk = false, stringifyElectionId = false, withUpdatedAt = true } = {}) => {
+    if (enforceElectionFk) ensureElectionExists(data?.electionId);
+    const now = new Date();
+    const defaults = MEMORY_DEFAULT_FIELDS[name] ? MEMORY_DEFAULT_FIELDS[name]() : {};
+    const sanitized = sanitizeDataForWrite(data);
+    if (stringifyElectionId && data?.electionId !== undefined) {
+      sanitized.electionId = String(data.electionId);
+    }
+    const createdAt =
+      sanitized.createdAt instanceof Date ? sanitized.createdAt : now;
+    const doc = {
+      id: newHexId(),
+      ...defaults,
+      ...cloneValue(sanitized),
+      createdAt,
+      ...(withUpdatedAt ? { updatedAt: now } : {}),
+    };
+    checkUnique(store, name, doc);
+    store[name].push(doc);
+    return cloneValue(doc);
+  };
+
+  const label = name.charAt(0).toUpperCase() + name.slice(1);
+
+  return {
+    findUnique: async ({ where, select } = {}) => {
+      const found = (store[name] || []).find((doc) => matchesWhere(doc, where));
+      return projectDoc(found || null, select);
+    },
+    findFirst: async (args = {}) => {
+      const rows = listFiltered({ ...args, take: 1 });
+      return rows[0] ?? null;
+    },
+    findMany: async (args = {}) => listFiltered(args),
+    count: async ({ where } = {}) =>
+      (store[name] || []).filter((doc) => matchesWhere(doc, where)).length,
+    create: async ({ data } = {}) =>
+      createOne(data, {
+        enforceElectionFk: name === "position" || name === "candidate",
+        stringifyElectionId: name === "position" || name === "candidate",
+        withUpdatedAt: !["vote", "adminSession", "auditLog", "smsBroadcast", "smsDeliveryLog"].includes(name),
+      }),
+    createMany: async ({ data = [] } = {}) => {
+      if (!Array.isArray(data) || data.length === 0) {
+        return name === "vote" ? [] : { count: 0 };
+      }
+      if (name === "vote") {
+        const snap = store.vote.map(cloneValue);
+        try {
+          const inserted = data.map((entry) =>
+            createOne(entry, { withUpdatedAt: false })
+          );
+          return inserted;
+        } catch (err) {
+          store.vote = snap;
+          throw err;
+        }
+      }
+      for (const entry of data) {
+        createOne(entry, { withUpdatedAt: false });
+      }
+      return { count: data.length };
+    },
+    update: async ({ where, data } = {}) => {
+      const idx = (store[name] || []).findIndex((doc) => matchesWhere(doc, where));
+      if (idx < 0) throw createError("P2025", `${label} not found`, 404);
+      const sanitized = cloneValue(sanitizeDataForWrite(data));
+      if (name === "position" && sanitized.electionId !== undefined) {
+        sanitized.electionId = String(sanitized.electionId);
+      }
+      if (name === "candidate" && sanitized.electionId !== undefined) {
+        ensureElectionExists(sanitized.electionId);
+        sanitized.electionId = String(sanitized.electionId);
+      }
+      const next = {
+        ...cloneValue(store[name][idx]),
+        ...sanitized,
+        updatedAt: new Date(),
+      };
+      checkUnique(store, name, next, store[name][idx].id);
+      store[name][idx] = next;
+      return cloneValue(next);
+    },
+    updateMany: async ({ where, data } = {}) => {
+      const sanitized = cloneValue(sanitizeDataForWrite(data));
+      let count = 0;
+      const now = new Date();
+      for (let i = 0; i < store[name].length; i += 1) {
+        if (!matchesWhere(store[name][i], where)) continue;
+        store[name][i] = {
+          ...store[name][i],
+          ...sanitized,
+          ...(name !== "vote" ? { updatedAt: now } : {}),
+        };
+        count += 1;
+      }
+      return { count };
+    },
+    upsert: async ({ where, update, create } = {}) => {
+      const idx = (store[name] || []).findIndex((doc) => matchesWhere(doc, where));
+      if (idx >= 0) {
+        const next = {
+          ...cloneValue(store[name][idx]),
+          ...cloneValue(sanitizeDataForWrite(update)),
+          updatedAt: new Date(),
+        };
+        checkUnique(store, name, next, store[name][idx].id);
+        store[name][idx] = next;
+        return cloneValue(next);
+      }
+      return createOne(
+        name === "setting" ? { ...DEFAULT_SETTINGS, ...where, ...create } : create,
+        {
+          enforceElectionFk: name === "position" || name === "candidate",
+          stringifyElectionId: name === "position" || name === "candidate",
+          withUpdatedAt: true,
+        }
+      );
+    },
+    delete: async ({ where } = {}) => {
+      const idx = (store[name] || []).findIndex((doc) => matchesWhere(doc, where));
+      if (idx < 0) throw createError("P2025", `${label} not found`, 404);
+      const [removed] = store[name].splice(idx, 1);
+      if (name === "voter") {
+        store.vote = store.vote.filter((v) => v.voterId !== removed.id);
+      } else if (name === "election") {
+        store.position = store.position.filter((p) => p.electionId !== removed.id);
+        store.candidate = store.candidate.filter((c) => c.electionId !== removed.id);
+        store.vote = store.vote.filter((v) => v.electionId !== removed.id);
+      }
+      return cloneValue(removed);
+    },
+    deleteMany: async ({ where } = {}) => {
+      const targets = [];
+      const kept = [];
+      for (const doc of store[name] || []) {
+        if (matchesWhere(doc, where)) targets.push(doc);
+        else kept.push(doc);
+      }
+      store[name] = kept;
+      if (targets.length && name === "voter") {
+        const idSet = new Set(targets.map((t) => t.id));
+        store.vote = store.vote.filter((v) => !idSet.has(v.voterId));
+      } else if (targets.length && name === "election") {
+        const idSet = new Set(targets.map((t) => t.id));
+        store.position = store.position.filter((p) => !idSet.has(p.electionId));
+        store.candidate = store.candidate.filter((c) => !idSet.has(c.electionId));
+        store.vote = store.vote.filter((v) => !idSet.has(v.electionId));
+      }
+      return { count: targets.length };
+    },
+    groupBy: async ({ by = [], where, _count, _max } = {}) => {
+      const rows = (store[name] || []).filter((doc) => matchesWhere(doc, where));
+      const groups = new Map();
+      for (const row of rows) {
+        const keyObj = {};
+        for (const field of by) keyObj[field] = row[field];
+        const mapKey = JSON.stringify(keyObj);
+        if (!groups.has(mapKey)) {
+          groups.set(mapKey, {
+            keyObj,
+            count: 0,
+            maxValues: {},
+          });
+        }
+        const entry = groups.get(mapKey);
+        entry.count += 1;
+        if (_max) {
+          for (const [f, enabled] of Object.entries(_max)) {
+            if (!enabled) continue;
+            const cur = entry.maxValues[f];
+            const val = row[f];
+            if (cur === undefined || cur === null) {
+              entry.maxValues[f] = val ?? null;
+            } else if (val !== undefined && val !== null && toComparable(val) > toComparable(cur)) {
+              entry.maxValues[f] = val;
+            }
+          }
+        }
+      }
+      return Array.from(groups.values()).map((entry) => {
+        const out = { ...entry.keyObj };
+        if (_count) out._count = { _all: entry.count };
+        if (_max) {
+          out._max = {};
+          for (const [f, enabled] of Object.entries(_max)) {
+            if (enabled) out._max[f] = cloneValue(entry.maxValues[f] ?? null);
+          }
+        }
+        return out;
+      });
+    },
+  };
+};
+
+const makeMemoryClient = () => {
+  const store = getMemoryStore();
+  const client = {};
+  for (const key of Object.keys(COLLECTIONS)) {
+    client[key] = makeMemoryCrud(store, key);
+  }
+  client.$transaction = async (input) => {
+    if (Array.isArray(input)) {
+      return Promise.all(input);
+    }
+    if (typeof input === "function") {
+      const snapshot = snapshotMemoryStore(store);
+      try {
+        return await input(client);
+      } catch (err) {
+        restoreMemoryStore(store, snapshot);
+        throw err;
+      }
+    }
+    throw new Error("Unsupported $transaction input");
+  };
+  client.$runCommandRaw = async (command) => {
+    if (command && command.ping) return { ok: 1 };
+    return { ok: 1 };
+  };
+  client.$disconnect = async () => {};
+  return client;
+};
+
+let warnedMemoryFallback = false;
+const mongoClientInstance = makeCrudClient(null);
+const memoryClientInstance = makeMemoryClient();
+
+const getActiveClient = () => {
+  if (hasExternalDatabaseUrl()) return mongoClientInstance;
+  if (!warnedMemoryFallback) {
+    warnedMemoryFallback = true;
+    console.warn(
+      "[AI Studio] No DATABASE_URL/MONGODB_URI configured — using in-memory database (data resets on restart)."
+    );
+  }
+  return memoryClientInstance;
+};
+
+export const prisma = new Proxy(
+  {},
+  {
+    get: (_target, prop) => {
+      const active = getActiveClient();
+      return active[prop];
+    },
+  }
+);
+
