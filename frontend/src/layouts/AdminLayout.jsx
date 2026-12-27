@@ -54,7 +54,7 @@ const AdminLayout = ({ children, onLogout, user }) => {
       )}
 
       <div
-        className={`flex-1 min-w-0 pt-15 flex flex-col transition-[padding] duration-200 ease-out print:pt-0 print:pl-0 ${
+        className={`flex-1 min-w-0 pt-15 flex flex-col transition-[padding] duration-200 ease-out ${
           collapsed ? "lg:pl-[72px]" : "lg:pl-64"
         }`}
       >
@@ -66,7 +66,7 @@ const AdminLayout = ({ children, onLogout, user }) => {
           onMenuToggle={() => setIsSidebarOpen((open) => !open)}
         />
 
-        <main className="px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8 space-y-5 sm:space-y-6 max-w-[1380px] w-full mx-auto flex-1 min-w-0 print:p-0 print:max-w-none">
+        <main className="px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8 space-y-5 sm:space-y-6 max-w-[1380px] w-full mx-auto flex-1 min-w-0">
           {children}
         </main>
       </div>

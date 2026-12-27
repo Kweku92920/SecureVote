@@ -64,10 +64,6 @@ import {
   buildResultsVerificationReceipt,
 } from "./transparencyService.js";
 import {
-  generateElectionReconciliationReport,
-  recordRejectedSubmission,
-} from "./reconciliationService.js";
-import {
   normalizeMaxCandidates,
   normalizePosition,
   syncPositionsFromCandidates,
@@ -1698,29 +1694,10 @@ app.delete(
 );
 
 app.get("/api/elections", requirePermission("elections:view", "positions:view", "candidates:view", "results:view"), asyncHandler(async (_req, res) => {
-  const [rawElections, reportRows] = await Promise.all([
-    prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.electionReport
-      ? prisma.electionReport.findMany({
-          select: { electionId: true, reconciliationStatus: true, generatedAt: true, tallyHash: true },
-        })
-      : Promise.resolve([]),
-  ]);
-  const reportByElection = new Map(reportRows.map((r) => [r.electionId, r]));
+  const rawElections = await prisma.election.findMany({ orderBy: { createdAt: "desc" } });
   const elections = await hydrateElectionsWithCandidates(prisma, rawElections);
   const counts = await getElectionVoteCounts();
-  res.json(
-    elections.map((election) => {
-      const reportMeta = reportByElection.get(election.id);
-      return {
-        ...toElectionSummary(election, counts.get(election.id) || 0),
-        hasReport: Boolean(reportMeta),
-        reconciliationStatus: reportMeta?.reconciliationStatus || null,
-        reportGeneratedAt: reportMeta?.generatedAt || null,
-        tallyHash: reportMeta?.tallyHash || null,
-      };
-    })
-  );
+  res.json(elections.map((election) => toElectionSummary(election, counts.get(election.id) || 0)));
 }));
 
 app.post("/api/elections", requirePermission("elections:create"), asyncHandler(async (req, res) => {
@@ -2151,97 +2128,9 @@ app.patch("/api/elections/:id/status", requirePermission("elections:manage"), as
   await cacheDelByPrefix("positions:");
   await cacheDelByPrefix("elections:");
   await logAudit("Updated election", `${election.title} changed to ${status}`);
-
-  let generatedReport = null;
-  if (status === "ended") {
-    try {
-      generatedReport = await generateElectionReconciliationReport(prisma, election.id, {
-        trigger: "auto_on_end",
-        generatedBy: req.adminUser?.username || "system",
-        flushAuditLogs,
-      });
-      await logAudit(
-        "Security: Generated election reconciliation report",
-        `${election.title} — status: ${generatedReport.reconciliationStatus}, tally: ${generatedReport.tallyFingerprint.tallyHash.slice(0, 12)}…`,
-        { mandatory: true }
-      );
-      await flushAuditLogs();
-    } catch (err) {
-      console.error("[report:auto_on_end]", err?.message || err);
-    }
-  }
-
   const voteCount = await countDistinctElectionVoters(election.id);
-  const summary = toElectionSummary(election, voteCount);
-  if (generatedReport) {
-    res.json({
-      ...summary,
-      hasReport: true,
-      reconciliationStatus: generatedReport.reconciliationStatus,
-      reportGeneratedAt: generatedReport.generatedAt,
-      tallyHash: generatedReport.tallyFingerprint.tallyHash,
-      report: generatedReport,
-    });
-    return;
-  }
-  const existingReport = prisma.electionReport
-    ? await prisma.electionReport.findUnique({ where: { electionId: election.id } })
-    : null;
-  res.json({
-    ...summary,
-    hasReport: Boolean(existingReport),
-    reconciliationStatus: existingReport?.reconciliationStatus || null,
-    reportGeneratedAt: existingReport?.generatedAt || null,
-    tallyHash: existingReport?.tallyHash || null,
-  });
+  res.json(toElectionSummary(election, voteCount));
 }));
-
-app.get(
-  "/api/elections/:id/report",
-  requirePermission("elections:view", "results:view", "results:export", "audit:view"),
-  asyncHandler(async (req, res) => {
-    res.setHeader("Cache-Control", "no-store, private");
-    const saved = prisma.electionReport
-      ? await prisma.electionReport.findUnique({ where: { electionId: req.params.id } })
-      : null;
-    if (saved?.report) {
-      return res.json(saved.report);
-    }
-    const election = await prisma.election.findUnique({ where: { id: req.params.id } });
-    if (!election) return res.status(404).json({ message: "Election not found." });
-    if (election.status === "ended") {
-      const report = await generateElectionReconciliationReport(prisma, election.id, {
-        trigger: "on_demand",
-        generatedBy: req.adminUser?.username || "system",
-        flushAuditLogs,
-      });
-      return res.json(report);
-    }
-    return res.status(404).json({
-      message: "Reconciliation report is generated automatically when the election ends.",
-    });
-  })
-);
-
-app.post(
-  "/api/elections/:id/report",
-  requirePermission("elections:manage", "results:export", "audit:view"),
-  asyncHandler(async (req, res) => {
-    res.setHeader("Cache-Control", "no-store, private");
-    const report = await generateElectionReconciliationReport(prisma, req.params.id, {
-      trigger: "manual_regenerate",
-      generatedBy: req.adminUser?.username || "system",
-      flushAuditLogs,
-    });
-    await logAudit(
-      "Security: Regenerated election reconciliation report",
-      `${report.electionTitle} — status: ${report.reconciliationStatus} by ${req.adminUser.username}`,
-      { mandatory: true }
-    );
-    await flushAuditLogs();
-    res.json(report);
-  })
-);
 
 app.patch("/api/elections/:id", requirePermission("elections:edit"), asyncHandler(async (req, res) => {
   const existing = await prisma.election.findUnique({ where: { id: req.params.id } });
@@ -2275,12 +2164,6 @@ app.patch("/api/elections/:id", requirePermission("elections:edit"), asyncHandle
 
 app.delete("/api/elections/:id", requirePermission("elections:delete"), asyncHandler(async (req, res) => {
   await prisma.election.delete({ where: { id: req.params.id } });
-  if (prisma.electionReport) {
-    await prisma.electionReport.deleteMany({ where: { electionId: req.params.id } });
-  }
-  if (prisma.submissionEvent) {
-    await prisma.submissionEvent.deleteMany({ where: { electionId: req.params.id } });
-  }
   await invalidateCandidateCaches();
   await logAudit("Deleted election", `election ${req.params.id} by ${req.adminUser.username}`);
   res.status(204).end();
@@ -3101,16 +2984,6 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
     });
 
     if (!result.ok) {
-      const activeElections = await prisma.election.findMany({
-        where: { status: "active" },
-        select: { id: true },
-      });
-      await recordRejectedSubmission(prisma, {
-        electionIds: activeElections.map((e) => e.id),
-        statusCode: result.aborted ? 499 : result.status,
-        reason: result.message || "Ballot submission rejected",
-        endpoint: "/api/ballots/submit",
-      });
       if (result.aborted) {
         return res.writableEnded
           ? undefined
@@ -3191,68 +3064,25 @@ app.post("/api/votes", requireAuthorizedDevice, asyncHandler(async (req, res) =>
     prisma.election.findUnique({ where: { id: cleanElectionId } }),
   ]);
 
-  if (!voter || voter.status !== "Verified") {
-    await recordRejectedSubmission(prisma, {
-      electionIds: [cleanElectionId],
-      statusCode: 403,
-      reason: "Only verified voters can vote.",
-      endpoint: "/api/votes",
-    });
-    return res.status(403).json({ message: "Only verified voters can vote.", confirmationStatus: "failed_retryable", canRetry: false });
-  }
+  if (!voter || voter.status !== "Verified") return res.status(403).json({ message: "Only verified voters can vote.", confirmationStatus: "failed_retryable", canRetry: false });
   if (!cleanSecret || !safeSecretEqual(voter.secretCode, cleanSecret)) {
-    const reason = cleanSecret ? "Invalid voting credentials for this ballot." : "Voting credentials are required to vote.";
-    await recordRejectedSubmission(prisma, {
-      electionIds: [cleanElectionId],
-      statusCode: 403,
-      reason,
-      endpoint: "/api/votes",
-    });
     return res.status(403).json({
-      message: reason,
+      message: cleanSecret ? "Invalid voting credentials for this ballot." : "Voting credentials are required to vote.",
       confirmationStatus: "failed_retryable",
       canRetry: false,
     });
   }
   if (voter.accessRevoked) {
     if (voter.hasVoted) {
-      await recordRejectedSubmission(prisma, {
-        electionIds: [cleanElectionId],
-        statusCode: 409,
-        reason: "Your ballot has already been submitted and recorded.",
-        endpoint: "/api/votes",
-      });
       return res.status(409).json({ message: "Your ballot has already been submitted and recorded.", confirmationStatus: "already_submitted", canRetry: false });
     }
-    await recordRejectedSubmission(prisma, {
-      electionIds: [cleanElectionId],
-      statusCode: 403,
-      reason: "This access code is no longer valid.",
-      endpoint: "/api/votes",
-    });
     return res.status(403).json({ message: "This access code is no longer valid.", confirmationStatus: "failed_retryable", canRetry: false });
   }
-  if (!election || election.status !== "active") {
-    await recordRejectedSubmission(prisma, {
-      electionIds: [cleanElectionId],
-      statusCode: 400,
-      reason: "This election is not active.",
-      endpoint: "/api/votes",
-    });
-    return res.status(400).json({ message: "This election is not active.", confirmationStatus: "failed_retryable", canRetry: false });
-  }
+  if (!election || election.status !== "active") return res.status(400).json({ message: "This election is not active.", confirmationStatus: "failed_retryable", canRetry: false });
 
   const [hydratedElection] = await hydrateElectionsWithCandidates(prisma, [election]);
   const candidate = (Array.isArray(hydratedElection.candidates) ? hydratedElection.candidates : []).find((item) => item.id === cleanCandidateId);
-  if (!candidate) {
-    await recordRejectedSubmission(prisma, {
-      electionIds: [cleanElectionId],
-      statusCode: 400,
-      reason: "Selected candidate was not found.",
-      endpoint: "/api/votes",
-    });
-    return res.status(400).json({ message: "Selected candidate was not found.", confirmationStatus: "failed_retryable", canRetry: true });
-  }
+  if (!candidate) return res.status(400).json({ message: "Selected candidate was not found.", confirmationStatus: "failed_retryable", canRetry: true });
 
   const smsConfig = getSmsConfigStatus();
   const smsCode = voter.smsVerificationCode || generateVerificationCode();
@@ -3287,12 +3117,6 @@ app.post("/api/votes", requireAuthorizedDevice, asyncHandler(async (req, res) =>
     });
   } catch (error) {
     if (error.code === "P2002") {
-      await recordRejectedSubmission(prisma, {
-        electionIds: [cleanElectionId],
-        statusCode: 409,
-        reason: "You have already voted in this election.",
-        endpoint: "/api/votes",
-      });
       return res.status(409).json({
         message: "You have already voted in this election.",
         confirmationStatus: "already_submitted",
@@ -3763,8 +3587,6 @@ app.post("/api/settings/reset-elections", requirePermission("danger:reset"), asy
   await prisma.candidate.deleteMany();
   await prisma.position.deleteMany();
   await prisma.election.deleteMany();
-  if (prisma.electionReport) await prisma.electionReport.deleteMany();
-  if (prisma.submissionEvent) await prisma.submissionEvent.deleteMany();
   await prisma.voter.updateMany({
     data: {
       hasVoted: false,

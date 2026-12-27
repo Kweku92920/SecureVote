@@ -437,20 +437,11 @@
 }
 
 @media print {
-  @page {
-    margin: 12mm;
-  }
-  html, body {
+  body {
     background: #ffffff !important;
     color: #0f172a !important;
-    overflow: visible !important;
   }
   .no-print {
     display: none !important;
-  }
-  main {
-    padding: 0 !important;
-    margin: 0 !important;
-    max-width: none !important;
   }
 }

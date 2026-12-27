@@ -14,8 +14,6 @@ const COLLECTIONS = {
   smsBroadcast: "SmsBroadcast",
   smsDeliveryLog: "SmsDeliveryLog",
   smsJob: "SmsJob",
-  electionReport: "ElectionReport",
-  submissionEvent: "SubmissionEvent",
   setting: "Setting",
   authorizedDevice: "AuthorizedDevice",
 };
@@ -243,9 +241,6 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.smsDeliveryLog).createIndex({ phone: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.smsJob).createIndex({ jobKey: 1 }, { unique: true }),
     db.collection(COLLECTIONS.smsJob).createIndex({ status: 1, nextAttemptAt: 1 }),
-    db.collection(COLLECTIONS.electionReport).createIndex({ electionId: 1 }, { unique: true }),
-    db.collection(COLLECTIONS.electionReport).createIndex({ generatedAt: -1 }),
-    db.collection(COLLECTIONS.submissionEvent).createIndex({ electionId: 1, outcome: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.setting).createIndex({ singleton: 1 }, { unique: true }),
     db.collection(COLLECTIONS.authorizedDevice).createIndex(
       { tokenHash: 1 },
@@ -1332,64 +1327,6 @@ const makeCrudClient = (session = null) => {
       },
     },
 
-    electionReport: {
-      findMany: async (args = {}) => runQueryList("electionReport", args),
-      findUnique: async ({ where, select } = {}) => {
-        const col = await getCollection("electionReport");
-        const doc = await col.findOne(toMongoFilter(where), opts);
-        return serializeDoc(doc, select);
-      },
-      upsert: async ({ where, update = {}, create = {} }) => {
-        const col = await getCollection("electionReport");
-        const filter = toMongoFilter(where);
-        const now = new Date();
-        const safeUpdate = sanitizeDataForWrite(update);
-        const safeCreate = sanitizeDataForWrite(create);
-        const insertOnly = {};
-        for (const [k, v] of Object.entries(safeCreate)) {
-          if (!(k in safeUpdate)) insertOnly[k] = v;
-        }
-        const updateDoc = {
-          $set: { ...safeUpdate, updatedAt: now },
-          $setOnInsert: { ...insertOnly, createdAt: now },
-        };
-        const result = await col.findOneAndUpdate(filter, updateDoc, {
-          upsert: true,
-          returnDocument: "after",
-          ...opts,
-        });
-        const doc = result?.value !== undefined ? result.value : result;
-        return serializeDoc(doc);
-      },
-      deleteMany: async ({ where } = {}) => {
-        const col = await getCollection("electionReport");
-        const result = await col.deleteMany(toMongoFilter(where), opts);
-        return { count: result.deletedCount };
-      },
-    },
-
-    submissionEvent: {
-      findMany: async (args = {}) => runQueryList("submissionEvent", args),
-      count: async ({ where } = {}) => {
-        const col = await getCollection("submissionEvent");
-        return col.countDocuments(toMongoFilter(where), opts);
-      },
-      create: async ({ data }) => {
-        const col = await getCollection("submissionEvent");
-        const doc = {
-          ...sanitizeDataForWrite(data),
-          createdAt: data?.createdAt instanceof Date ? data.createdAt : new Date(),
-        };
-        const result = await col.insertOne(doc, opts);
-        return serializeDoc({ _id: result.insertedId, ...doc });
-      },
-      deleteMany: async ({ where } = {}) => {
-        const col = await getCollection("submissionEvent");
-        const result = await col.deleteMany(toMongoFilter(where), opts);
-        return { count: result.deletedCount };
-      },
-    },
-
     setting: {
       upsert: async ({ where, update, create }) => {
         const col = await getCollection("setting");
@@ -1575,7 +1512,6 @@ const MEMORY_UNIQUE_INDEXES = {
   role: [["name"]],
   adminSession: [["tokenHash"]],
   smsJob: [["jobKey"]],
-  electionReport: [["electionId"]],
   setting: [["singleton"]],
   authorizedDevice: [["tokenHash"], ["enrollmentCodeHash"]],
 };
@@ -1635,8 +1571,6 @@ const MEMORY_DEFAULT_FIELDS = {
     lastError: null,
     completedAt: null,
   }),
-  electionReport: () => ({}),
-  submissionEvent: () => ({ outcome: "rejected" }),
   setting: () => ({ ...DEFAULT_SETTINGS }),
   authorizedDevice: () => ({
     notes: "",

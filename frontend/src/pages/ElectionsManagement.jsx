@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import { Pencil, Plus, Search, LayoutGrid, List, Vote, Trash2, Pause, Play, Square, RotateCcw, FileCheck2 } from "lucide-react";
+import { Pencil, Plus, Search, LayoutGrid, List, Vote, Trash2, Pause, Play, Square, RotateCcw } from "lucide-react";
 import ElectionCard from "../components/ElectionCard";
 import CreateElectionModal from "../components/CreateElectionModal";
-import ReconciliationReportModal from "../components/ReconciliationReportModal";
 import { api, formatDateRange } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
@@ -42,7 +41,6 @@ const actionLabels = {
 };
 
 const ElectionsManagement = ({ user }) => {
-  const isSuperAdmin = Boolean(user?.isSuperAdmin || user?.roleType === "Super Admin");
   const canCreate = hasPermission(user, "elections:create");
   const canEdit = hasPermission(user, "elections:edit");
   const canManageStatus = hasPermission(user, "elections:manage");
@@ -53,7 +51,6 @@ const ElectionsManagement = ({ user }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingElection, setEditingElection] = useState(null);
   const [detailElection, setDetailElection] = useState(null);
-  const [reportElection, setReportElection] = useState(null);
   const [electionsDataset, setElectionsDataset] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const confirm = useConfirm();
@@ -120,15 +117,7 @@ const ElectionsManagement = ({ user }) => {
         current.map((item) => (item.id === updated.id ? updated : item))
       );
       if (detailElection?.id === updated.id) setDetailElection(updated);
-      if (updated.status === "ended") {
-        toast.success("Election ended. Formal reconciliation report generated.");
-        if (isSuperAdmin) {
-          setDetailElection(null);
-          setReportElection(updated);
-        }
-      } else {
-        toast.success(`Election marked ${statusLabels[updated.status] || updated.status}.`);
-      }
+      toast.success(`Election marked ${statusLabels[updated.status] || updated.status}.`);
     } catch (error) {
       toast.error(error.message);
     }
@@ -280,11 +269,6 @@ const ElectionsManagement = ({ user }) => {
               onStatusChange={canManageStatus ? () => handleStatusChange(election) : undefined}
               onEdit={canEdit ? () => setEditingElection(election) : undefined}
               onDelete={canDelete ? () => handleDelete(election.id) : undefined}
-              onViewReport={
-                isSuperAdmin && election.status === "ended"
-                  ? () => setReportElection(election)
-                  : undefined
-              }
             />
           ))}
         </div>
@@ -341,16 +325,6 @@ const ElectionsManagement = ({ user }) => {
                       </td>
                       <td className="py-3.5 pl-4 pr-5 text-right">
                         <div className="inline-flex items-center gap-1">
-                          {isSuperAdmin && election.status === "ended" && (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => setReportElection(election)}
-                            >
-                              <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              Report
-                            </Button>
-                          )}
                           {canManageStatus && (
                             <Button
                               variant="ghost"
@@ -434,19 +408,6 @@ const ElectionsManagement = ({ user }) => {
                   Edit
                 </Button>
               )}
-              {isSuperAdmin && detailElection.status === "ended" && (
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    const target = detailElection;
-                    setDetailElection(null);
-                    setReportElection(target);
-                  }}
-                >
-                  <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  Report
-                </Button>
-              )}
               {canManageStatus && (
                 <Button variant="secondary" onClick={() => handleStatusChange(detailElection)}>
                   {(actionLabels[detailElection.status] || actionLabels.draft).label}
@@ -499,11 +460,6 @@ const ElectionsManagement = ({ user }) => {
           </div>
         )}
       </Modal>
-
-      <ReconciliationReportModal
-        election={reportElection}
-        onClose={() => setReportElection(null)}
-      />
     </div>
   );
 };
