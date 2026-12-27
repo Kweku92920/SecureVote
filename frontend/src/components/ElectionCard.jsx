@@ -1,5 +1,5 @@
 import React from "react";
-import { Pencil, Trash2, Pause, Play, Square, RotateCcw, Users, Vote } from "lucide-react";
+import { Pencil, Trash2, Pause, Play, Square, RotateCcw, Users, Vote, FileCheck2 } from "lucide-react";
 import { Badge, Button, Card, getAccentPalette, statusToTone } from "./ui";
 
 const statusActionMeta = {
@@ -28,6 +28,7 @@ const ElectionCard = ({
   onStatusChange,
   onEdit,
   onDelete,
+  onViewReport,
 }) => {
   const action = statusActionMeta[status] || statusActionMeta.draft;
   const ActionIcon = action.icon;
@@ -69,16 +70,24 @@ const ElectionCard = ({
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               {onDetails && (
                 <Button variant="secondary" size="sm" onClick={onDetails}>
                   Details
                 </Button>
               )}
-              <Button variant="ghost" size="sm" onClick={onStatusChange}>
-                <ActionIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                {action.label}
-              </Button>
+              {onViewReport && status === "ended" && (
+                <Button variant="secondary" size="sm" onClick={onViewReport}>
+                  <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Report
+                </Button>
+              )}
+              {onStatusChange && (
+                <Button variant="ghost" size="sm" onClick={onStatusChange}>
+                  <ActionIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                  {action.label}
+                </Button>
+              )}
             </div>
             <div className="inline-flex items-center gap-1 shrink-0">
               {onEdit && (
