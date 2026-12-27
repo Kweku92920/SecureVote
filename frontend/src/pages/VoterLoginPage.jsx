@@ -61,7 +61,7 @@ const VoterLoginPage = ({ onLogin }) => {
     setIsSubmitting(true);
     try {
       const response = await api.post("/auth/voter", { secretCode: secretCode.trim() });
-      onLogin(response.user);
+      onLogin(response.user, response.sessionToken);
       toast.success(t("welcomeBallotReady"));
       navigate("/voter");
     } catch (error) {
@@ -247,7 +247,10 @@ const VoterLoginPage = ({ onLogin }) => {
                 </div>
 
                 {formError && (
-                  <div className="p-3 rounded-[10px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
+                  <div
+                    role="alert"
+                    className="p-3 rounded-[10px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]"
+                  >
                     <FieldError className="mt-0">{formError}</FieldError>
                   </div>
                 )}

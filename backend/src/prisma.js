@@ -10,6 +10,7 @@ const COLLECTIONS = {
   admin: "Admin",
   role: "Role",
   adminSession: "AdminSession",
+  voterSession: "VoterSession",
   auditLog: "AuditLog",
   smsBroadcast: "SmsBroadcast",
   smsDeliveryLog: "SmsDeliveryLog",
@@ -232,6 +233,9 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.adminSession).createIndex({ tokenHash: 1 }, { unique: true }),
     db.collection(COLLECTIONS.adminSession).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     db.collection(COLLECTIONS.adminSession).createIndex({ adminId: 1 }),
+    db.collection(COLLECTIONS.voterSession).createIndex({ voterId: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.voterSession).createIndex({ tokenHash: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.voterSession).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ createdAt: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ seq: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ event: 1, createdAt: -1 }),
@@ -1049,6 +1053,49 @@ const makeCrudClient = (session = null) => {
       },
     },
 
+    voterSession: {
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("voterSession");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      findMany: async (args = {}) => runQueryList("voterSession", args),
+      create: async ({ data }) => {
+        const col = await getCollection("voterSession");
+        const now = new Date();
+        const doc = {
+          ...sanitizeDataForWrite(data),
+          lastActiveAt: data?.lastActiveAt instanceof Date ? data.lastActiveAt : now,
+          createdAt: now,
+        };
+        try {
+          const result = await col.insertOne(doc, opts);
+          return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("voterSession");
+        try {
+          const result = await col.findOneAndUpdate(
+            toMongoFilter(where),
+            { $set: sanitizeDataForWrite(data) },
+            { returnDocument: "after", ...opts }
+          );
+          if (!result) throw createError("P2025", "Voter session not found", 404);
+          return serializeDoc(result);
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("voterSession");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
     auditLog: {
       findMany: async (args = {}) => runQueryList("auditLog", args),
       findFirst: async (args = {}) => {
@@ -1511,6 +1558,7 @@ const MEMORY_UNIQUE_INDEXES = {
   admin: [["username"]],
   role: [["name"]],
   adminSession: [["tokenHash"]],
+  voterSession: [["voterId"], ["tokenHash"]],
   smsJob: [["jobKey"]],
   setting: [["singleton"]],
   authorizedDevice: [["tokenHash"], ["enrollmentCodeHash"]],
@@ -1558,6 +1606,12 @@ const MEMORY_DEFAULT_FIELDS = {
     isLocked: false,
   }),
   adminSession: () => ({}),
+  voterSession: () => ({
+    deviceId: null,
+    deviceHint: "",
+    createdIp: "",
+    lastActiveAt: new Date(),
+  }),
   auditLog: () => ({}),
   smsBroadcast: () => ({}),
   smsDeliveryLog: () => ({}),
@@ -1797,7 +1851,7 @@ const makeMemoryCrud = (store, name) => {
       createOne(data, {
         enforceElectionFk: name === "position" || name === "candidate",
         stringifyElectionId: name === "position" || name === "candidate",
-        withUpdatedAt: !["vote", "adminSession", "auditLog", "smsBroadcast", "smsDeliveryLog"].includes(name),
+        withUpdatedAt: !["vote", "adminSession", "voterSession", "auditLog", "smsBroadcast", "smsDeliveryLog"].includes(name),
       }),
     createMany: async ({ data = [] } = {}) => {
       if (!Array.isArray(data) || data.length === 0) {
@@ -1882,6 +1936,7 @@ const makeMemoryCrud = (store, name) => {
       const [removed] = store[name].splice(idx, 1);
       if (name === "voter") {
         store.vote = store.vote.filter((v) => v.voterId !== removed.id);
+        store.voterSession = (store.voterSession || []).filter((s) => s.voterId !== removed.id);
       } else if (name === "election") {
         store.position = store.position.filter((p) => p.electionId !== removed.id);
         store.candidate = store.candidate.filter((c) => c.electionId !== removed.id);
@@ -1900,6 +1955,7 @@ const makeMemoryCrud = (store, name) => {
       if (targets.length && name === "voter") {
         const idSet = new Set(targets.map((t) => t.id));
         store.vote = store.vote.filter((v) => !idSet.has(v.voterId));
+        store.voterSession = (store.voterSession || []).filter((s) => !idSet.has(s.voterId));
       } else if (targets.length && name === "election") {
         const idSet = new Set(targets.map((t) => t.id));
         store.position = store.position.filter((p) => !idSet.has(p.electionId));

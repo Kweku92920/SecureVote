@@ -104,6 +104,17 @@ import {
   sanitizeDeviceRecord,
   sanitizeUserAgentHint,
 } from "./deviceService.js";
+import {
+  SESSION_ACTIVE_CONFLICT_MESSAGE,
+  acquireVoterSession,
+  clearVoterSessionCookies,
+  logoutVoterSession,
+  revokeAllSessionsForVoter,
+  revokeAllSessionsForVoters,
+  sanitizeVoterForClient,
+  setVoterSessionCookies,
+  validateActiveVoterSession,
+} from "./voterSessionService.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -188,11 +199,14 @@ const buildRevokeVoterData = () => ({
   secretCode: `REVOKED-${Date.now()}-${generateVoterCode().replace(/^VOT-/, "")}`,
 });
 
-const revokeVoterSecret = async (voterId, client = prisma) =>
-  client.voter.update({
+const revokeVoterSecret = async (voterId, client = prisma) => {
+  const updated = await client.voter.update({
     where: { id: voterId },
     data: buildRevokeVoterData(),
   });
+  await revokeAllSessionsForVoter(client, voterId);
+  return updated;
+};
 
 const SETTINGS_CACHE_TTL_SECONDS = Math.max(10, Number(process.env.SETTINGS_CACHE_TTL_SECONDS) || 60);
 
@@ -1007,8 +1021,46 @@ app.get("/api/voter-access/status", requireAuthorizedDevice, asyncHandler(async 
   });
 }));
 
+const requireVoterSession = asyncHandler(async (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  const result = await validateActiveVoterSession(prisma, req);
+  if (!result.ok) {
+    return res.status(result.status).json({
+      code: result.code,
+      message: result.message,
+    });
+  }
+  req.voterSession = result.session;
+  req.voter = result.voter;
+  return next();
+});
+
+const sanitizeBallotSubmissionId = (raw) => {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) return null;
+  return value.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || null;
+};
+
+const isPostCommitSubmissionMatch = async (voterId, submissionId) => {
+  const cleanVoterId = typeof voterId === "string" ? voterId.trim() : "";
+  const cleanSubmissionId = sanitizeBallotSubmissionId(submissionId);
+  if (!cleanVoterId || !cleanSubmissionId) return null;
+  const voter = await prisma.voter.findUnique({ where: { id: cleanVoterId } });
+  if (!voter || !voter.lastSubmissionId || voter.lastSubmissionId !== cleanSubmissionId) {
+    return null;
+  }
+  return voter;
+};
+
 app.post("/api/auth/voter", requireAuthorizedDevice, asyncHandler(async (req, res) => {
-  const secretCode = String(req.body.secretCode || "").trim().toUpperCase();
+  res.setHeader("Cache-Control", "no-store, private");
+  if (typeof req.body?.secretCode !== "string") {
+    return res.status(401).json({ message: "Secret code was not found." });
+  }
+  const secretCode = req.body.secretCode.trim().toUpperCase();
+  if (!secretCode) {
+    return res.status(401).json({ message: "Secret code was not found." });
+  }
   const voter = await prisma.voter.findUnique({ where: { secretCode } });
 
   if (!voter) return res.status(401).json({ message: "Secret code was not found." });
@@ -1018,35 +1070,118 @@ app.post("/api/auth/voter", requireAuthorizedDevice, asyncHandler(async (req, re
   if (voter.status !== "Verified") return res.status(403).json({ message: "This voter is not verified yet." });
 
   const ballotSessionMinutes = await getBallotSessionMinutes();
-  const sessionExpiresAt = new Date(Date.now() + ballotSessionMinutes * 60 * 1000).toISOString();
+  const clientIp = getAuditClientIp(req);
+  const acquired = await acquireVoterSession(prisma, {
+    voterId: voter.id,
+    ballotSessionMinutes,
+    clientIp,
+    userAgent: req.headers["user-agent"],
+    deviceId: req.authorizedDevice?.id || null,
+  });
+
+  if (!acquired.ok) {
+    await logAudit(
+      "Security: Duplicate voter login blocked",
+      `Blocked concurrent sign-in attempt for voter ${voter.id} (${voter.name}) — code already active on another device`,
+      {
+        ipAddress: clientIp,
+        endpoint: "POST /api/auth/voter",
+        method: "POST",
+        reason: "session_active_other_device",
+      }
+    );
+    return res.status(acquired.status).json({
+      code: acquired.code,
+      message: SESSION_ACTIVE_CONFLICT_MESSAGE,
+    });
+  }
+
+  const sessionExpiresAt = acquired.expiresAt.toISOString();
+  setVoterSessionCookies(res, req, acquired);
 
   await logAudit("Voter login", `${voter.name} accessed voter dashboard`);
   res.json({
-    user: {
-      role: "voter",
-      ...voter,
-      sessionExpiresAt,
-      ballotSessionMinutes,
-    },
+    user: sanitizeVoterForClient(voter, { sessionExpiresAt, ballotSessionMinutes }),
+    sessionToken: acquired.sessionToken,
   });
 }));
 
-/** Called after voting session ends; requires the same secret code used to sign in. */
-app.post("/api/auth/revoke-access", requireAuthorizedDevice, asyncHandler(async (req, res) => {
-  const voterId = String(req.body.voterId || "");
-  const secretCode = String(req.body.secretCode || "").trim().toUpperCase();
-  if (!voterId || !secretCode) return res.status(400).json({ message: "Invalid request." });
+app.get("/api/auth/voter/session", requireAuthorizedDevice, asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  const result = await validateActiveVoterSession(prisma, req);
+  if (!result.ok) {
+    return res.json({
+      authenticated: false,
+      code: result.code,
+    });
+  }
+  const ballotSessionMinutes = await getBallotSessionMinutes();
+  const sessionExpiresAt = new Date(result.session.expiresAt).toISOString();
+  res.json({
+    authenticated: true,
+    sessionExpiresAt,
+    user: sanitizeVoterForClient(result.voter, { sessionExpiresAt, ballotSessionMinutes }),
+  });
+}));
 
-  const voter = await prisma.voter.findUnique({ where: { id: voterId } });
-  if (!voter || voter.secretCode !== secretCode) {
-    return res.status(403).json({ message: "Unable to expire this session." });
+app.get("/api/auth/voter/me", requireAuthorizedDevice, requireVoterSession, asyncHandler(async (req, res) => {
+  const ballotSessionMinutes = await getBallotSessionMinutes();
+  const sessionExpiresAt = new Date(req.voterSession.expiresAt).toISOString();
+  res.json({
+    user: sanitizeVoterForClient(req.voter, { sessionExpiresAt, ballotSessionMinutes }),
+  });
+}));
+
+app.post("/api/auth/voter/logout", requireAuthorizedDevice, asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  const outcome = await logoutVoterSession(prisma, req);
+  if (outcome.mismatch) {
+    await logAudit(
+      "Security: Unauthorized voter logout attempt",
+      "Blocked logout attempt with mismatched device binding token",
+      {
+        ipAddress: getAuditClientIp(req),
+        endpoint: "POST /api/auth/voter/logout",
+        method: "POST",
+        reason: "device_binding_mismatch",
+      }
+    );
+    return res.status(403).json({
+      code: "VOTER_DEVICE_MISMATCH",
+      message: SESSION_ACTIVE_CONFLICT_MESSAGE,
+    });
   }
 
+  clearVoterSessionCookies(res, req);
+  if (outcome.deleted && outcome.voterId) {
+    await logAudit("Voter logout", `Voter ${outcome.voterId} ended active session`);
+  }
+  res.json({ ok: true });
+}));
+
+/** Called after voting session ends; requires an active bound voter session. */
+app.post("/api/auth/revoke-access", requireAuthorizedDevice, requireVoterSession, asyncHandler(async (req, res) => {
+  const requestedVoterId = typeof req.body?.voterId === "string" ? req.body.voterId.trim() : "";
+  if (requestedVoterId && requestedVoterId !== req.voterSession.voterId) {
+    return res.status(403).json({
+      code: "VOTER_SESSION_MISMATCH",
+      message: "You can only expire your own voting session.",
+    });
+  }
+
+  if (req.body?.secretCode !== undefined && req.body?.secretCode !== null && req.body?.secretCode !== "") {
+    if (typeof req.body.secretCode !== "string" || !safeSecretEqual(req.voter.secretCode, req.body.secretCode)) {
+      return res.status(403).json({ message: "Unable to expire this session." });
+    }
+  }
+
+  const voterId = req.voter.id;
   await revokeVoterSecret(voterId);
-  await logAudit("Revoked voter access", `${voter.name} secret code retired after voting`);
+  clearVoterSessionCookies(res, req);
+  await logAudit("Revoked voter access", `${req.voter.name} secret code retired after voting`);
 
   const { smsSenderId } = await getSmsSettings();
-  const smsVerification = voter.hasVoted
+  const smsVerification = req.voter.hasVoted
     ? await dispatchVoterVerificationSms(prisma, voterId, {
         trigger: "sign_off",
         markSignedOff: true,
@@ -2278,21 +2413,34 @@ app.post("/api/voters/send-verification-sms", requirePermission("voters:verify_s
 
 app.get("/api/voters", requirePermission("voters:view", "cards:view"), asyncHandler(async (req, res) => {
   const participation = typeof req.query.participation === "string" ? req.query.participation.trim().toLowerCase() : "all";
-  const [voters, voteVoterRows] = await Promise.all([
+  const [voters, voteVoterRows, activeSessions] = await Promise.all([
     prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.vote.findMany({ select: { voterId: true } }),
+    prisma.voterSession.findMany({
+      where: { expiresAt: { gt: new Date() } },
+      select: { voterId: true, expiresAt: true },
+    }),
   ]);
   const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
-  const enriched = voters.map((v) => ({
-    ...v,
-    hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
-    smsStatus: v.smsStatus || "not_sent",
-    smsVerificationCode: v.smsVerificationCode || null,
-    smsSentAt: v.smsSentAt || null,
-    smsError: v.smsError || null,
-    votedAt: v.votedAt || null,
-    signedOffAt: v.signedOffAt || null,
-  }));
+  const sessionByVoterId = new Map();
+  for (const s of activeSessions) {
+    if (s.voterId) sessionByVoterId.set(s.voterId, s.expiresAt);
+  }
+  const enriched = voters.map((v) => {
+    const activeExpiresAt = sessionByVoterId.get(v.id) || null;
+    return {
+      ...v,
+      hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
+      hasActiveSession: Boolean(activeExpiresAt),
+      activeSessionExpiresAt: activeExpiresAt ? new Date(activeExpiresAt).toISOString() : null,
+      smsStatus: v.smsStatus || "not_sent",
+      smsVerificationCode: v.smsVerificationCode || null,
+      smsSentAt: v.smsSentAt || null,
+      smsError: v.smsError || null,
+      votedAt: v.votedAt || null,
+      signedOffAt: v.signedOffAt || null,
+    };
+  });
 
   if (participation === "voted") {
     return res.json(enriched.filter((v) => v.hasVoted));
@@ -2695,13 +2843,25 @@ app.post("/api/voters/import", requirePermission("voters:import"), asyncHandler(
   res.status(201).json(results);
 }));
 
+app.post("/api/voters/:id/revoke-session", requirePermission("voters:approve", "voters:regenerate"), asyncHandler(async (req, res) => {
+  const voter = await prisma.voter.findUnique({ where: { id: req.params.id } });
+  if (!voter) return res.status(404).json({ message: "Voter not found." });
+  const result = await revokeAllSessionsForVoter(prisma, req.params.id);
+  await logAudit(
+    "Admin revoked voter session",
+    `Ended active session (${result.count}) for ${voter.name} by ${req.adminUser.username}`
+  );
+  res.json({ ok: true, revoked: result.count });
+}));
+
 app.patch("/api/voters/:id/regenerate", requirePermission("voters:regenerate"), asyncHandler(async (req, res) => {
   const voter = await prisma.voter.update({
     where: { id: req.params.id },
     data: { secretCode: generateVoterCode(), accessRevoked: false },
   });
+  await revokeAllSessionsForVoter(prisma, req.params.id);
   await logAudit("Regenerated voter code", `${voter.name} received a new secret code`);
-  res.json(voter);
+  res.json({ ...voter, hasActiveSession: false, activeSessionExpiresAt: null });
 }));
 
 app.patch("/api/voters/:id", requirePermission("voters:edit", "voters:approve"), asyncHandler(async (req, res) => {
@@ -2743,8 +2903,15 @@ app.patch("/api/voters/:id", requirePermission("voters:edit", "voters:approve"),
     where: { id: req.params.id },
     data: { name, phone, status },
   });
+  if (status !== "Verified") {
+    await revokeAllSessionsForVoter(prisma, req.params.id);
+  }
   await logAudit("Updated voter", `${updated.name} record updated`);
-  res.json(updated);
+  res.json(
+    status !== "Verified"
+      ? { ...updated, hasActiveSession: false, activeSessionExpiresAt: null }
+      : updated
+  );
 }));
 
 app.post("/api/voters/bulk-update", requirePermission("voters:approve"), asyncHandler(async (req, res) => {
@@ -2756,6 +2923,9 @@ app.post("/api/voters/bulk-update", requirePermission("voters:approve"), asyncHa
   }
 
   const result = await prisma.voter.updateMany({ where: { id: { in: ids } }, data: { status } });
+  if (status !== "Verified") {
+    await revokeAllSessionsForVoters(prisma, ids);
+  }
   await logAudit("Updated voters", `${result.count} voter records set to ${status}`);
   res.json({ updated: result.count, status });
 }));
@@ -2773,6 +2943,7 @@ app.post("/api/voters/bulk-delete", requirePermission("voters:delete"), asyncHan
   if (!ids.length) return res.status(400).json({ message: "Select at least one voter to delete." });
 
   const result = await prisma.voter.deleteMany({ where: { id: { in: ids } } });
+  await revokeAllSessionsForVoters(prisma, ids);
   await logAudit("Deleted voters", `${result.count} voter records deleted by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
@@ -2783,12 +2954,14 @@ app.post("/api/voters/delete-all", requirePermission("voters:delete"), asyncHand
   }
 
   const result = await prisma.voter.deleteMany({ where: {} });
+  await prisma.voterSession.deleteMany({ where: {} }).catch(() => {});
   await logAudit("Deleted all voters", `${result.count} voter records deleted by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
 
 app.delete("/api/voters/:id", requirePermission("voters:delete"), asyncHandler(async (req, res) => {
   await prisma.voter.delete({ where: { id: req.params.id } });
+  await revokeAllSessionsForVoter(prisma, req.params.id);
   await logAudit("Deleted voter", `voter ${req.params.id} by ${req.adminUser.username}`);
   res.status(204).end();
 }));
@@ -2899,10 +3072,17 @@ app.get("/api/results/verify", requirePermission("results:view", "results:export
   res.json(buildResultsVerificationReceipt(enriched));
 }));
 
-app.get("/api/positions/active", requireAuthorizedDevice, asyncHandler(async (req, res) => {
+app.get("/api/positions/active", requireAuthorizedDevice, requireVoterSession, asyncHandler(async (req, res) => {
+  const requestedVoterId = typeof req.query.voterId === "string" ? req.query.voterId.trim() : "";
+  if (requestedVoterId && requestedVoterId !== req.voterSession.voterId) {
+    return res.status(403).json({
+      code: "VOTER_SESSION_MISMATCH",
+      message: "Active session does not match the requested voter.",
+    });
+  }
+  const voterId = req.voterSession.voterId;
   const positions = await getActivePositions(prisma);
-  const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
-  const existingVotes = voterId
+  const existingVotes = positions.length
     ? await prisma.vote.findMany({
         where: { voterId, electionId: { in: [...new Set(positions.map((position) => position.electionId))] } },
         select: { electionId: true, position: true },
@@ -2929,6 +3109,7 @@ app.get("/api/results/podium", requirePermission("results:view", "results:broadc
 }));
 
 app.post("/api/ballots/confirm", requireAuthorizedDevice, asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
   const voterId = typeof req.body?.voterId === "string" ? req.body.voterId.trim() : "";
   const submissionId = typeof req.body?.submissionId === "string" ? req.body.submissionId.trim() : null;
   const secretCode = typeof req.body?.secretCode === "string" ? req.body.secretCode.trim() : null;
@@ -2937,16 +3118,42 @@ app.post("/api/ballots/confirm", requireAuthorizedDevice, asyncHandler(async (re
     return res.status(400).json({ message: "voterId is required." });
   }
 
-  const status = await checkBallotConfirmationStatus(prisma, {
-    voterId,
-    submissionId,
-    secretCode,
-  });
+  const sessionCheck = await validateActiveVoterSession(prisma, req);
+  if (sessionCheck.ok) {
+    if (sessionCheck.voter.id !== voterId) {
+      return res.status(403).json({
+        code: "VOTER_SESSION_MISMATCH",
+        message: "Active session does not match this ballot.",
+      });
+    }
+    const status = await checkBallotConfirmationStatus(prisma, {
+      voterId,
+      submissionId,
+      secretCode,
+      authenticatedVoterId: sessionCheck.voter.id,
+    });
+    return res.json(status);
+  }
 
-  res.json(status);
+  // Allow read-only post-commit confirmation ONLY when the exact idempotent submissionId matches.
+  const committedVoter = await isPostCommitSubmissionMatch(voterId, submissionId);
+  if (committedVoter && committedVoter.hasVoted) {
+    const status = await checkBallotConfirmationStatus(prisma, {
+      voterId,
+      submissionId,
+      secretCode: null,
+    });
+    return res.json(status);
+  }
+
+  return res.status(sessionCheck.status).json({
+    code: sessionCheck.code,
+    message: sessionCheck.message,
+  });
 }));
 
 app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
   const { voterId, votes, submissionId = null, secretCode = null, revokeAfterSubmit = true } = req.body || {};
   if (typeof voterId !== "string" || !voterId.trim()) {
     return res.status(400).json({
@@ -2957,6 +3164,45 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
   }
   const cleanVoterId = voterId.trim();
   const cleanSecretCode = typeof secretCode === "string" ? secretCode.trim() : "";
+
+  const sessionCheck = await validateActiveVoterSession(prisma, req);
+  if (sessionCheck.ok) {
+    if (sessionCheck.voter.id !== cleanVoterId) {
+      return res.status(403).json({
+        code: "VOTER_SESSION_MISMATCH",
+        message: "Active session does not match this ballot.",
+        confirmationStatus: "failed_retryable",
+        canRetry: false,
+      });
+    }
+  } else {
+    // Allow strictly read-only idempotent replay ONLY if this exact submissionId already committed.
+    const committedVoter = await isPostCommitSubmissionMatch(cleanVoterId, submissionId);
+    if (committedVoter && committedVoter.hasVoted) {
+      const status = await checkBallotConfirmationStatus(prisma, {
+        voterId: cleanVoterId,
+        submissionId,
+        secretCode: null,
+      });
+      if (status.confirmationStatus === "recorded" || status.confirmationStatus === "already_submitted") {
+        clearVoterSessionCookies(res, req);
+        return res.status(200).json({
+          ok: true,
+          confirmationStatus: "recorded",
+          alreadyRecorded: true,
+          recordedAt: status.recordedAt || committedVoter.votedAt || new Date().toISOString(),
+          positionsSubmitted: status.positionsSubmitted,
+          smsVerification: status.smsVerification || null,
+        });
+      }
+    }
+    return res.status(sessionCheck.status).json({
+      code: sessionCheck.code,
+      message: sessionCheck.message,
+      confirmationStatus: "failed_retryable",
+      canRetry: false,
+    });
+  }
 
   let clientAborted = false;
   const onResponseClose = () => {
@@ -2974,9 +3220,10 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
       votes,
       submissionId,
       secretCode: cleanSecretCode || null,
-      requireSecretCode: true,
+      requireSecretCode: false,
       shouldAbort: () => clientAborted,
       revokeAccessData: revokeAfterSubmit ? buildRevokeVoterData() : null,
+      revokeSessions: Boolean(revokeAfterSubmit),
       voterUpdateExtra: {
         smsVerificationCode: smsCode,
         smsStatus: initialSmsStatus,
@@ -3001,6 +3248,10 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
         positionsSubmitted: result.positionsSubmitted ?? null,
         smsVerification: result.smsVerification || null,
       });
+    }
+
+    if (revokeAfterSubmit) {
+      clearVoterSessionCookies(res, req);
     }
 
     // Idempotent retry: first submission already committed — do not duplicate audit logs or SMS.
@@ -3049,7 +3300,7 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
   }
 }));
 
-app.post("/api/votes", requireAuthorizedDevice, asyncHandler(async (req, res) => {
+app.post("/api/votes", requireAuthorizedDevice, requireVoterSession, asyncHandler(async (req, res) => {
   const { voterId, electionId, candidateId, secretCode } = req.body || {};
   if (typeof voterId !== "string" || !voterId.trim() || typeof electionId !== "string" || !electionId.trim() || typeof candidateId !== "string" || !candidateId.trim()) {
     return res.status(400).json({ message: "voterId, electionId, and candidateId are required.", confirmationStatus: "failed_retryable", canRetry: false });
@@ -3059,15 +3310,22 @@ app.post("/api/votes", requireAuthorizedDevice, asyncHandler(async (req, res) =>
   const cleanCandidateId = candidateId.trim();
   const cleanSecret = typeof secretCode === "string" ? secretCode.trim() : "";
 
-  const [voter, election] = await Promise.all([
-    prisma.voter.findUnique({ where: { id: cleanVoterId } }),
-    prisma.election.findUnique({ where: { id: cleanElectionId } }),
-  ]);
+  if (cleanVoterId !== req.voterSession.voterId) {
+    return res.status(403).json({
+      code: "VOTER_SESSION_MISMATCH",
+      message: "Active session does not match this voter.",
+      confirmationStatus: "failed_retryable",
+      canRetry: false,
+    });
+  }
+
+  const voter = req.voter;
+  const election = await prisma.election.findUnique({ where: { id: cleanElectionId } });
 
   if (!voter || voter.status !== "Verified") return res.status(403).json({ message: "Only verified voters can vote.", confirmationStatus: "failed_retryable", canRetry: false });
-  if (!cleanSecret || !safeSecretEqual(voter.secretCode, cleanSecret)) {
+  if (cleanSecret && !safeSecretEqual(voter.secretCode, cleanSecret)) {
     return res.status(403).json({
-      message: cleanSecret ? "Invalid voting credentials for this ballot." : "Voting credentials are required to vote.",
+      message: "Invalid voting credentials for this ballot.",
       confirmationStatus: "failed_retryable",
       canRetry: false,
     });
@@ -3587,6 +3845,7 @@ app.post("/api/settings/reset-elections", requirePermission("danger:reset"), asy
   await prisma.candidate.deleteMany();
   await prisma.position.deleteMany();
   await prisma.election.deleteMany();
+  await prisma.voterSession.deleteMany().catch(() => {});
   await prisma.voter.updateMany({
     data: {
       hasVoted: false,

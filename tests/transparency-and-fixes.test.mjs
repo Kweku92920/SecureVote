@@ -35,12 +35,24 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const { port } = server.address();
 const baseUrl = `http://127.0.0.1:${port}`;
 
-const req = async (method, path, { token, body, headers = {} } = {}) => {
+const extractCookies = (res) => {
+  const list = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+  if (list.length) return list.map((h) => h.split(";")[0]).join("; ");
+  const single = res.headers.get("set-cookie") || "";
+  return single
+    .split(/,\s*(?=[^;=\s]+=)/)
+    .map((h) => h.split(";")[0])
+    .filter((p) => p.includes("="))
+    .join("; ");
+};
+
+const req = async (method, path, { token, cookie, body, headers = {} } = {}) => {
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
       ...headers,
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -53,6 +65,12 @@ const req = async (method, path, { token, body, headers = {} } = {}) => {
     json = { raw: text };
   }
   return { status: res.status, headers: res.headers, body: json };
+};
+
+const loginVoter = async (secretCode) => {
+  const res = await req("POST", "/api/auth/voter", { body: { secretCode } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  return { token: res.body.sessionToken, cookie: extractCookies(res) };
 };
 
 const resetDb = async () => {
@@ -250,9 +268,9 @@ try {
   });
 
   // ─── Item 6 & 7: Ownership check, ballot secrecy, idempotency, anti-stuffing ──
-  await test("Item 6 & 7: /api/ballots/submit enforces secretCode, protects ballot secrecy, and is idempotent", async () => {
-    // Missing secretCode rejected
-    const missingCode = await req("POST", "/api/ballots/submit", {
+  await test("Item 6 & 7: /api/ballots/submit enforces bound session & secretCode, protects ballot secrecy, and is idempotent", async () => {
+    // Unauthenticated submission rejected (401)
+    const missingAuth = await req("POST", "/api/ballots/submit", {
       body: {
         voterId: voter1.id,
         submissionId: "sec-missing-1",
@@ -262,10 +280,13 @@ try {
         ],
       },
     });
-    assert.equal(missingCode.status, 403);
+    assert.equal(missingAuth.status, 401);
 
-    // Wrong secretCode rejected
+    const v1Session = await loginVoter(voter1.secretCode);
+
+    // Wrong secretCode (when supplied explicitly) rejected even with valid session
     const wrongCode = await req("POST", "/api/ballots/submit", {
+      ...v1Session,
       body: {
         voterId: voter1.id,
         secretCode: "VOT-WRONG00",
@@ -280,9 +301,9 @@ try {
 
     // Valid submit succeeds and omits raw votes linking voterId -> candidateId
     const okSubmit = await req("POST", "/api/ballots/submit", {
+      ...v1Session,
       body: {
         voterId: voter1.id,
-        secretCode: voter1.secretCode,
         submissionId: "sec-valid-1",
         revokeAfterSubmit: true,
         votes: [
@@ -301,7 +322,6 @@ try {
     const replay = await req("POST", "/api/ballots/submit", {
       body: {
         voterId: voter1.id,
-        secretCode: voter1.secretCode,
         submissionId: "sec-valid-1",
         votes: [
           { positionId: `${electionId}:President`, candidateId: candB.id },
@@ -313,11 +333,11 @@ try {
     assert.equal(replay.body.alreadyRecorded, true);
     assert.equal(await prisma.vote.count({ where: { voterId: voter1.id } }), 2);
 
-    // Conflicting duplicate submission with revoked code & new submissionId is blocked (403)
+    // Conflicting duplicate submission after session revocation & new submissionId is blocked (401)
     const dup = await req("POST", "/api/ballots/submit", {
+      ...v1Session,
       body: {
         voterId: voter1.id,
-        secretCode: voter1.secretCode,
         submissionId: "sec-dup-2",
         votes: [
           { positionId: `${electionId}:President`, candidateId: candB.id },
@@ -325,7 +345,7 @@ try {
         ],
       },
     });
-    assert.equal(dup.status, 403);
+    assert.equal(dup.status, 401);
     assert.equal(await prisma.vote.count({ where: { voterId: voter1.id } }), 2);
 
     // Confirm audit logs do not leak voterId-to-candidateId mapping
@@ -336,16 +356,24 @@ try {
     assert.equal(auditDump.includes(candB.id), false);
   });
 
-  await test("Item 2 & 6: POST /api/votes enforces secretCode, runs atomically, and omits vote mapping", async () => {
-    const noSecret = await req("POST", "/api/votes", {
+  await test("Item 2 & 6: POST /api/votes enforces bound session & secretCode, runs atomically, and omits vote mapping", async () => {
+    const noSession = await req("POST", "/api/votes", {
       body: { voterId: voter2.id, electionId, candidateId: candB.id },
     });
-    assert.equal(noSecret.status, 403);
+    assert.equal(noSession.status, 401);
+
+    const v2Session = await loginVoter(voter2.secretCode);
+
+    const wrongSecret = await req("POST", "/api/votes", {
+      ...v2Session,
+      body: { voterId: voter2.id, secretCode: "VOT-WRONG00", electionId, candidateId: candB.id },
+    });
+    assert.equal(wrongSecret.status, 403);
 
     const okVote = await req("POST", "/api/votes", {
+      ...v2Session,
       body: {
         voterId: voter2.id,
-        secretCode: voter2.secretCode,
         electionId,
         candidateId: candB.id,
       },
@@ -356,9 +384,9 @@ try {
 
     // Ballot stuffing rejected
     const secondVote = await req("POST", "/api/votes", {
+      ...v2Session,
       body: {
         voterId: voter2.id,
-        secretCode: voter2.secretCode,
         electionId,
         candidateId: candA.id,
       },
@@ -451,8 +479,10 @@ try {
     assert.equal(receiptStr.includes(voter1.id), false);
 
     // Casting a new vote changes the deterministic tallyHash
+    const v3Session = await loginVoter(voter3.secretCode);
     const cast3 = await req("POST", "/api/votes", {
-      body: { voterId: voter3.id, secretCode: voter3.secretCode, electionId, candidateId: candA.id },
+      ...v3Session,
+      body: { voterId: voter3.id, electionId, candidateId: candA.id },
     });
     assert.equal(cast3.status, 201);
 

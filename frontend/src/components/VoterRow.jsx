@@ -8,6 +8,7 @@ import {
   MessageSquare,
   AlertCircle,
   Vote,
+  LogOut,
 } from "lucide-react";
 import { Badge, Button, getAccentPalette, statusToTone } from "./ui";
 
@@ -31,12 +32,15 @@ const VoterRow = ({
   status,
   hasVoted,
   accessRevoked,
+  hasActiveSession,
   smsStatus,
   smsVerificationCode,
   smsError,
   selected,
   onSelect,
   onRegenerate,
+  onRevokeSession,
+  revokingSession,
   onSendSms,
   sendingSms,
   onEdit,
@@ -89,24 +93,29 @@ const VoterRow = ({
         </span>
       </td>
       <td className="py-3.5 px-4 text-left">
-        <Badge tone={accessRevoked ? "danger" : statusToTone(status)}>
-          {accessRevoked ? (
-            <>
-              <Clock className="w-3 h-3" aria-hidden="true" />
-              Signed off
-            </>
-          ) : status === "Verified" ? (
-            <>
-              <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-              Verified
-            </>
-          ) : (
-            <>
-              <Clock className="w-3 h-3" aria-hidden="true" />
-              Pending
-            </>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={accessRevoked ? "danger" : statusToTone(status)}>
+            {accessRevoked ? (
+              <>
+                <Clock className="w-3 h-3" aria-hidden="true" />
+                Signed off
+              </>
+            ) : status === "Verified" ? (
+              <>
+                <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                Verified
+              </>
+            ) : (
+              <>
+                <Clock className="w-3 h-3" aria-hidden="true" />
+                Pending
+              </>
+            )}
+          </Badge>
+          {hasActiveSession && !accessRevoked && (
+            <Badge tone="cyan">Active</Badge>
           )}
-        </Badge>
+        </div>
       </td>
       <td className="py-3.5 px-4 text-left">
         <Badge tone={hasVoted ? "success" : "neutral"}>
@@ -162,6 +171,19 @@ const VoterRow = ({
               className="h-8.5 w-8.5"
             >
               <Pencil className="w-3.5 h-3.5" />
+            </Button>
+          )}
+          {onRevokeSession && hasActiveSession && (
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={revokingSession}
+              onClick={onRevokeSession}
+              title="End active session"
+              aria-label={`End active session for ${name}`}
+              className="h-8.5 w-8.5"
+            >
+              <LogOut className="w-3.5 h-3.5" />
             </Button>
           )}
           <Button

@@ -173,14 +173,16 @@ const buildSmsSummary = (voter) =>
 
 export const checkBallotConfirmationStatus = async (
   prisma,
-  { voterId, submissionId = null, secretCode = null } = {}
+  { voterId, submissionId = null, secretCode = null, authenticatedVoterId = null } = {}
 ) => {
   const cleanVoterId = typeof voterId === "string" ? voterId.trim() : "";
   const cleanSubmissionId = sanitizeSubmissionId(submissionId);
   const cleanSecret =
     typeof secretCode === "string" ? secretCode.trim().toUpperCase() : "";
+  const sessionMatches =
+    Boolean(authenticatedVoterId) && String(authenticatedVoterId).trim() === cleanVoterId;
 
-  if (!cleanVoterId || (!cleanSubmissionId && !cleanSecret)) {
+  if (!cleanVoterId || (!sessionMatches && !cleanSubmissionId && !cleanSecret)) {
     return {
       confirmationStatus: "unknown",
       recorded: null,
@@ -218,7 +220,7 @@ export const checkBallotConfirmationStatus = async (
     voter.lastSubmissionId === cleanSubmissionId;
   const matchedSecret = Boolean(cleanSecret) && safeCodeEqual(voter.secretCode, cleanSecret);
 
-  if (!matchedSubmission && !matchedSecret) {
+  if (!sessionMatches && !matchedSubmission && !matchedSecret) {
     return {
       confirmationStatus: "unknown",
       recorded: null,
@@ -286,6 +288,7 @@ export const submitFullBallot = async (
     shouldAbort = null,
     revokeAccess,
     revokeAccessData = null,
+    revokeSessions = false,
     voterUpdateExtra = null,
   }
 ) => {
@@ -445,6 +448,10 @@ export const submitFullBallot = async (
 
       if (!revokeAccessData && typeof revokeAccess === "function") {
         await revokeAccess(tx, voterId);
+      }
+
+      if ((revokeAccessData || revokeSessions) && typeof tx.voterSession?.deleteMany === "function") {
+        await tx.voterSession.deleteMany({ where: { voterId } });
       }
 
       return records;

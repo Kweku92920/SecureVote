@@ -87,7 +87,6 @@ const VoterDashboard = ({ user, onLogout }) => {
   const submittingRef = useRef(false);
 
   const voterId = user?.id;
-  const voterSecretCode = user?.secretCode || null;
   const sessionExpiresAt = user?.sessionExpiresAt;
 
   const loadPositions = useCallback(async () => {
@@ -198,9 +197,8 @@ const VoterDashboard = ({ user, onLogout }) => {
             {
               voterId,
               submissionId: submissionIdRef.current,
-              secretCode: voterSecretCode,
             },
-            { timeoutMs: 10000 }
+            { timeoutMs: 10000, skipAuthRedirect: true }
           );
 
           if (check?.confirmationStatus === "recorded") {
@@ -280,7 +278,7 @@ const VoterDashboard = ({ user, onLogout }) => {
       );
       return "unknown";
     },
-    [voterId, voterSecretCode, pendingPositions.length, buildRecordedSummary, t]
+    [voterId, pendingPositions.length, buildRecordedSummary, t]
   );
 
   const submitBallot = useCallback(
@@ -325,7 +323,6 @@ const VoterDashboard = ({ user, onLogout }) => {
           "/ballots/submit",
           {
             voterId,
-            secretCode: voterSecretCode,
             submissionId: submissionIdRef.current,
             votes,
             revokeAfterSubmit: true,
@@ -394,7 +391,6 @@ const VoterDashboard = ({ user, onLogout }) => {
     },
     [
       voterId,
-      voterSecretCode,
       isVoting,
       sessionLocked,
       pendingPositions,
