@@ -451,9 +451,9 @@ const ElectionsManagement = ({ user }) => {
                 </dd>
               </div>
               <div>
-                <dt className="text-[var(--sv-text-muted)]">Max votes / write-in</dt>
+                <dt className="text-[var(--sv-text-muted)]">Max votes per voter</dt>
                 <dd className="font-medium text-[var(--sv-text)] mt-0.5 tabular-nums">
-                  {detailElection.maxVotes ?? 1} · {detailElection.allowWriteIn ? "Write-ins allowed" : "Fixed list"}
+                  {detailElection.maxVotes ?? 1}
                 </dd>
               </div>
             </dl>

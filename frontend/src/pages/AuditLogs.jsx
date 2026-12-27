@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import { ChevronLeft, ChevronRight, FileText, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, Search, ShieldCheck, ShieldAlert } from "lucide-react";
 import { api } from "../lib/api";
 import { Button, Card, EmptyState, Input, PageHeader, Skeleton } from "../components/ui";
 
@@ -18,6 +18,25 @@ const AuditLogs = () => {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyReport, setVerifyReport] = useState(null);
+
+  const handleVerifyIntegrity = async () => {
+    try {
+      setVerifying(true);
+      const report = await api.get("/audit-logs/verify");
+      setVerifyReport(report);
+      if (report?.valid) {
+        toast.success("Audit trail integrity verified.");
+      } else {
+        toast.error(report?.reason || "Integrity issue detected in audit trail.");
+      }
+    } catch (error) {
+      toast.error(error.message || "Could not verify audit trail integrity.");
+    } finally {
+      setVerifying(false);
+    }
+  };
 
   const loadLogs = useCallback(async (type, nextPage) => {
     const query = new URLSearchParams({ type, page: String(nextPage), limit: String(pageSize) });
@@ -68,8 +87,50 @@ const AuditLogs = () => {
     <div className="space-y-6 text-left">
       <PageHeader
         title="Audit logs"
-        description="Inspect authentication records and administrative changes across the platform."
+        description="Inspect authentication records, administrative changes, and tamper-evident trail verification."
+        actions={
+          <Button variant="secondary" size="sm" onClick={handleVerifyIntegrity} loading={verifying}>
+            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            Verify integrity
+          </Button>
+        }
       />
+
+      {verifyReport && (
+        <div
+          role="status"
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[var(--sv-radius-lg)] border px-4 py-3 text-[13px] ${
+            verifyReport.valid
+              ? "border-emerald-200 bg-emerald-50/80 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
+              : "border-rose-200 bg-rose-50/80 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200"
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            {verifyReport.valid ? (
+              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            ) : (
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            )}
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-semibold">
+                {verifyReport.valid
+                  ? `Chain intact — ${verifyReport.chainedEntries} verified entr${verifyReport.chainedEntries === 1 ? "y" : "ies"}`
+                  : `Integrity alert at entry #${verifyReport.brokenAtSeq ?? "?"}`}
+              </p>
+              <p className="text-[12px] opacity-85 break-all">
+                {verifyReport.valid
+                  ? verifyReport.headHash
+                    ? `Latest fingerprint: ${verifyReport.headHash.slice(0, 24)}…`
+                    : "No hash-chained entries recorded yet."
+                  : verifyReport.reason}
+              </p>
+            </div>
+          </div>
+          <Button variant="ghost" size="sm" onClick={() => setVerifyReport(null)} className="self-start sm:self-center shrink-0">
+            Dismiss
+          </Button>
+        </div>
+      )}
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div

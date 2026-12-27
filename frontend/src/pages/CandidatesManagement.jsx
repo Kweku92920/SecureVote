@@ -35,7 +35,7 @@ const CandidatesManagement = ({ user }) => {
   const [importOpen, setImportOpen] = useState(false);
   const [editingCandidate, setEditingCandidate] = useState(null);
   const [dragActive, setDragActive] = useState(false);
-  const [form, setForm] = useState({ electionId: "", name: "", position: "", photoUrl: "", party: "Independent" });
+  const [form, setForm] = useState({ electionId: "", name: "", position: "", photoUrl: "" });
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -100,14 +100,13 @@ const CandidatesManagement = ({ user }) => {
     return candidates.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
-        c.position.toLowerCase().includes(q) ||
-        String(c.party || "").toLowerCase().includes(q)
+        c.position.toLowerCase().includes(q)
     );
   }, [candidates, searchQuery]);
 
   const openCreateDrawer = () => {
     setEditingCandidate(null);
-    setForm({ electionId: selectedElectionId, name: "", position: "", photoUrl: "", party: "Independent" });
+    setForm({ electionId: selectedElectionId, name: "", position: "", photoUrl: "" });
     setDrawerOpen(true);
   };
 
@@ -118,7 +117,6 @@ const CandidatesManagement = ({ user }) => {
       name: candidate.name || "",
       position: candidate.position || "",
       photoUrl: candidate.photoUrl || "",
-      party: candidate.party || "Independent",
     });
     setDrawerOpen(true);
   };
@@ -129,15 +127,11 @@ const CandidatesManagement = ({ user }) => {
       name: form.name.trim(),
       position: form.position.trim(),
       photoUrl: form.photoUrl.trim(),
-      party: form.party.trim() || "Independent",
     };
 
     if (!payload.electionId) return toast.error("Select an election first.");
     if (!payload.name) return toast.error("Candidate name is required.");
     if (!payload.position) return toast.error("Position is required.");
-    if (!editingCandidate && !payload.photoUrl) {
-      return toast.error("Candidate photo URL or upload is required.");
-    }
 
     try {
       setSaving(true);
@@ -148,7 +142,7 @@ const CandidatesManagement = ({ user }) => {
         await api.post("/candidates", payload);
         toast.success("Candidate added.");
       }
-      setForm({ electionId: selectedElectionId, name: "", position: "", photoUrl: "", party: "Independent" });
+      setForm({ electionId: selectedElectionId, name: "", position: "", photoUrl: "" });
       setEditingCandidate(null);
       setDrawerOpen(false);
       const targetPage = editingCandidate ? page : 1;
@@ -312,7 +306,6 @@ const CandidatesManagement = ({ user }) => {
                 <tr className="border-b border-[var(--sv-border)] bg-[var(--sv-surface-hover)] text-[12px] font-medium text-[var(--sv-text-muted)]">
                   <th className="py-2.5 pl-5 pr-4 font-medium">Candidate</th>
                   <th className="py-2.5 px-4 font-medium">Position</th>
-                  <th className="py-2.5 px-4 font-medium">Party / affiliation</th>
                   <th className="py-2.5 px-4 font-medium">Election</th>
                   <th className="py-2.5 pl-4 pr-5 font-medium text-right">Actions</th>
                 </tr>
@@ -338,9 +331,6 @@ const CandidatesManagement = ({ user }) => {
                     </td>
                     <td className="py-3 px-4 text-[13px] text-[var(--sv-text-secondary)]">
                       {candidate.position}
-                    </td>
-                    <td className="py-3 px-4 text-[13px] text-[var(--sv-text-secondary)]">
-                      {candidate.party || "Independent"}
                     </td>
                     <td className="py-3 px-4 text-[13px] text-[var(--sv-text-muted)] truncate max-w-[200px]">
                       {electionById.get(candidate.electionId)?.title || candidate.electionId}
@@ -528,18 +518,8 @@ const CandidatesManagement = ({ user }) => {
             )}
           </div>
 
-          <div>
-            <Label htmlFor="cand-party">Party or affiliation</Label>
-            <Input
-              id="cand-party"
-              value={form.party}
-              onChange={(e) => setForm((c) => ({ ...c, party: e.target.value }))}
-              placeholder="Independent"
-            />
-          </div>
-
           <div className="space-y-2">
-            <Label htmlFor="cand-photo-url">Candidate portrait</Label>
+            <Label htmlFor="cand-photo-url">Candidate portrait (optional)</Label>
             <div
               onDragEnter={(e) => {
                 e.preventDefault();
@@ -564,30 +544,41 @@ const CandidatesManagement = ({ user }) => {
               <CandidateAvatar src={form.photoUrl} name={form.name || "C"} size="lg" />
               <div className="min-w-0 flex-1 space-y-1.5">
                 <p className="text-[12.5px] text-[var(--sv-text-secondary)]">
-                  Drop an image under 450KB or upload a file.
+                  Drop an image under 450KB, upload a file, or leave blank to use initials.
                 </p>
-                <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[var(--sv-radius-md)] border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[12.5px] font-medium text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] cursor-pointer transition-colors">
-                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                  Upload photo
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      handleFile(e.target.files?.[0]);
-                      e.target.value = "";
-                    }}
-                    disabled={saving}
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[var(--sv-radius-md)] border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[12.5px] font-medium text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] cursor-pointer transition-colors">
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    Upload photo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        handleFile(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                      disabled={saving}
+                    />
+                  </label>
+                  {form.photoUrl && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => setForm((c) => ({ ...c, photoUrl: "" }))}
+                      className="inline-flex items-center h-8 px-2.5 rounded-[var(--sv-radius-md)] text-[12.5px] font-medium text-[var(--sv-text-muted)] hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                    >
+                      Remove photo
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
             <Input
               id="cand-photo-url"
-              required={!editingCandidate}
               value={form.photoUrl}
               onChange={(e) => setForm((c) => ({ ...c, photoUrl: e.target.value }))}
-              placeholder="Or paste an image URL (https://...)"
+              placeholder="Or paste an image URL (https://...) — optional"
             />
           </div>
         </form>

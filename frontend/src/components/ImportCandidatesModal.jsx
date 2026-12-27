@@ -60,8 +60,7 @@ function parseCandidatesFromCsv(text) {
   const rowsStart = hasHeader ? 1 : 0;
   if (nameIdx < 0) nameIdx = 0;
   if (positionIdx < 0) positionIdx = 1;
-  if (partyIdx < 0 && !hasHeader) partyIdx = 2;
-  if (photoIdx < 0 && !hasHeader) photoIdx = 3;
+  if (photoIdx < 0 && !hasHeader) photoIdx = 2;
 
   const valid = [];
   let invalidCount = 0;
@@ -70,15 +69,17 @@ function parseCandidatesFromCsv(text) {
     const parts = splitCsvLine(lines[i]);
     const name = (parts[nameIdx] || "").trim();
     const position = (parts[positionIdx] || "").trim();
-    const party = partyIdx >= 0 ? (parts[partyIdx] || "").trim() || "Independent" : "Independent";
-    const photoUrl = photoIdx >= 0 ? (parts[photoIdx] || "").trim() : "";
+    let photoUrl = photoIdx >= 0 ? (parts[photoIdx] || "").trim() : "";
+    if (!hasHeader && parts.length >= 4 && partyIdx < 0 && !isSafePhotoUrl(photoUrl) && isSafePhotoUrl(parts[3])) {
+      photoUrl = (parts[3] || "").trim();
+    }
 
     if (!name || !position || !isSafePhotoUrl(photoUrl)) {
       invalidCount += 1;
       continue;
     }
 
-    valid.push({ name, position, party, photoUrl });
+    valid.push({ name, position, photoUrl });
   }
 
   return { valid, invalidCount };
@@ -119,7 +120,7 @@ const ImportCandidatesModal = ({ isOpen, onClose, elections = [], defaultElectio
       setParsedRows(valid);
       setInvalidCount(badRows);
       if (!valid.length) {
-        setError("No valid rows found. Include columns: name, position (optional: party, photoUrl).");
+        setError("No valid rows found. Include columns: name, position (optional: photoUrl).");
       }
     };
     reader.onerror = () => setError("Could not read the selected file.");
@@ -171,7 +172,7 @@ const ImportCandidatesModal = ({ isOpen, onClose, elections = [], defaultElectio
   };
 
   const downloadSample = () => {
-    const csv = 'name,position,party,photoUrl\n"Candidate Full Name","Position Title","Independent",\n';
+    const csv = 'name,position,photoUrl\n"Candidate Full Name","Position Title",\n';
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -186,7 +187,7 @@ const ImportCandidatesModal = ({ isOpen, onClose, elections = [], defaultElectio
       open={isOpen}
       onClose={handleClose}
       title="Import candidates from CSV"
-      description="Upload multiple candidates at once with columns: name, position (optional: party, photoUrl)."
+      description="Upload multiple candidates at once with columns: name, position (optional: photoUrl)."
       size="md"
       footer={
         <>
@@ -262,7 +263,7 @@ const ImportCandidatesModal = ({ isOpen, onClose, elections = [], defaultElectio
             {fileName || "Choose or drop candidate CSV file"}
           </p>
           <p className="text-[12.5px] text-[var(--sv-text-muted)] text-center">
-            UTF-8 CSV · name, position, party, photoUrl (optional)
+            UTF-8 CSV · name, position, photoUrl (optional)
           </p>
         </div>
 
@@ -286,21 +287,17 @@ const ImportCandidatesModal = ({ isOpen, onClose, elections = [], defaultElectio
                   <tr className="border-b border-[var(--sv-border)] text-[var(--sv-text-muted)] bg-[var(--sv-surface)] sticky top-0">
                     <th className="py-1.5 px-3 font-medium">Name</th>
                     <th className="py-1.5 px-3 font-medium">Position</th>
-                    <th className="py-1.5 px-3 font-medium">Party</th>
                     <th className="py-1.5 px-3 font-medium">Photo</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--sv-border)]">
                   {parsedRows.slice(0, 50).map((row, idx) => (
                     <tr key={`${row.name}-${row.position}-${idx}`}>
-                      <td className="py-1.5 px-3 font-medium text-[var(--sv-text)] truncate max-w-[140px]">
+                      <td className="py-1.5 px-3 font-medium text-[var(--sv-text)] truncate max-w-[160px]">
                         {row.name}
                       </td>
-                      <td className="py-1.5 px-3 text-[var(--sv-text-secondary)] truncate max-w-[120px]">
+                      <td className="py-1.5 px-3 text-[var(--sv-text-secondary)] truncate max-w-[140px]">
                         {row.position}
-                      </td>
-                      <td className="py-1.5 px-3 text-[var(--sv-text-secondary)] truncate max-w-[110px]">
-                        {row.party}
                       </td>
                       <td className="py-1.5 px-3 text-[var(--sv-text-muted)]">
                         {row.photoUrl ? "Included" : "Initials"}

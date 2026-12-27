@@ -13,6 +13,7 @@ const COLLECTIONS = {
   auditLog: "AuditLog",
   smsBroadcast: "SmsBroadcast",
   smsDeliveryLog: "SmsDeliveryLog",
+  smsJob: "SmsJob",
   setting: "Setting",
   authorizedDevice: "AuthorizedDevice",
 };
@@ -232,11 +233,14 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.adminSession).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     db.collection(COLLECTIONS.adminSession).createIndex({ adminId: 1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ createdAt: -1 }),
+    db.collection(COLLECTIONS.auditLog).createIndex({ seq: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ event: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.smsBroadcast).createIndex({ createdAt: -1 }),
     db.collection(COLLECTIONS.smsDeliveryLog).createIndex({ createdAt: -1 }),
     db.collection(COLLECTIONS.smsDeliveryLog).createIndex({ messageId: 1 }),
     db.collection(COLLECTIONS.smsDeliveryLog).createIndex({ phone: 1, createdAt: -1 }),
+    db.collection(COLLECTIONS.smsJob).createIndex({ jobKey: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.smsJob).createIndex({ status: 1, nextAttemptAt: 1 }),
     db.collection(COLLECTIONS.setting).createIndex({ singleton: 1 }, { unique: true }),
     db.collection(COLLECTIONS.authorizedDevice).createIndex(
       { tokenHash: 1 },
@@ -355,8 +359,14 @@ const buildCondition = (field, condition) => {
   if ("lt" in condition) {
     mongoCond.$lt = condition.lt instanceof Date ? condition.lt : condition.lt;
   }
+  if ("lte" in condition) {
+    mongoCond.$lte = condition.lte instanceof Date ? condition.lte : condition.lte;
+  }
   if ("gt" in condition) {
     mongoCond.$gt = condition.gt instanceof Date ? condition.gt : condition.gt;
+  }
+  if ("gte" in condition) {
+    mongoCond.$gte = condition.gte instanceof Date ? condition.gte : condition.gte;
   }
 
   if (Object.keys(mongoCond).length === 0) {
@@ -1041,6 +1051,10 @@ const makeCrudClient = (session = null) => {
 
     auditLog: {
       findMany: async (args = {}) => runQueryList("auditLog", args),
+      findFirst: async (args = {}) => {
+        const rows = await runQueryList("auditLog", { ...args, take: 1 });
+        return rows[0] ?? null;
+      },
       count: async ({ where } = {}) => {
         const col = await getCollection("auditLog");
         return col.countDocuments(toMongoFilter(where), opts);
@@ -1184,6 +1198,132 @@ const makeCrudClient = (session = null) => {
         const col = await getCollection("smsDeliveryLog");
         const result = await col.deleteMany(toMongoFilter(where), opts);
         return { count: result.deletedCount };
+      },
+    },
+
+    smsJob: {
+      findMany: async (args = {}) => runQueryList("smsJob", args),
+      findFirst: async (args = {}) => {
+        const rows = await runQueryList("smsJob", { ...args, take: 1 });
+        return rows[0] ?? null;
+      },
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("smsJob");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("smsJob");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("smsJob");
+        const now = new Date();
+        const doc = {
+          status: "pending",
+          attempts: 0,
+          maxAttempts: 5,
+          nextAttemptAt: now,
+          lockedAt: null,
+          lockedBy: null,
+          lastError: null,
+          completedAt: null,
+          ...sanitizeDataForWrite(data),
+          createdAt: now,
+          updatedAt: now,
+        };
+        try {
+          const result = await col.insertOne(doc, opts);
+          return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (error) {
+          throw mapMongoError(error);
+        }
+      },
+      upsert: async ({ where, update = {}, create = {} }) => {
+        const col = await getCollection("smsJob");
+        const filter = toMongoFilter(where);
+        const now = new Date();
+        const safeUpdate = sanitizeDataForWrite(update);
+        const safeCreate = {
+          status: "pending",
+          attempts: 0,
+          maxAttempts: 5,
+          nextAttemptAt: now,
+          lockedAt: null,
+          lockedBy: null,
+          lastError: null,
+          completedAt: null,
+          ...sanitizeDataForWrite(create),
+        };
+        const insertOnly = {};
+        for (const [k, v] of Object.entries(safeCreate)) {
+          if (!(k in safeUpdate)) insertOnly[k] = v;
+        }
+        const updateDoc = {
+          $set: { ...safeUpdate, updatedAt: now },
+          $setOnInsert: { ...insertOnly, createdAt: now },
+        };
+        const result = await col.findOneAndUpdate(filter, updateDoc, {
+          upsert: true,
+          returnDocument: "after",
+          ...opts,
+        });
+        const doc = result?.value !== undefined ? result.value : result;
+        return serializeDoc(doc);
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("smsJob");
+        const result = await col.findOneAndUpdate(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          { ...opts, returnDocument: "after" }
+        );
+        const doc = result?.value !== undefined ? result.value : result;
+        if (!doc) {
+          const err = new Error("Record not found.");
+          err.code = "P2025";
+          throw err;
+        }
+        return serializeDoc(doc);
+      },
+      updateMany: async ({ where, data } = {}) => {
+        const col = await getCollection("smsJob");
+        const result = await col.updateMany(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          opts
+        );
+        return { count: result.modifiedCount };
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("smsJob");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+      claimNextJob: async ({ workerId, now = new Date(), staleBefore } = {}) => {
+        const col = await getCollection("smsJob");
+        const filter = staleBefore
+          ? {
+              $or: [
+                { status: "pending", nextAttemptAt: { $lte: now } },
+                { status: "processing", lockedAt: { $lte: staleBefore } },
+              ],
+            }
+          : { status: "pending", nextAttemptAt: { $lte: now } };
+        const result = await col.findOneAndUpdate(
+          filter,
+          {
+            $set: { status: "processing", lockedAt: now, lockedBy: workerId || "worker", updatedAt: now },
+            $inc: { attempts: 1 },
+          },
+          {
+            sort: { nextAttemptAt: 1, createdAt: 1 },
+            returnDocument: "after",
+            ...opts,
+          }
+        );
+        const doc = result?.value !== undefined ? result.value : result;
+        return serializeDoc(doc);
       },
     },
 
@@ -1371,6 +1511,7 @@ const MEMORY_UNIQUE_INDEXES = {
   admin: [["username"]],
   role: [["name"]],
   adminSession: [["tokenHash"]],
+  smsJob: [["jobKey"]],
   setting: [["singleton"]],
   authorizedDevice: [["tokenHash"], ["enrollmentCodeHash"]],
 };
@@ -1400,7 +1541,7 @@ const MEMORY_DEFAULT_FIELDS = {
     order: 0,
   }),
   candidate: () => ({
-    party: "Independent",
+    party: "",
     color: "bg-emerald-600",
   }),
   vote: () => ({
@@ -1420,6 +1561,16 @@ const MEMORY_DEFAULT_FIELDS = {
   auditLog: () => ({}),
   smsBroadcast: () => ({}),
   smsDeliveryLog: () => ({}),
+  smsJob: () => ({
+    status: "pending",
+    attempts: 0,
+    maxAttempts: 5,
+    nextAttemptAt: new Date(),
+    lockedAt: null,
+    lockedBy: null,
+    lastError: null,
+    completedAt: null,
+  }),
   setting: () => ({ ...DEFAULT_SETTINGS }),
   authorizedDevice: () => ({
     notes: "",
@@ -1511,10 +1662,20 @@ const matchesCondition = (docValue, condition) => {
     const rhs = toComparable(condition.lt);
     if (lhs === null || rhs === null || !(lhs < rhs)) return false;
   }
+  if ("lte" in condition) {
+    const lhs = toComparable(docValue);
+    const rhs = toComparable(condition.lte);
+    if (lhs === null || rhs === null || !(lhs <= rhs)) return false;
+  }
   if ("gt" in condition) {
     const lhs = toComparable(docValue);
     const rhs = toComparable(condition.gt);
     if (lhs === null || rhs === null || !(lhs > rhs)) return false;
+  }
+  if ("gte" in condition) {
+    const lhs = toComparable(docValue);
+    const rhs = toComparable(condition.gte);
+    if (lhs === null || rhs === null || !(lhs >= rhs)) return false;
   }
   return true;
 };
@@ -1797,6 +1958,38 @@ const makeMemoryClient = () => {
   for (const key of Object.keys(COLLECTIONS)) {
     client[key] = makeMemoryCrud(store, key);
   }
+  client.smsJob.claimNextJob = async ({ workerId, now = new Date(), staleBefore } = {}) => {
+    const nowMs = now instanceof Date ? now.getTime() : Number(now);
+    const staleMs = staleBefore ? (staleBefore instanceof Date ? staleBefore.getTime() : Number(staleBefore)) : null;
+    const candidates = (store.smsJob || [])
+      .filter((job) => {
+        if (job.status === "pending") {
+          const nextMs = job.nextAttemptAt instanceof Date ? job.nextAttemptAt.getTime() : 0;
+          return nextMs <= nowMs;
+        }
+        if (staleMs !== null && job.status === "processing") {
+          const lockedMs = job.lockedAt instanceof Date ? job.lockedAt.getTime() : 0;
+          return lockedMs <= staleMs;
+        }
+        return false;
+      })
+      .sort((a, b) => {
+        const na = a.nextAttemptAt instanceof Date ? a.nextAttemptAt.getTime() : 0;
+        const nb = b.nextAttemptAt instanceof Date ? b.nextAttemptAt.getTime() : 0;
+        if (na !== nb) return na - nb;
+        const ca = a.createdAt instanceof Date ? a.createdAt.getTime() : 0;
+        const cb = b.createdAt instanceof Date ? b.createdAt.getTime() : 0;
+        return ca - cb;
+      });
+    const picked = candidates[0];
+    if (!picked) return null;
+    picked.status = "processing";
+    picked.lockedAt = new Date(nowMs);
+    picked.lockedBy = workerId || "worker";
+    picked.attempts = (picked.attempts || 0) + 1;
+    picked.updatedAt = new Date(nowMs);
+    return cloneValue(picked);
+  };
   client.$transaction = async (input) => {
     if (Array.isArray(input)) {
       return Promise.all(input);

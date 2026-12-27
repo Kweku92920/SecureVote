@@ -174,7 +174,7 @@ const VoterDashboard = ({ user, onLogout }) => {
         positionTitle: position.title,
         candidateName: candidate?.name || "Unknown candidate",
         candidatePhotoUrl: candidate?.photoUrl || "",
-        party: candidate?.party || "Independent",
+        party: candidate?.party || "",
         colorIndex,
       })),
     }),
@@ -325,6 +325,7 @@ const VoterDashboard = ({ user, onLogout }) => {
           "/ballots/submit",
           {
             voterId,
+            secretCode: voterSecretCode,
             submissionId: submissionIdRef.current,
             votes,
             revokeAfterSubmit: true,
@@ -393,6 +394,7 @@ const VoterDashboard = ({ user, onLogout }) => {
     },
     [
       voterId,
+      voterSecretCode,
       isVoting,
       sessionLocked,
       pendingPositions,
@@ -733,9 +735,11 @@ const VoterDashboard = ({ user, onLogout }) => {
                               <p className="text-[15.5px] font-extrabold text-[var(--sv-text)] truncate">
                                 {item.candidateName}
                               </p>
-                              <p className={`text-[12px] font-bold truncate ${p.softText}`}>
-                                {item.party}
-                              </p>
+                              {item.party ? (
+                                <p className={`text-[12px] font-bold truncate ${p.softText}`}>
+                                  {item.party}
+                                </p>
+                              ) : null}
                             </div>
                           </div>
 
@@ -1164,9 +1168,11 @@ const VoterDashboard = ({ user, onLogout }) => {
                         <p className="text-[14.5px] font-bold text-[var(--sv-text)] truncate">
                           {candidate?.name || "—"}
                         </p>
-                        <p className={`text-[11.5px] font-semibold truncate ${p.softText}`}>
-                          {candidate?.party || "Independent"}
-                        </p>
+                        {candidate?.party ? (
+                          <p className={`text-[11.5px] font-semibold truncate ${p.softText}`}>
+                            {candidate.party}
+                          </p>
+                        ) : null}
                       </div>
                     </div>
 

@@ -7,7 +7,6 @@ const initialState = {
   startTime: "",
   endTime: "",
   maxVotes: "1",
-  allowWriteIn: false,
 };
 
 const toDateTimeLocal = (value) => {
@@ -34,7 +33,6 @@ const CreateElectionModal = ({ isOpen, onClose, onCreate, initialElection = null
         startTime: toDateTimeLocal(initialElection.startTime),
         endTime: toDateTimeLocal(initialElection.endTime),
         maxVotes: String(initialElection.maxVotes ?? 1),
-        allowWriteIn: Boolean(initialElection.allowWriteIn),
       });
     } else {
       setFormData(initialState);
@@ -147,23 +145,6 @@ const CreateElectionModal = ({ isOpen, onClose, onCreate, initialElection = null
             className="tabular-nums max-w-[140px]"
           />
         </div>
-
-        <label className="flex items-start gap-3 p-3.5 rounded-[var(--sv-radius-md)] border border-[var(--sv-border)] bg-[var(--sv-surface-hover)] cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={formData.allowWriteIn}
-            onChange={(e) => setFormData({ ...formData, allowWriteIn: e.target.checked })}
-            className="mt-0.5 w-4 h-4 rounded-[4px] border-[var(--sv-border-strong)] accent-[var(--sv-primary)]"
-          />
-          <span className="space-y-0.5">
-            <span className="block text-[13.5px] font-medium text-[var(--sv-text)]">
-              Allow write-in candidates
-            </span>
-            <span className="block text-[12.5px] text-[var(--sv-text-muted)]">
-              Permit voters to nominate unlisted candidates on their ballot.
-            </span>
-          </span>
-        </label>
       </form>
     </Drawer>
   );

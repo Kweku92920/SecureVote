@@ -454,7 +454,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
         <ToggleRow
           id="pref-audit-logging"
           label="Audit logging"
-          description="Record administrative edits and login events for compliance review."
+          description="Record optional administrative edits, voter activity, and login events. Critical security and RBAC audit logs are always retained."
           checked={preferences.auditLogging}
           onToggle={() => canManageSettings && handleToggle("auditLogging")}
         />

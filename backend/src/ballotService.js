@@ -2,8 +2,20 @@
  * Full-ballot submission: exactly one vote per active ElectionID + candidate position.
  */
 
+import { timingSafeEqual } from "node:crypto";
 import { cached } from "./cacheService.js";
 import { hydrateElectionsWithCandidates } from "./candidateService.js";
+
+const safeCodeEqual = (stored, provided) => {
+  const a = typeof stored === "string" ? stored.trim().toUpperCase() : "";
+  const b = typeof provided === "string" ? provided.trim().toUpperCase() : "";
+  if (!a || !b || a.length !== b.length) return false;
+  try {
+    return timingSafeEqual(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+  } catch {
+    return false;
+  }
+};
 
 const ACTIVE_STATUS = "active";
 
@@ -204,10 +216,7 @@ export const checkBallotConfirmationStatus = async (
     Boolean(cleanSubmissionId) &&
     Boolean(voter.lastSubmissionId) &&
     voter.lastSubmissionId === cleanSubmissionId;
-  const matchedSecret =
-    Boolean(cleanSecret) &&
-    typeof voter.secretCode === "string" &&
-    voter.secretCode.trim().toUpperCase() === cleanSecret;
+  const matchedSecret = Boolean(cleanSecret) && safeCodeEqual(voter.secretCode, cleanSecret);
 
   if (!matchedSubmission && !matchedSecret) {
     return {
@@ -268,9 +277,20 @@ export const checkBallotConfirmationStatus = async (
 
 export const submitFullBallot = async (
   prisma,
-  { voterId, votes, submissionId = null, revokeAccess, revokeAccessData = null, voterUpdateExtra = null }
+  {
+    voterId,
+    votes,
+    submissionId = null,
+    secretCode = null,
+    requireSecretCode = false,
+    shouldAbort = null,
+    revokeAccess,
+    revokeAccessData = null,
+    voterUpdateExtra = null,
+  }
 ) => {
   const cleanSubmissionId = sanitizeSubmissionId(submissionId);
+  const cleanSecret = typeof secretCode === "string" ? secretCode.trim() : "";
   const activePositions = await getActivePositions(prisma);
   const electionIds = [...new Set(activePositions.map((p) => p.electionId))];
   const activeKeys = new Set(activePositions.map((p) => `${p.electionId}:${p.title}`));
@@ -316,6 +336,19 @@ export const submitFullBallot = async (
       smsVerification: buildSmsSummary(voter),
       votes: [],
       voter,
+    };
+  }
+
+  // Verify ownership when caller provides secretCode or route requires it (constant-time compare).
+  if ((requireSecretCode && !cleanSecret) || (cleanSecret && !safeCodeEqual(voter.secretCode, cleanSecret))) {
+    return {
+      ok: false,
+      status: 403,
+      confirmationStatus: "failed_retryable",
+      canRetry: false,
+      message: cleanSecret
+        ? "Invalid voting credentials for this ballot."
+        : "Voting credentials are required to submit a ballot.",
     };
   }
 
@@ -385,6 +418,18 @@ export const submitFullBallot = async (
     ...(voterUpdateExtra && typeof voterUpdateExtra === "object" ? voterUpdateExtra : {}),
     ...(revokeAccessData && typeof revokeAccessData === "object" ? revokeAccessData : {}),
   };
+
+  // Abort safely before starting the database transaction if the client already disconnected.
+  if (typeof shouldAbort === "function" && shouldAbort()) {
+    return {
+      ok: false,
+      status: 499,
+      aborted: true,
+      confirmationStatus: "unknown",
+      canRetry: true,
+      message: "Connection closed before your ballot was committed. Check confirmation status before retrying.",
+    };
+  }
 
   try {
     const createdVotes = await prisma.$transaction(async (tx) => {

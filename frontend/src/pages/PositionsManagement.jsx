@@ -661,7 +661,7 @@ const PositionsManagement = ({ user }) => {
                           {cand.name}
                         </p>
                         <p className="text-[12px] text-[var(--sv-text-muted)] truncate">
-                          {cand.party || "Independent"} · Currently: {cand.position || "Unassigned"}
+                          {cand.party ? `${cand.party} · ` : ""}Currently: {cand.position || "Unassigned"}
                         </p>
                       </div>
                     </div>

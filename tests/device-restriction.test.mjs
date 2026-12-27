@@ -397,6 +397,7 @@ try {
       cookie: boothAlphaCookie,
       body: {
         voterId: voter1.id,
+        secretCode: voter1.secretCode,
         submissionId: "multi-dev-1",
         votes: [{ positionId: `${election.id}:President`, candidateId: candidate.id }],
       },
@@ -405,6 +406,7 @@ try {
       cookie: bravoCookie,
       body: {
         voterId: voter2.id,
+        secretCode: voter2.secretCode,
         submissionId: "multi-dev-2",
         votes: [{ positionId: `${election.id}:President`, candidateId: candidate.id }],
       },

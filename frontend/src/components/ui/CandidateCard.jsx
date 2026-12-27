@@ -72,9 +72,11 @@ export const CandidateCard = ({
               <p className="text-[16.5px] font-bold text-[var(--sv-text)] leading-snug truncate">
                 {candidate.name}
               </p>
-              <p className={`text-[12.5px] font-semibold mt-0.5 truncate ${palette.softText}`}>
-                {candidate.party || t("independent")}
-              </p>
+              {candidate.party ? (
+                <p className={`text-[12.5px] font-semibold mt-0.5 truncate ${palette.softText}`}>
+                  {candidate.party}
+                </p>
+              ) : null}
             </div>
 
             <span

@@ -12,7 +12,11 @@ import {
   TrendingUp,
   Trophy,
   Tv,
+  ShieldCheck,
+  Copy,
+  Check,
 } from "lucide-react";
+import { toast } from "react-toastify";
 import { api } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import useLivePolling from "../hooks/useLivePolling";
@@ -25,6 +29,7 @@ import {
   Card,
   EmptyState,
   LiveStatusPill,
+  Modal,
   PageHeader,
   Select,
   Skeleton,
@@ -92,9 +97,11 @@ const LiveRaceChart = ({ rankings }) => {
                       </Badge>
                     )}
                   </div>
-                  <p className="text-[12.5px] font-medium text-[var(--sv-text-muted)] truncate">
-                    {candidate.party || "Independent"}
-                  </p>
+                  {candidate.party ? (
+                    <p className="text-[12.5px] font-medium text-[var(--sv-text-muted)] truncate">
+                      {candidate.party}
+                    </p>
+                  ) : null}
                 </div>
               </div>
 
@@ -130,6 +137,37 @@ export default function Results({ user }) {
   const [selectedElectionTitle, setSelectedElectionTitle] = useState("");
   const [selectedPositionId, setSelectedPositionId] = useState("");
   const [pollIntervalMs, setPollIntervalMs] = useState(5000);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyReceipt, setVerifyReceipt] = useState(null);
+  const [copiedHash, setCopiedHash] = useState(false);
+
+  const openVerificationReceipt = async () => {
+    setVerifyOpen(true);
+    setCopiedHash(false);
+    try {
+      setVerifyLoading(true);
+      const receipt = await api.get("/results/verify");
+      setVerifyReceipt(receipt);
+    } catch (error) {
+      toast.error(error.message || "Could not load verification receipt.");
+      setVerifyOpen(false);
+    } finally {
+      setVerifyLoading(false);
+    }
+  };
+
+  const copyTallyHash = async (value) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedHash(true);
+      toast.success("Verification fingerprint copied.");
+      setTimeout(() => setCopiedHash(false), 2000);
+    } catch {
+      toast.error("Could not copy to clipboard.");
+    }
+  };
 
   const fetchPodium = useCallback(() => api.get("/results/podium"), []);
   const {
@@ -247,6 +285,15 @@ export default function Results({ user }) {
                 Broadcast mode
               </Button>
             )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={openVerificationReceipt}
+              disabled={loading}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              Verify tally
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -489,7 +536,13 @@ export default function Results({ user }) {
                 }
                 tone="warning"
                 icon={Crown}
-                hint={position.winner ? `${position.winner.name} · ${position.winner.party}` : "Awaiting first ballot"}
+                hint={
+                  position.winner
+                    ? position.winner.party
+                      ? `${position.winner.name} · ${position.winner.party}`
+                      : position.winner.name
+                    : "Awaiting first ballot"
+                }
               />
             </div>
 
@@ -551,6 +604,82 @@ export default function Results({ user }) {
           </Card>
         </div>
       )}
+
+      <Modal
+        open={verifyOpen}
+        onClose={() => setVerifyOpen(false)}
+        title="Verifiable tally receipt"
+        description="A deterministic SHA-256 fingerprint over sorted per-position totals, containing no voter identities."
+        size="md"
+        footer={
+          <Button variant="secondary" onClick={() => setVerifyOpen(false)}>
+            Close
+          </Button>
+        }
+      >
+        {verifyLoading || !verifyReceipt ? (
+          <div className="space-y-3 py-2">
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        ) : (
+          <div className="space-y-4 text-left">
+            <div className="rounded-[var(--sv-radius-md)] border border-[var(--sv-border)] bg-[var(--sv-surface-hover)] p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-[var(--sv-text-muted)]">
+                  Overall SHA-256 fingerprint
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => copyTallyHash(verifyReceipt.overallTallyHash)}
+                >
+                  {copiedHash ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {copiedHash ? "Copied" : "Copy"}
+                </Button>
+              </div>
+              <p className="font-mono text-[12px] text-[var(--sv-text)] break-all">
+                {verifyReceipt.overallTallyHash}
+              </p>
+              <p className="text-[11.5px] text-[var(--sv-text-muted)]">
+                Generated {new Date(verifyReceipt.generatedAt).toLocaleString()}
+              </p>
+            </div>
+
+            <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+              {(verifyReceipt.elections || []).map((el) => (
+                <div
+                  key={el.electionId}
+                  className="rounded-[var(--sv-radius-md)] border border-[var(--sv-border)] p-3 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[13.5px] font-semibold text-[var(--sv-text)] truncate">
+                      {el.title}
+                    </p>
+                    <span className="text-[12px] text-[var(--sv-text-muted)] tabular-nums shrink-0">
+                      {el.totalVotes} vote{el.totalVotes === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <p className="font-mono text-[11px] text-[var(--sv-text-muted)] break-all">
+                    {el.tallyHash}
+                  </p>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[12px] text-[var(--sv-text-secondary)]">
+                    {(el.positions || []).map((pos) => (
+                      <span key={pos.position} className="tabular-nums">
+                        {pos.position}: {pos.totalVotes}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

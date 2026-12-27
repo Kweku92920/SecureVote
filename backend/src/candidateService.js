@@ -8,7 +8,7 @@ export const normalizeCandidate = (candidate) => ({
   electionId: candidate.electionId,
   name: candidate.name,
   position: candidate.position,
-  party: candidate.party || "Independent",
+  party: candidate.party || "",
   color: candidate.color || "bg-emerald-600",
   photoUrl: candidate.photoUrl,
   createdAt: candidate.createdAt,
@@ -96,7 +96,7 @@ export const createCandidate = async (prisma, data) => {
       name: data.name.trim(),
       position: canonicalTitle,
       photoUrl: String(data.photoUrl || "").trim(),
-      party: data.party?.trim() || "Independent",
+      party: typeof data.party === "string" ? data.party.trim() : "",
       color: data.color || palette[count % palette.length],
     },
   });
@@ -132,7 +132,7 @@ export const importCandidates = async (prisma, { electionId, candidates = [], up
   for (const raw of candidates) {
     const name = String(raw?.name || "").trim();
     const rawPosition = String(raw?.position || "").trim();
-    const party = String(raw?.party || "").trim() || "Independent";
+    const party = typeof raw?.party === "string" ? raw.party.trim() : "";
     const photoUrl = String(raw?.photoUrl || "").trim();
 
     if (!name || !rawPosition || !isSafePhotoUrl(photoUrl)) {
@@ -222,7 +222,7 @@ export const updateCandidate = async (prisma, id, data) => {
   if (data.name !== undefined) payload.name = data.name.trim();
   if (data.position !== undefined) payload.position = data.position.trim();
   if (data.photoUrl !== undefined) payload.photoUrl = String(data.photoUrl || "").trim();
-  if (data.party !== undefined) payload.party = data.party?.trim() || "Independent";
+  if (data.party !== undefined) payload.party = typeof data.party === "string" ? data.party.trim() : "";
   if (data.color !== undefined) payload.color = data.color;
   const candidate = await prisma.candidate.update({
     where: { id },
