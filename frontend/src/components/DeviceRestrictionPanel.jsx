@@ -4,9 +4,7 @@ import {
   AlertTriangle,
   Ban,
   Check,
-  CheckCircle2,
   Copy,
-  KeyRound,
   Laptop,
   PauseCircle,
   Pencil,
@@ -44,20 +42,16 @@ const DeviceRestrictionPanel = ({
   devices = [],
   activeCount = 0,
   warning = null,
-  currentDeviceRegistered = false,
   isSuperAdmin = false,
   saving = false,
   loading = false,
   onToggleEnabled,
-  onRegisterCurrent,
   onCreateDevice,
   onUpdateDevice,
   onReissueCode,
   onDeleteDevice,
 }) => {
   const confirm = useConfirm();
-  const [quickName, setQuickName] = useState("");
-  const [quickError, setQuickError] = useState("");
 
   const [newName, setNewName] = useState("");
   const [newNotes, setNewNotes] = useState("");
@@ -94,23 +88,6 @@ const DeviceRestrictionPanel = ({
       toast.success(`${label} copied to clipboard.`);
     } catch {
       toast.info(`Copy manually: ${value}`);
-    }
-  };
-
-  const handleQuickRegister = async (e) => {
-    e.preventDefault();
-    if (!isSuperAdmin || saving) return;
-    const clean = quickName.trim();
-    if (clean.length < 2) {
-      setQuickError("Enter a label of at least 2 characters for this device.");
-      return;
-    }
-    setQuickError("");
-    const result = await onRegisterCurrent({ name: clean, activateImmediately: true });
-    if (result?.ok) {
-      setQuickName("");
-    } else if (result?.error) {
-      setQuickError(result.error);
     }
   };
 
@@ -308,53 +285,6 @@ const DeviceRestrictionPanel = ({
           </div>
         )}
 
-        {/* Current browser registration status */}
-        <div className="px-3.5 py-3 rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
-            <div className="flex items-center gap-2 min-w-0">
-              {currentDeviceRegistered ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-                  <span className="font-medium text-[var(--sv-text)]">
-                    This browser holds an active authorized device token.
-                  </span>
-                </>
-              ) : (
-                <>
-                  <KeyRound className="w-4 h-4 text-[var(--sv-text-muted)] shrink-0" aria-hidden="true" />
-                  <span className="text-[var(--sv-text-secondary)]">
-                    This browser is not currently registered as an active voting device.
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-
-          {isSuperAdmin && (
-            <form onSubmit={handleQuickRegister} className="flex flex-col sm:flex-row gap-2" noValidate>
-              <div className="flex-1 min-w-0">
-                <Input
-                  id="quick-device-name"
-                  type="text"
-                  maxLength={80}
-                  placeholder="Label this device (e.g. Hall A Voting Booth 1)"
-                  value={quickName}
-                  invalid={Boolean(quickError)}
-                  onChange={(e) => {
-                    setQuickName(e.target.value);
-                    if (quickError) setQuickError("");
-                  }}
-                />
-                {quickError && <FieldError>{quickError}</FieldError>}
-              </div>
-              <Button type="submit" variant="secondary" size="sm" loading={saving} className="h-10 shrink-0">
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                Register this device
-              </Button>
-            </form>
-          )}
-        </div>
-
         {/* One-time enrollment code display */}
         {issuedSecret && (
           <div
@@ -508,7 +438,7 @@ const DeviceRestrictionPanel = ({
                 No voting devices registered yet.
               </p>
               <p className="text-[12px] text-[var(--sv-text-muted)] mt-1">
-                Register this browser or generate a one-time 24-hour enrollment code above to authorize voting devices.
+                Generate a one-time 24-hour enrollment code above to authorize voting devices.
               </p>
             </div>
           ) : (

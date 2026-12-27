@@ -3096,55 +3096,6 @@ app.post("/api/devices", requireSuperAdmin, asyncHandler(async (req, res) => {
   });
 }));
 
-app.post("/api/devices/register-current", requireSuperAdmin, asyncHandler(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  const name = sanitizeDeviceLabel(req.body?.name);
-  const notes = sanitizeDeviceNotes(req.body?.notes);
-  const activateImmediately = req.body?.activateImmediately !== false;
-
-  if (!name || name.length < 2) {
-    return res.status(400).json({ message: "Device name must be at least 2 characters." });
-  }
-
-  const token = generateDeviceToken();
-  const tokenHash = hashDeviceSecret(token);
-  const now = new Date();
-  const clientIp = getAuditClientIp(req);
-  const userAgentHint = sanitizeUserAgentHint(req.headers["user-agent"]);
-
-  const created = await prisma.authorizedDevice.create({
-    data: {
-      name,
-      notes,
-      status: activateImmediately ? "active" : "pending",
-      autoApproveOnEnroll: activateImmediately,
-      tokenHash,
-      tokenIssuedAt: now,
-      enrolledAt: now,
-      enrolledIp: clientIp !== "unknown" ? clientIp : null,
-      lastSeenAt: now,
-      lastIp: clientIp !== "unknown" ? clientIp : null,
-      userAgentHint: userAgentHint || null,
-      registeredBy: req.adminUser.username,
-      approvedBy: activateImmediately ? req.adminUser.username : null,
-      approvedAt: activateImmediately ? now : null,
-    },
-  });
-
-  await invalidateDeviceCaches();
-  res.setHeader("Set-Cookie", buildDeviceCookie(req, token));
-
-  await logAudit(
-    "Security: Device registered",
-    `Super Admin ${req.adminUser.username} registered and bound current browser as "${created.name}" (${created.id}) with status ${created.status}`,
-    { ipAddress: clientIp, endpoint: "POST /api/devices/register-current", method: "POST", reason: "device_bound_current" }
-  );
-
-  res.status(201).json({
-    device: sanitizeDeviceRecord(created, { currentTokenHash: tokenHash }),
-  });
-}));
-
 app.post("/api/devices/enroll", asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   const clientIp = getAuditClientIp(req);

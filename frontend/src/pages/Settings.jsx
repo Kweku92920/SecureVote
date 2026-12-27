@@ -57,7 +57,6 @@ const SettingsContent = ({ user, onRefreshUser }) => {
   });
   const [devices, setDevices] = useState([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
-  const [currentDeviceRegistered, setCurrentDeviceRegistered] = useState(false);
   const [savingDeviceSettings, setSavingDeviceSettings] = useState(false);
   const confirm = useConfirm();
   const { setTheme } = useTheme();
@@ -117,7 +116,6 @@ const SettingsContent = ({ user, onRefreshUser }) => {
     try {
       const data = await api.get("/devices");
       setDevices(Array.isArray(data?.items) ? data.items : []);
-      setCurrentDeviceRegistered(Boolean(data?.currentDeviceRegistered));
       setDeviceMeta((prev) => ({
         ...prev,
         deviceRestrictionEnabled:
@@ -198,22 +196,6 @@ const SettingsContent = ({ user, onRefreshUser }) => {
       );
     } catch (error) {
       toast.error(error.message);
-    } finally {
-      setSavingDeviceSettings(false);
-    }
-  };
-
-  const handleRegisterCurrentDevice = async (payload) => {
-    if (!isSuperAdmin || savingDeviceSettings) return { ok: false };
-    setSavingDeviceSettings(true);
-    try {
-      const res = await api.post("/devices/register-current", payload);
-      toast.success(`Registered "${res.device?.name || payload.name}" as an authorized device.`);
-      await Promise.all([fetchDevices(), refreshSettingsOnly()]);
-      return { ok: true, device: res.device };
-    } catch (error) {
-      toast.error(error.message);
-      return { ok: false, error: error.message };
     } finally {
       setSavingDeviceSettings(false);
     }
@@ -494,12 +476,10 @@ const SettingsContent = ({ user, onRefreshUser }) => {
             devices={devices}
             activeCount={deviceMeta.activeDeviceCount}
             warning={deviceMeta.deviceAccessWarning}
-            currentDeviceRegistered={currentDeviceRegistered}
             isSuperAdmin={isSuperAdmin}
             saving={savingDeviceSettings}
             loading={loadingDevices}
             onToggleEnabled={handleToggleDeviceRestriction}
-            onRegisterCurrent={handleRegisterCurrentDevice}
             onCreateDevice={handleCreateDevice}
             onUpdateDevice={handleUpdateDevice}
             onReissueCode={handleReissueDeviceCode}

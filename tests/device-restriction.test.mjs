@@ -258,7 +258,6 @@ try {
     for (const [method, urlPath, body] of [
       ["GET", "/api/devices"],
       ["POST", "/api/devices", { name: "Sneaky Device" }],
-      ["POST", "/api/devices/register-current", { name: "Sneaky Browser" }],
       ["PATCH", "/api/devices/nonexistent", { status: "active" }],
       ["POST", "/api/devices/nonexistent/reissue-code", {}],
       ["DELETE", "/api/devices/nonexistent"],
@@ -282,13 +281,18 @@ try {
   assert.equal(r.status, 403);
   assert.equal(r.json.code, "DEVICE_NOT_AUTHORIZED");
 
-  // 5. Super Admin registers current browser directly -> HttpOnly cookie, zero token leak
-  r = await req("POST", "/api/devices/register-current", {
+  // 5. Super Admin enrolls Booth Alpha via one-time enrollment code -> HttpOnly cookie, zero token leak
+  const alphaCreate = await req("POST", "/api/devices", {
     token: superAdminToken,
-    body: { name: "Booth Alpha", notes: "Hall A" },
+    body: { name: "Booth Alpha", notes: "Hall A", autoApproveOnEnroll: true },
   });
-  assert.equal(r.status, 201);
-  const boothAlphaId = r.json.device.id;
+  assert.equal(alphaCreate.status, 201);
+  const boothAlphaId = alphaCreate.json.device.id;
+  r = await req("POST", "/api/devices/enroll", {
+    body: { code: alphaCreate.json.enrollmentCode },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.active, true);
   const boothAlphaCookie = extractCookiePair(r);
   assert.ok(boothAlphaCookie.startsWith(`${DEVICE_COOKIE_NAME}=`));
   assert.ok((r.headers.get("set-cookie") || "").includes("HttpOnly"));
@@ -485,7 +489,6 @@ try {
     "Security: Suspicious device attempt",
     "Security: Unauthorized device management attempt",
     "Security: Enrollment code generated",
-    "Security: Device registered",
     "Security: Device enrolled",
     "Security: Enrollment code replay blocked",
     "Security: Enrollment code expired",
