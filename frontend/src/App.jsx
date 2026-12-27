@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
-import { ToastContainer } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
+import AppToastContainer from "./components/AppToastContainer";
 import VoterLoginPage from "./pages/VoterLoginPage";
 import AdminLoginPage from "./pages/AdminLoginPage";
 import AdminDashboard from "./pages/AdminDashboard";
@@ -284,15 +283,7 @@ const AppRoutes = () => {
         <Route path="/voter" element={requireVoter(<VoterDashboard user={user} onLogout={handleVoterLogout} />)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <ToastContainer
-        position="top-right"
-        autoClose={2800}
-        newestOnTop
-        hideProgressBar
-        closeOnClick
-        pauseOnHover
-        limit={3}
-      />
+      <AppToastContainer />
     </>
   );
 };
