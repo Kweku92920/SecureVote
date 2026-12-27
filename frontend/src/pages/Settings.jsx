@@ -7,6 +7,7 @@ import { getRoleHomePath, getRoleTone, hasAnyPermission, hasPermission } from ".
 import { useConfirm } from "../context/ConfirmContext";
 import { useTheme } from "../context/ThemeContext";
 import AddAdminModal from "../components/AddAdminModal";
+import IpRestrictionPanel from "../components/IpRestrictionPanel";
 import { Badge, Button, Card, PageHeader, Skeleton, getAccentPalette } from "../components/ui";
 
 const ToggleRow = ({ id, label, description, checked, onToggle }) => (
@@ -48,8 +49,15 @@ const SettingsContent = ({ user, onRefreshUser }) => {
     language: "English",
     auditLogging: true,
     ipRestriction: false,
+    allowedIps: [],
     voteConfirmation: true,
   });
+  const [ipMeta, setIpMeta] = useState({
+    clientIp: "",
+    trustProxyMode: "",
+    ipRestrictionWarning: null,
+  });
+  const [savingIpSettings, setSavingIpSettings] = useState(false);
   const confirm = useConfirm();
   const { setTheme } = useTheme();
 
@@ -82,36 +90,100 @@ const SettingsContent = ({ user, onRefreshUser }) => {
     fetchAdmins();
   }, [fetchAdmins]);
 
+  const applyServerSettings = useCallback(
+    (settings) => {
+      if (!settings) return;
+      setTheme(settings.darkMode ? "dark" : "light");
+      setPreferences({
+        darkMode: Boolean(settings.darkMode),
+        language: settings.language || "English",
+        auditLogging: settings.auditLogging !== false,
+        ipRestriction: Boolean(settings.ipRestriction),
+        allowedIps: Array.isArray(settings.allowedIps) ? settings.allowedIps : [],
+        voteConfirmation: settings.voteConfirmation !== false,
+      });
+      setIpMeta({
+        clientIp: settings.clientIp || "",
+        trustProxyMode: settings.trustProxyMode || "",
+        ipRestrictionWarning: settings.ipRestrictionWarning || null,
+      });
+    },
+    [setTheme]
+  );
+
   useEffect(() => {
     if (!canViewSettings) return;
     api
       .get("/settings")
-      .then((settings) => {
-        setTheme(settings.darkMode ? "dark" : "light");
-        setPreferences({
-          darkMode: settings.darkMode,
-          language: settings.language,
-          auditLogging: settings.auditLogging,
-          ipRestriction: settings.ipRestriction,
-          voteConfirmation: settings.voteConfirmation,
-        });
-      })
+      .then((settings) => applyServerSettings(settings))
       .catch((error) => toast.error(error.message));
-  }, [setTheme, canViewSettings]);
+  }, [applyServerSettings, canViewSettings]);
 
-  const savePreferences = async (nextPreferences) => {
+  const savePreferences = async (nextPreferences, successMessage = "Settings saved.") => {
+    const previous = preferences;
     setPreferences(nextPreferences);
     setTheme(nextPreferences.darkMode ? "dark" : "light");
     try {
-      await api.put("/settings", nextPreferences);
-      toast.success("Settings saved.");
+      const saved = await api.put("/settings", {
+        darkMode: nextPreferences.darkMode,
+        language: nextPreferences.language,
+        auditLogging: nextPreferences.auditLogging,
+        ipRestriction: nextPreferences.ipRestriction,
+        voteConfirmation: nextPreferences.voteConfirmation,
+      });
+      applyServerSettings(saved);
+      toast.success(successMessage);
     } catch (error) {
+      setPreferences(previous);
+      setTheme(previous.darkMode ? "dark" : "light");
       toast.error(error.message);
     }
   };
 
   const handleToggle = (key) => {
     savePreferences({ ...preferences, [key]: !preferences[key] });
+  };
+
+  const handleToggleIpRestriction = async () => {
+    if (!canManageSettings || savingIpSettings) return;
+    const nextEnabled = !preferences.ipRestriction;
+    setSavingIpSettings(true);
+    try {
+      const saved = await api.put("/settings", { ipRestriction: nextEnabled });
+      applyServerSettings(saved);
+      if (nextEnabled && saved?.ipRestrictionWarning) {
+        toast.warning("IP restriction enabled, but no active IPs are configured yet.");
+      } else {
+        toast.success(nextEnabled ? "IP restriction enabled." : "IP restriction disabled.");
+      }
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSavingIpSettings(false);
+    }
+  };
+
+  const handleSaveAllowedIps = async (nextRules, successMessage = "IP rules updated.") => {
+    if (!canManageSettings || savingIpSettings) return { ok: false };
+    setSavingIpSettings(true);
+    try {
+      const saved = await api.put("/settings", {
+        allowedIps: nextRules.map((item) => ({
+          ...(item.id ? { id: item.id } : {}),
+          value: item.value,
+          label: item.label || "",
+          enabled: item.enabled !== false,
+        })),
+      });
+      applyServerSettings(saved);
+      toast.success(successMessage);
+      return { ok: true };
+    } catch (error) {
+      toast.error(error.message);
+      return { ok: false, error: error.message };
+    } finally {
+      setSavingIpSettings(false);
+    }
   };
 
   const handleAdminCreated = (admin) => {
@@ -308,13 +380,6 @@ const SettingsContent = ({ user, onRefreshUser }) => {
           onToggle={() => canManageSettings && handleToggle("auditLogging")}
         />
         <ToggleRow
-          id="pref-ip-restriction"
-          label="IP restriction"
-          description="Restrict ballot access to authorized network ranges."
-          checked={preferences.ipRestriction}
-          onToggle={() => canManageSettings && handleToggle("ipRestriction")}
-        />
-        <ToggleRow
           id="pref-vote-confirmation"
           label="Vote confirmation step"
           description="Require voters to review and confirm choices before final submission."
@@ -322,6 +387,21 @@ const SettingsContent = ({ user, onRefreshUser }) => {
           onToggle={() => canManageSettings && handleToggle("voteConfirmation")}
         />
       </Card>
+      )}
+
+      {/* IP Restriction Management */}
+      {canViewSettings && (
+        <IpRestrictionPanel
+          enabled={preferences.ipRestriction}
+          allowedIps={preferences.allowedIps}
+          clientIp={ipMeta.clientIp}
+          trustProxyMode={ipMeta.trustProxyMode}
+          warning={ipMeta.ipRestrictionWarning}
+          canManage={canManageSettings}
+          saving={savingIpSettings}
+          onToggleEnabled={handleToggleIpRestriction}
+          onSaveRules={handleSaveAllowedIps}
+        />
       )}
 
       {/* Danger Zone */}

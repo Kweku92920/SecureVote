@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
@@ -6,6 +6,8 @@ import {
   Globe,
   Eye,
   EyeOff,
+  ShieldAlert,
+  RefreshCw,
 } from "lucide-react";
 import { languages, useLanguage } from "../context/LanguageContext";
 import { api } from "../lib/api";
@@ -23,6 +25,29 @@ const VoterLoginPage = ({ onLogin }) => {
   const [showCode, setShowCode] = useState(true);
   const [formError, setFormError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [accessBlockedMessage, setAccessBlockedMessage] = useState("");
+  const [checkingAccess, setCheckingAccess] = useState(false);
+
+  const checkAccessStatus = useCallback(async () => {
+    setCheckingAccess(true);
+    try {
+      await api.get("/voter-access/status", { skipAuthRedirect: true });
+      setAccessBlockedMessage("");
+    } catch (error) {
+      if (error?.status === 403 && error?.data?.code === "IP_RESTRICTED") {
+        setAccessBlockedMessage(
+          error.message ||
+            "Access Denied: Voting is only permitted from an authorized network or IP address. Please contact the election administrator for assistance."
+        );
+      }
+    } finally {
+      setCheckingAccess(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkAccessStatus();
+  }, [checkAccessStatus]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -40,7 +65,11 @@ const VoterLoginPage = ({ onLogin }) => {
       toast.success(t("welcomeBallotReady"));
       navigate("/voter");
     } catch (error) {
-      setFormError(error.message);
+      if (error?.status === 403 && error?.data?.code === "IP_RESTRICTED") {
+        setAccessBlockedMessage(error.message);
+      } else {
+        setFormError(error.message);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -156,6 +185,32 @@ const VoterLoginPage = ({ onLogin }) => {
             </div>
 
             <div className="bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] p-6 sm:p-8 shadow-[0_1px_3px_rgba(15,23,42,0.04),0_12px_32px_-16px_rgba(15,23,42,0.08)]">
+              {accessBlockedMessage ? (
+                <div role="alert" className="space-y-5 text-center py-2">
+                  <div className="w-12 h-12 mx-auto rounded-[12px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)] text-[var(--sv-danger-text)] flex items-center justify-center">
+                    <ShieldAlert className="w-6 h-6" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-2">
+                    <h2 className="text-[18px] font-bold text-[var(--sv-text)]">
+                      Access Denied
+                    </h2>
+                    <p className="text-[13.5px] text-[var(--sv-danger-text)] leading-relaxed">
+                      {accessBlockedMessage}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="md"
+                    loading={checkingAccess}
+                    onClick={checkAccessStatus}
+                    className="w-full justify-center"
+                  >
+                    <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                    Check access again
+                  </Button>
+                </div>
+              ) : (
               <form onSubmit={handleSubmit} className="space-y-5 text-start" noValidate>
                 <div>
                   <Label htmlFor="voter-secret-code">{t("secretCode")}</Label>
@@ -206,6 +261,7 @@ const VoterLoginPage = ({ onLogin }) => {
                   {isSubmitting ? t("signingIn") : t("unlockMyBallot")}
                 </Button>
               </form>
+              )}
             </div>
           </div>
         </div>

@@ -65,6 +65,7 @@ const VoterDashboard = ({ user, onLogout }) => {
   const [positions, setPositions] = useState([]);
   const [loadingPositions, setLoadingPositions] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [ipBlocked, setIpBlocked] = useState(false);
   const [selectedCandidates, setSelectedCandidates] = useState({});
   const [profileOpen, setProfileOpen] = useState(false);
   const [ballotOpen, setBallotOpen] = useState(false);
@@ -93,8 +94,12 @@ const VoterDashboard = ({ user, onLogout }) => {
     try {
       setLoadingPositions(true);
       setLoadError("");
+      setIpBlocked(false);
       setPositions(await api.get(`/positions/active?voterId=${encodeURIComponent(voterId)}`));
     } catch (error) {
+      if (error?.status === 403 && error?.data?.code === "IP_RESTRICTED") {
+        setIpBlocked(true);
+      }
       setLoadError(error.message);
       toast.error(error.message);
     } finally {
@@ -1305,7 +1310,7 @@ const VoterDashboard = ({ user, onLogout }) => {
             ) : loadError ? (
               <EmptyState
                 icon={AlertCircle}
-                title={t("unableToLoadPositions")}
+                title={ipBlocked ? "Access Denied" : t("unableToLoadPositions")}
                 description={loadError}
                 action={<Button variant="secondary" onClick={loadPositions}>{t("retry")}</Button>}
               />

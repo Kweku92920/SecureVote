@@ -69,6 +69,15 @@ import {
   syncContactToArkesel,
   verifyArkeselWebhookSignature,
 } from "./smsService.js";
+import {
+  IP_ACCESS_DENIED_MESSAGE,
+  IP_RESTRICTION_EMPTY_WARNING,
+  evaluateIpAccess,
+  getTrustedClientIp,
+  normalizeStoredAllowedIps,
+  resolveTrustProxy,
+  validateAllowedIpsInput,
+} from "./ipRestriction.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -76,7 +85,8 @@ const frontendDist = path.resolve(__dirname, "../../frontend/dist");
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
-app.set("trust proxy", 1);
+const trustProxyConfig = resolveTrustProxy();
+app.set("trust proxy", trustProxyConfig);
 
 const configuredOrigins = String(process.env.CLIENT_URL || "")
   .split(",")
@@ -219,11 +229,18 @@ const flushAuditLogs = async () => {
   }
 };
 
-const logAudit = async (event, details) => {
+const logAudit = async (event, details, meta = null) => {
   if (auditBuffer.length >= AUDIT_MAX_BUFFER) {
     auditBuffer.shift();
   }
-  auditBuffer.push({ event, details, createdAt: new Date() });
+  const entry = { event, details, createdAt: new Date() };
+  if (meta && typeof meta === "object") {
+    if (typeof meta.ipAddress === "string") entry.ipAddress = meta.ipAddress.slice(0, 64);
+    if (typeof meta.endpoint === "string") entry.endpoint = meta.endpoint.slice(0, 120);
+    if (typeof meta.method === "string") entry.method = meta.method.slice(0, 16);
+    if (typeof meta.reason === "string") entry.reason = meta.reason.slice(0, 40);
+  }
+  auditBuffer.push(entry);
   if (auditBuffer.length >= AUDIT_BATCH_SIZE) {
     flushAuditLogs().catch(() => {});
   } else if (!auditFlushTimer) {
@@ -233,6 +250,72 @@ const logAudit = async (event, details) => {
     if (typeof auditFlushTimer.unref === "function") auditFlushTimer.unref();
   }
 };
+
+const describeTrustProxyMode = () => {
+  if (trustProxyConfig === false) return "direct";
+  if (typeof trustProxyConfig === "number") return `${trustProxyConfig} trusted proxy hop${trustProxyConfig === 1 ? "" : "s"}`;
+  return String(trustProxyConfig);
+};
+
+const serializeSettingsResponse = (settings, req) => {
+  const allowedIps = normalizeStoredAllowedIps(settings?.allowedIps);
+  const activeAllowedIpCount = allowedIps.filter((item) => item.enabled).length;
+  const ipRestriction = Boolean(settings?.ipRestriction);
+  const permitsAllRuleCount = allowedIps.filter((item) => item.enabled && item.permitsAll).length;
+  return {
+    ...settings,
+    ipRestriction,
+    allowedIps,
+    activeAllowedIpCount,
+    permitsAllRuleCount,
+    clientIp: getTrustedClientIp(req),
+    trustProxyMode: describeTrustProxyMode(),
+    ipRestrictionWarning:
+      ipRestriction && activeAllowedIpCount === 0 ? IP_RESTRICTION_EMPTY_WARNING : null,
+  };
+};
+
+const requireAllowedVoterIp = asyncHandler(async (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  const settings = await getSystemSettings();
+  const clientIp = getTrustedClientIp(req);
+  const decision = evaluateIpAccess(clientIp, settings);
+
+  if (decision.allowed) {
+    req.verifiedClientIp = clientIp;
+    return next();
+  }
+
+  const timestamp = new Date().toISOString();
+  const rawPath = req.originalUrl ? String(req.originalUrl).split("?")[0] : req.path;
+  const endpoint = `${req.method} ${rawPath}`;
+  const reasonLabel =
+    decision.reason === "no_valid_rules"
+      ? "no active authorized IPs configured"
+      : decision.reason === "unknown_client_ip"
+        ? "client IP unavailable"
+        : "unauthorized IP";
+
+  await logAudit(
+    "IP access blocked",
+    `Blocked ${clientIp || "unknown"} on ${endpoint} at ${timestamp} (${reasonLabel})`,
+    {
+      ipAddress: clientIp || "unknown",
+      endpoint,
+      method: req.method,
+      reason: decision.reason,
+    }
+  );
+
+  return res.status(403).json({
+    allowed: false,
+    ipRestrictionEnabled: true,
+    code: "IP_RESTRICTED",
+    message: IP_ACCESS_DENIED_MESSAGE,
+    confirmationStatus: "failed_retryable",
+    canRetry: false,
+  });
+});
 
 const getElectionVoteCounts = async () => {
   const entries = await cached("elections:vote-counts", async () => {
@@ -413,7 +496,18 @@ const sanitizeSettingsInput = (body = {}) => {
   if (typeof body.arkeselPhoneBook === "string" && body.arkeselPhoneBook.trim()) {
     allowed.arkeselPhoneBook = sanitizePhoneBook(body.arkeselPhoneBook);
   }
-  return allowed;
+  if (body.allowedIps !== undefined) {
+    const validated = validateAllowedIpsInput(body.allowedIps);
+    if (!validated.ok) {
+      return {
+        ok: false,
+        message: validated.message,
+        invalidEntries: validated.invalidEntries,
+      };
+    }
+    allowed.allowedIps = validated.entries;
+  }
+  return { ok: true, data: allowed };
 };
 
 const normalizeArkeselDeliveryStatus = (raw) => {
@@ -699,7 +793,15 @@ app.get("/api/auth/admin/me", asyncHandler(async (req, res) => {
   });
 }));
 
-app.post("/api/auth/voter", asyncHandler(async (req, res) => {
+app.get("/api/voter-access/status", requireAllowedVoterIp, asyncHandler(async (_req, res) => {
+  const settings = await getSystemSettings();
+  res.json({
+    allowed: true,
+    ipRestrictionEnabled: Boolean(settings?.ipRestriction),
+  });
+}));
+
+app.post("/api/auth/voter", requireAllowedVoterIp, asyncHandler(async (req, res) => {
   const secretCode = String(req.body.secretCode || "").trim().toUpperCase();
   const voter = await prisma.voter.findUnique({ where: { secretCode } });
 
@@ -724,7 +826,7 @@ app.post("/api/auth/voter", asyncHandler(async (req, res) => {
 }));
 
 /** Called after voting session ends; requires the same secret code used to sign in. */
-app.post("/api/auth/revoke-access", asyncHandler(async (req, res) => {
+app.post("/api/auth/revoke-access", requireAllowedVoterIp, asyncHandler(async (req, res) => {
   const voterId = String(req.body.voterId || "");
   const secretCode = String(req.body.secretCode || "").trim().toUpperCase();
   if (!voterId || !secretCode) return res.status(400).json({ message: "Invalid request." });
@@ -1694,7 +1796,12 @@ app.delete("/api/positions/:id", requirePermission("positions:delete"), asyncHan
 app.get("/api/audit-logs", requirePermission("audit:view"), asyncHandler(async (req, res) => {
   const { page, limit, skip } = getPagination(req);
   const type = String(req.query.type || "activity");
-  const where = type === "login" ? { event: { contains: "login" } } : undefined;
+  const where =
+    type === "login"
+      ? { event: { contains: "login" } }
+      : type === "security"
+        ? { event: { contains: "IP access blocked" } }
+        : undefined;
   const [items, total] = await Promise.all([
     prisma.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, skip, take: limit }),
     prisma.auditLog.count({ where }),
@@ -2545,7 +2652,7 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
   res.json(results);
 }));
 
-app.get("/api/positions/active", asyncHandler(async (req, res) => {
+app.get("/api/positions/active", requireAllowedVoterIp, asyncHandler(async (req, res) => {
   const positions = await getActivePositions(prisma);
   const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
   const existingVotes = voterId
@@ -2574,7 +2681,7 @@ app.get("/api/results/podium", requirePermission("results:view", "results:broadc
   res.json(podium);
 }));
 
-app.post("/api/ballots/confirm", asyncHandler(async (req, res) => {
+app.post("/api/ballots/confirm", requireAllowedVoterIp, asyncHandler(async (req, res) => {
   const voterId = typeof req.body?.voterId === "string" ? req.body.voterId.trim() : "";
   const submissionId = typeof req.body?.submissionId === "string" ? req.body.submissionId.trim() : null;
   const secretCode = typeof req.body?.secretCode === "string" ? req.body.secretCode.trim() : null;
@@ -2592,7 +2699,7 @@ app.post("/api/ballots/confirm", asyncHandler(async (req, res) => {
   res.json(status);
 }));
 
-app.post("/api/ballots/submit", asyncHandler(async (req, res) => {
+app.post("/api/ballots/submit", requireAllowedVoterIp, asyncHandler(async (req, res) => {
   const { voterId, votes, submissionId = null, revokeAfterSubmit = true } = req.body;
   if (!voterId) {
     return res.status(400).json({
@@ -2677,7 +2784,7 @@ app.post("/api/ballots/submit", asyncHandler(async (req, res) => {
   });
 }));
 
-app.post("/api/votes", asyncHandler(async (req, res) => {
+app.post("/api/votes", requireAllowedVoterIp, asyncHandler(async (req, res) => {
   const { voterId, electionId, candidateId } = req.body;
   const [voter, election] = await Promise.all([
     prisma.voter.findUnique({ where: { id: voterId } }),
@@ -2763,21 +2870,36 @@ app.post("/api/votes", asyncHandler(async (req, res) => {
   });
 }));
 
-app.get("/api/settings", requirePermission("settings:view", "settings:manage"), asyncHandler(async (_req, res) => {
+app.get("/api/settings", requirePermission("settings:view", "settings:manage"), asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
   const settings = await getSystemSettings();
-  res.json(settings);
+  res.json(serializeSettingsResponse(settings, req));
 }));
 
 app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(async (req, res) => {
-  const safeUpdate = sanitizeSettingsInput(req.body);
+  res.setHeader("Cache-Control", "no-store, private");
+  const sanitized = sanitizeSettingsInput(req.body);
+  if (!sanitized.ok) {
+    return res.status(400).json({
+      message: sanitized.message,
+      invalidEntries: sanitized.invalidEntries || [],
+      code: "INVALID_IP_CONFIGURATION",
+    });
+  }
+  const safeUpdate = sanitized.data;
   const settings = await prisma.setting.upsert({
     where: { singleton: "system" },
     update: safeUpdate,
     create: safeUpdate,
   });
   await invalidateSettingsCache();
-  await logAudit("Updated settings", `System preferences changed by ${req.adminUser.username}`);
-  res.json(settings);
+  const payload = serializeSettingsResponse(settings, req);
+  const ipChanged = "ipRestriction" in safeUpdate || "allowedIps" in safeUpdate;
+  const details = ipChanged
+    ? `System preferences updated by ${req.adminUser.username} (IP restriction: ${payload.ipRestriction ? "enabled" : "disabled"}, active rules: ${payload.activeAllowedIpCount}/${payload.allowedIps.length})`
+    : `System preferences changed by ${req.adminUser.username}`;
+  await logAudit("Updated settings", details);
+  res.json(payload);
 }));
 
 app.post("/api/settings/reset-elections", requirePermission("danger:reset"), asyncHandler(async (req, res) => {

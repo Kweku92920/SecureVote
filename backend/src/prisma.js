@@ -417,6 +417,7 @@ const DEFAULT_SETTINGS = {
   language: "English",
   auditLogging: true,
   ipRestriction: false,
+  allowedIps: [],
   voteConfirmation: true,
   ballotSessionMinutes: 15,
   smsSenderId: "SecureVote",
@@ -1184,6 +1185,7 @@ const makeCrudClient = (session = null) => {
         const safeUpdate = sanitizeDataForWrite(update);
         const safeCreate = {
           ...DEFAULT_SETTINGS,
+          allowedIps: [],
           ...sanitizeDataForWrite(create),
         };
         const insertOnly = {};
@@ -1315,7 +1317,7 @@ const MEMORY_DEFAULT_FIELDS = {
   auditLog: () => ({}),
   smsBroadcast: () => ({}),
   smsDeliveryLog: () => ({}),
-  setting: () => ({ ...DEFAULT_SETTINGS }),
+  setting: () => ({ ...DEFAULT_SETTINGS, allowedIps: [] }),
 };
 
 const cloneValue = (value) => {

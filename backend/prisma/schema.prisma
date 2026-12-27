@@ -101,6 +101,7 @@ model Setting {
   language             String   @default("English")
   auditLogging         Boolean  @default(true)
   ipRestriction        Boolean  @default(false)
+  allowedIps           Json     @default("[]")
   voteConfirmation     Boolean  @default(true)
   ballotSessionMinutes Int      @default(15)
   updatedAt            DateTime @updatedAt
