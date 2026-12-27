@@ -246,6 +246,7 @@ const ensureIndexes = async (db) => {
       { enrollmentCodeHash: 1 },
       { unique: true, partialFilterExpression: { enrollmentCodeHash: { $type: "string" } } }
     ),
+    db.collection(COLLECTIONS.authorizedDevice).createIndex({ usedEnrollmentCodeHash: 1 }),
     db.collection(COLLECTIONS.authorizedDevice).createIndex({ status: 1, createdAt: -1 }),
   ]);
   globalStore.indexesReady = true;
@@ -426,11 +427,9 @@ const DEFAULT_SETTINGS = {
   darkMode: false,
   language: "English",
   auditLogging: true,
-  ipRestriction: false,
-  allowedIps: [],
-  deviceRestriction: false,
   voteConfirmation: true,
   ballotSessionMinutes: 15,
+  deviceRestrictionEnabled: false,
   smsSenderId: "SecureVote",
   arkeselPhoneBook: "SecureVote Voters",
 };
@@ -1196,7 +1195,6 @@ const makeCrudClient = (session = null) => {
         const safeUpdate = sanitizeDataForWrite(update);
         const safeCreate = {
           ...DEFAULT_SETTINGS,
-          allowedIps: [],
           ...sanitizeDataForWrite(create),
         };
         const insertOnly = {};
@@ -1261,6 +1259,9 @@ const makeCrudClient = (session = null) => {
         if (doc.enrollmentCodeHash === null || doc.enrollmentCodeHash === undefined) {
           delete doc.enrollmentCodeHash;
         }
+        if (doc.usedEnrollmentCodeHash === null || doc.usedEnrollmentCodeHash === undefined) {
+          delete doc.usedEnrollmentCodeHash;
+        }
         try {
           const result = await col.insertOne(doc, opts);
           return serializeDoc({ _id: result.insertedId, ...doc });
@@ -1274,7 +1275,12 @@ const makeCrudClient = (session = null) => {
         const $set = { updatedAt: new Date() };
         const $unset = {};
         for (const [key, value] of Object.entries(rawSet)) {
-          if ((key === "tokenHash" || key === "enrollmentCodeHash") && value === null) {
+          if (
+            (key === "tokenHash" ||
+              key === "enrollmentCodeHash" ||
+              key === "usedEnrollmentCodeHash") &&
+            value === null
+          ) {
             $unset[key] = "";
           } else {
             $set[key] = value;
@@ -1414,7 +1420,7 @@ const MEMORY_DEFAULT_FIELDS = {
   auditLog: () => ({}),
   smsBroadcast: () => ({}),
   smsDeliveryLog: () => ({}),
-  setting: () => ({ ...DEFAULT_SETTINGS, allowedIps: [] }),
+  setting: () => ({ ...DEFAULT_SETTINGS }),
   authorizedDevice: () => ({
     notes: "",
     status: "pending",
@@ -1422,6 +1428,7 @@ const MEMORY_DEFAULT_FIELDS = {
     tokenHash: null,
     tokenIssuedAt: null,
     enrollmentCodeHash: null,
+    usedEnrollmentCodeHash: null,
     enrollmentExpiresAt: null,
     enrolledAt: null,
     enrolledIp: null,

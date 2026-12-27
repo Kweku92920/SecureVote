@@ -7,7 +7,6 @@ import { getRoleHomePath, getRoleTone, hasAnyPermission, hasPermission } from ".
 import { useConfirm } from "../context/ConfirmContext";
 import { useTheme } from "../context/ThemeContext";
 import AddAdminModal from "../components/AddAdminModal";
-import IpRestrictionPanel from "../components/IpRestrictionPanel";
 import DeviceRestrictionPanel from "../components/DeviceRestrictionPanel";
 import { Badge, Button, Card, PageHeader, Skeleton, getAccentPalette } from "../components/ui";
 
@@ -49,28 +48,21 @@ const SettingsContent = ({ user, onRefreshUser }) => {
     darkMode: false,
     language: "English",
     auditLogging: true,
-    ipRestriction: false,
-    deviceRestriction: false,
-    allowedIps: [],
     voteConfirmation: true,
   });
-  const [ipMeta, setIpMeta] = useState({
-    clientIp: "",
-    trustProxyMode: "",
-    ipRestrictionWarning: null,
-  });
   const [deviceMeta, setDeviceMeta] = useState({
+    deviceRestrictionEnabled: false,
     activeDeviceCount: 0,
-    deviceRestrictionWarning: null,
+    deviceAccessWarning: null,
   });
   const [devices, setDevices] = useState([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [currentDeviceRegistered, setCurrentDeviceRegistered] = useState(false);
-  const [savingIpSettings, setSavingIpSettings] = useState(false);
   const [savingDeviceSettings, setSavingDeviceSettings] = useState(false);
   const confirm = useConfirm();
   const { setTheme } = useTheme();
 
+  const isSuperAdmin = Boolean(user?.isSuperAdmin || user?.role === "Super Admin");
   const canViewAdmins = hasAnyPermission(user, ["admins:view", "roles:view", "roles:manage", "roles:grant"]);
   const canCreateAdmin = hasPermission(user, "admins:create");
   const canEditAdmin = hasPermission(user, "admins:edit");
@@ -108,26 +100,19 @@ const SettingsContent = ({ user, onRefreshUser }) => {
         darkMode: Boolean(settings.darkMode),
         language: settings.language || "English",
         auditLogging: settings.auditLogging !== false,
-        ipRestriction: Boolean(settings.ipRestriction),
-        deviceRestriction: Boolean(settings.deviceRestriction),
-        allowedIps: Array.isArray(settings.allowedIps) ? settings.allowedIps : [],
         voteConfirmation: settings.voteConfirmation !== false,
       });
-      setIpMeta({
-        clientIp: settings.clientIp || "",
-        trustProxyMode: settings.trustProxyMode || "",
-        ipRestrictionWarning: settings.ipRestrictionWarning || null,
-      });
       setDeviceMeta({
+        deviceRestrictionEnabled: Boolean(settings.deviceRestrictionEnabled),
         activeDeviceCount: Number(settings.activeDeviceCount || 0),
-        deviceRestrictionWarning: settings.deviceRestrictionWarning || null,
+        deviceAccessWarning: settings.deviceAccessWarning || null,
       });
     },
     [setTheme]
   );
 
   const fetchDevices = useCallback(async () => {
-    if (!canViewSettings) return;
+    if (!isSuperAdmin) return;
     setLoadingDevices(true);
     try {
       const data = await api.get("/devices");
@@ -135,6 +120,10 @@ const SettingsContent = ({ user, onRefreshUser }) => {
       setCurrentDeviceRegistered(Boolean(data?.currentDeviceRegistered));
       setDeviceMeta((prev) => ({
         ...prev,
+        deviceRestrictionEnabled:
+          typeof data?.deviceRestrictionEnabled === "boolean"
+            ? data.deviceRestrictionEnabled
+            : prev.deviceRestrictionEnabled,
         activeDeviceCount: Number(data?.activeCount || 0),
       }));
     } catch {
@@ -142,7 +131,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
     } finally {
       setLoadingDevices(false);
     }
-  }, [canViewSettings]);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     if (!canViewSettings) return;
@@ -162,8 +151,6 @@ const SettingsContent = ({ user, onRefreshUser }) => {
         darkMode: nextPreferences.darkMode,
         language: nextPreferences.language,
         auditLogging: nextPreferences.auditLogging,
-        ipRestriction: nextPreferences.ipRestriction,
-        deviceRestriction: nextPreferences.deviceRestriction,
         voteConfirmation: nextPreferences.voteConfirmation,
       });
       applyServerSettings(saved);
@@ -179,48 +166,6 @@ const SettingsContent = ({ user, onRefreshUser }) => {
     savePreferences({ ...preferences, [key]: !preferences[key] });
   };
 
-  const handleToggleIpRestriction = async () => {
-    if (!canManageSettings || savingIpSettings) return;
-    const nextEnabled = !preferences.ipRestriction;
-    setSavingIpSettings(true);
-    try {
-      const saved = await api.put("/settings", { ipRestriction: nextEnabled });
-      applyServerSettings(saved);
-      if (nextEnabled && saved?.ipRestrictionWarning) {
-        toast.warning("IP restriction enabled, but no active IPs are configured yet.");
-      } else {
-        toast.success(nextEnabled ? "IP restriction enabled." : "IP restriction disabled.");
-      }
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      setSavingIpSettings(false);
-    }
-  };
-
-  const handleSaveAllowedIps = async (nextRules, successMessage = "IP rules updated.") => {
-    if (!canManageSettings || savingIpSettings) return { ok: false };
-    setSavingIpSettings(true);
-    try {
-      const saved = await api.put("/settings", {
-        allowedIps: nextRules.map((item) => ({
-          ...(item.id ? { id: item.id } : {}),
-          value: item.value,
-          label: item.label || "",
-          enabled: item.enabled !== false,
-        })),
-      });
-      applyServerSettings(saved);
-      toast.success(successMessage);
-      return { ok: true };
-    } catch (error) {
-      toast.error(error.message);
-      return { ok: false, error: error.message };
-    } finally {
-      setSavingIpSettings(false);
-    }
-  };
-
   const refreshSettingsOnly = async () => {
     try {
       const settings = await api.get("/settings");
@@ -230,20 +175,27 @@ const SettingsContent = ({ user, onRefreshUser }) => {
     }
   };
 
-  const handleToggleDeviceRestriction = async () => {
-    if (!canManageSettings || savingDeviceSettings) return;
-    const nextEnabled = !preferences.deviceRestriction;
+  const handleToggleDeviceRestriction = async (nextEnabled) => {
+    if (!isSuperAdmin || savingDeviceSettings) return;
+    if (nextEnabled && deviceMeta.activeDeviceCount === 0) {
+      const confirmed = await confirm({
+        title: "Enable without active devices?",
+        message:
+          "No active authorized voting devices are currently registered. Enabling this now will block all voters from signing in until you register and activate at least one device.",
+        confirmText: "Enable anyway",
+        cancelText: "Cancel",
+      });
+      if (!confirmed) return;
+    }
     setSavingDeviceSettings(true);
     try {
-      const saved = await api.put("/settings", { deviceRestriction: nextEnabled });
+      const saved = await api.put("/settings", { deviceRestrictionEnabled: Boolean(nextEnabled) });
       applyServerSettings(saved);
-      if (nextEnabled && saved?.deviceRestrictionWarning) {
-        toast.warning("Device restriction enabled, but no active devices are registered yet.");
-      } else {
-        toast.success(
-          nextEnabled ? "Device restriction enabled." : "Device restriction disabled."
-        );
-      }
+      toast.success(
+        saved.deviceRestrictionEnabled
+          ? "Registered device restriction enabled."
+          : "Registered device restriction disabled."
+      );
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -252,7 +204,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
   };
 
   const handleRegisterCurrentDevice = async (payload) => {
-    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    if (!isSuperAdmin || savingDeviceSettings) return { ok: false };
     setSavingDeviceSettings(true);
     try {
       const res = await api.post("/devices/register-current", payload);
@@ -268,7 +220,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
   };
 
   const handleCreateDevice = async (payload) => {
-    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    if (!isSuperAdmin || savingDeviceSettings) return { ok: false };
     setSavingDeviceSettings(true);
     try {
       const res = await api.post("/devices", payload);
@@ -284,7 +236,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
   };
 
   const handleUpdateDevice = async (id, payload, successMessage = "Device updated.") => {
-    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    if (!isSuperAdmin || savingDeviceSettings) return { ok: false };
     setSavingDeviceSettings(true);
     try {
       await api.patch(`/devices/${id}`, payload);
@@ -300,7 +252,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
   };
 
   const handleReissueDeviceCode = async (id) => {
-    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    if (!isSuperAdmin || savingDeviceSettings) return { ok: false };
     setSavingDeviceSettings(true);
     try {
       const res = await api.post(`/devices/${id}/reissue-code`, {});
@@ -316,7 +268,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
   };
 
   const handleDeleteDevice = async (id, successMessage = "Device removed.") => {
-    if (!canManageSettings || savingDeviceSettings) return { ok: false };
+    if (!isSuperAdmin || savingDeviceSettings) return { ok: false };
     setSavingDeviceSettings(true);
     try {
       await api.delete(`/devices/${id}`);
@@ -534,39 +486,43 @@ const SettingsContent = ({ user, onRefreshUser }) => {
       </Card>
       )}
 
-      {/* IP Restriction Management */}
+      {/* Registered Device Restriction (Optional, Super Admin only) */}
       {canViewSettings && (
-        <IpRestrictionPanel
-          enabled={preferences.ipRestriction}
-          allowedIps={preferences.allowedIps}
-          clientIp={ipMeta.clientIp}
-          trustProxyMode={ipMeta.trustProxyMode}
-          warning={ipMeta.ipRestrictionWarning}
-          canManage={canManageSettings}
-          saving={savingIpSettings}
-          onToggleEnabled={handleToggleIpRestriction}
-          onSaveRules={handleSaveAllowedIps}
-        />
-      )}
-
-      {/* Registered Device Restriction Management */}
-      {canViewSettings && (
-        <DeviceRestrictionPanel
-          enabled={preferences.deviceRestriction}
-          devices={devices}
-          activeCount={deviceMeta.activeDeviceCount}
-          warning={deviceMeta.deviceRestrictionWarning}
-          currentDeviceRegistered={currentDeviceRegistered}
-          canManage={canManageSettings}
-          saving={savingDeviceSettings}
-          loading={loadingDevices}
-          onToggleEnabled={handleToggleDeviceRestriction}
-          onRegisterCurrent={handleRegisterCurrentDevice}
-          onCreateDevice={handleCreateDevice}
-          onUpdateDevice={handleUpdateDevice}
-          onReissueCode={handleReissueDeviceCode}
-          onDeleteDevice={handleDeleteDevice}
-        />
+        isSuperAdmin ? (
+          <DeviceRestrictionPanel
+            enabled={deviceMeta.deviceRestrictionEnabled}
+            devices={devices}
+            activeCount={deviceMeta.activeDeviceCount}
+            warning={deviceMeta.deviceAccessWarning}
+            currentDeviceRegistered={currentDeviceRegistered}
+            isSuperAdmin={isSuperAdmin}
+            saving={savingDeviceSettings}
+            loading={loadingDevices}
+            onToggleEnabled={handleToggleDeviceRestriction}
+            onRegisterCurrent={handleRegisterCurrentDevice}
+            onCreateDevice={handleCreateDevice}
+            onUpdateDevice={handleUpdateDevice}
+            onReissueCode={handleReissueDeviceCode}
+            onDeleteDevice={handleDeleteDevice}
+          />
+        ) : (
+          <Card className="p-4 sm:p-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[15px] font-semibold text-[var(--sv-text)]">
+                Registered device restriction
+              </h2>
+              <Badge tone={deviceMeta.deviceRestrictionEnabled ? "success" : "neutral"}>
+                {deviceMeta.deviceRestrictionEnabled ? "Enabled" : "Disabled"}
+              </Badge>
+            </div>
+            <p className="text-[13px] text-[var(--sv-text-muted)] mt-1 leading-relaxed">
+              {deviceMeta.deviceRestrictionEnabled
+                ? "Voter portal access is currently restricted to registered, active devices."
+                : "Currently disabled. Eligible voters can access the voting portal from any device."}{" "}
+              Only the Super Admin can enable, disable, or manage authorized voting devices.
+            </p>
+          </Card>
+        )
       )}
 
       {/* Danger Zone */}

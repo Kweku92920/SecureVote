@@ -45,7 +45,7 @@ const DeviceRestrictionPanel = ({
   activeCount = 0,
   warning = null,
   currentDeviceRegistered = false,
-  canManage = false,
+  isSuperAdmin = false,
   saving = false,
   loading = false,
   onToggleEnabled,
@@ -85,8 +85,8 @@ const DeviceRestrictionPanel = ({
   const statusText = !enabled
     ? "Disabled"
     : effectiveActiveCount === 0
-      ? "Blocking all devices"
-      : `${effectiveActiveCount} active device${effectiveActiveCount === 1 ? "" : "s"}`;
+      ? "Enabled · Blocking all voters"
+      : `Enabled · ${effectiveActiveCount} active device${effectiveActiveCount === 1 ? "" : "s"}`;
 
   const copyText = async (value, label) => {
     try {
@@ -99,7 +99,7 @@ const DeviceRestrictionPanel = ({
 
   const handleQuickRegister = async (e) => {
     e.preventDefault();
-    if (!canManage || saving) return;
+    if (!isSuperAdmin || saving) return;
     const clean = quickName.trim();
     if (clean.length < 2) {
       setQuickError("Enter a label of at least 2 characters for this device.");
@@ -116,7 +116,7 @@ const DeviceRestrictionPanel = ({
 
   const handleCreateRemote = async (e) => {
     e.preventDefault();
-    if (!canManage || saving) return;
+    if (!isSuperAdmin || saving) return;
     const cleanName = newName.trim();
     if (cleanName.length < 2) {
       setFormError("Device name must be at least 2 characters.");
@@ -175,12 +175,12 @@ const DeviceRestrictionPanel = ({
   };
 
   const handleStatusChange = async (device, nextStatus, message) => {
-    if (!canManage || saving) return;
+    if (!isSuperAdmin || saving) return;
     await onUpdateDevice(device.id, { status: nextStatus }, message);
   };
 
   const handleRevoke = async (device) => {
-    if (!canManage || saving) return;
+    if (!isSuperAdmin || saving) return;
     const confirmed = await confirm({
       title: "Revoke authorized device?",
       message: `Revoke "${device.name}"? Its server-issued identity token will be permanently invalidated immediately. To authorize it again later, you must reissue a new enrollment code.`,
@@ -192,7 +192,7 @@ const DeviceRestrictionPanel = ({
   };
 
   const handleReissue = async (device) => {
-    if (!canManage || saving) return;
+    if (!isSuperAdmin || saving) return;
     const confirmed = await confirm({
       title: "Reissue enrollment code?",
       message: `Issuing a new enrollment code for "${device.name}" immediately invalidates any previously issued device token and requires re-enrolling the device.`,
@@ -211,7 +211,7 @@ const DeviceRestrictionPanel = ({
   };
 
   const handleDelete = async (device) => {
-    if (!canManage || saving) return;
+    if (!isSuperAdmin || saving) return;
     const confirmed = await confirm({
       title: "Remove registered device?",
       message: `Permanently remove "${device.name}"? Any voter sessions using this device will be blocked immediately if device restriction is enabled.`,
@@ -229,16 +229,16 @@ const DeviceRestrictionPanel = ({
 
   return (
     <Card className="overflow-hidden">
-      {/* Header & Enable/Disable Toggle */}
+      {/* Header with optional Super Admin enable/disable toggle */}
       <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3 min-w-0">
           <span
             className={`w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0 ${
-              enabled
-                ? effectiveActiveCount === 0
+              !enabled
+                ? "bg-[var(--sv-surface-subtle)] text-[var(--sv-text-muted)]"
+                : effectiveActiveCount === 0
                   ? "bg-[var(--sv-danger-soft)] text-[var(--sv-danger-text)]"
                   : "bg-emerald-500/12 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
-                : "bg-[var(--sv-surface-subtle)] text-[var(--sv-text-muted)]"
             }`}
           >
             <Laptop className="w-5 h-5" aria-hidden="true" />
@@ -251,31 +251,36 @@ const DeviceRestrictionPanel = ({
               <Badge tone={statusTone}>{statusText}</Badge>
             </div>
             <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5 leading-relaxed">
-              Require an approved, server-issued device identity token before voting—even on the same Wi-Fi network. Works independently or together with IP restriction.
+              {enabled
+                ? "Only devices registered and activated by the Super Admin can access the voter portal, from any Wi-Fi or mobile network."
+                : "Currently disabled. All eligible voters can access the voting portal from any device. You can still register devices below before turning this on."}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3 self-start sm:self-center shrink-0">
-          <span className="text-[12.5px] font-medium text-[var(--sv-text-secondary)]">
-            {enabled ? "Enabled" : "Disabled"}
-          </span>
+          <label
+            htmlFor="device-restriction-toggle"
+            className="text-[12.5px] font-medium text-[var(--sv-text-secondary)] cursor-pointer select-none whitespace-nowrap"
+          >
+            {enabled ? "On" : "Off"}
+          </label>
           <button
-            id="pref-device-restriction"
+            id="device-restriction-toggle"
             type="button"
             role="switch"
             aria-checked={enabled}
             aria-label="Enable registered device restriction"
-            disabled={!canManage || saving}
-            onClick={() => canManage && !saving && onToggleEnabled()}
-            className={`relative w-10 h-5.5 rounded-full shrink-0 transition-colors duration-150 disabled:opacity-50 ${
+            disabled={!isSuperAdmin || saving}
+            onClick={() => isSuperAdmin && !saving && onToggleEnabled?.(!enabled)}
+            className={`relative w-11 h-6 rounded-full shrink-0 transition-colors duration-150 disabled:opacity-60 disabled:cursor-not-allowed ${
               enabled ? "bg-[var(--sv-success)]" : "bg-[var(--sv-border-strong)]"
             }`}
           >
             <span
               aria-hidden="true"
-              className={`absolute top-0.5 left-0.5 w-4.5 h-4.5 rounded-full bg-white transition-transform duration-150 ${
-                enabled ? "translate-x-[18px]" : "translate-x-0"
+              className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                enabled ? "translate-x-5" : "translate-x-0"
               }`}
             />
           </button>
@@ -283,7 +288,7 @@ const DeviceRestrictionPanel = ({
       </div>
 
       <div className="p-4 sm:p-5 space-y-5">
-        {/* Empty fail-safe warning */}
+        {/* Empty fail-safe warning (only when restriction is enabled) */}
         {showEmptyWarning && (
           <div
             role="alert"
@@ -297,7 +302,7 @@ const DeviceRestrictionPanel = ({
               <p className="font-semibold">No active authorized devices registered</p>
               <p className="leading-relaxed opacity-90">
                 {warning ||
-                  "Device restriction is enabled, but no active authorized devices are registered. All voter access is currently blocked until at least one device is registered and active."}
+                  "Registered device restriction is enabled, but no active authorized voting devices are registered. All voter portal access is currently blocked until the Super Admin registers and activates at least one device or disables the restriction."}
               </p>
             </div>
           </div>
@@ -325,7 +330,7 @@ const DeviceRestrictionPanel = ({
             </div>
           </div>
 
-          {canManage && (
+          {isSuperAdmin && (
             <form onSubmit={handleQuickRegister} className="flex flex-col sm:flex-row gap-2" noValidate>
               <div className="flex-1 min-w-0">
                 <Input
@@ -419,7 +424,7 @@ const DeviceRestrictionPanel = ({
         )}
 
         {/* Register Remote Device Form */}
-        {canManage ? (
+        {isSuperAdmin ? (
           <form
             onSubmit={handleCreateRemote}
             noValidate
@@ -478,8 +483,7 @@ const DeviceRestrictionPanel = ({
           </form>
         ) : (
           <p className="text-[12.5px] text-[var(--sv-text-muted)]">
-            You have view-only access. Managing authorized devices requires the{" "}
-            <span className="font-mono">settings:manage</span> permission.
+            Only the <span className="font-semibold text-[var(--sv-text)]">Super Admin</span> can register, approve, revoke, or remove authorized voting devices.
           </p>
         )}
 
@@ -504,9 +508,7 @@ const DeviceRestrictionPanel = ({
                 No voting devices registered yet.
               </p>
               <p className="text-[12px] text-[var(--sv-text-muted)] mt-1">
-                {enabled
-                  ? "Register this device or generate a one-time enrollment code above so voters can sign in."
-                  : "When device restriction is disabled, voters can use any device (subject to IP restriction if enabled)."}
+                Register this browser or generate a one-time 24-hour enrollment code above to authorize voting devices.
               </p>
             </div>
           ) : (
@@ -609,7 +611,7 @@ const DeviceRestrictionPanel = ({
                           </div>
                         </div>
 
-                        {canManage && (
+                        {isSuperAdmin && (
                           <div className="flex flex-wrap items-center gap-1.5 self-start lg:self-center shrink-0">
                             {device.status === "pending" && device.isBound && (
                               <Button

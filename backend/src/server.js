@@ -70,25 +70,18 @@ import {
   verifyArkeselWebhookSignature,
 } from "./smsService.js";
 import {
-  IP_ACCESS_DENIED_MESSAGE,
-  IP_RESTRICTION_EMPTY_WARNING,
-  evaluateIpAccess,
-  getTrustedClientIp,
-  normalizeStoredAllowedIps,
-  resolveTrustProxy,
-  validateAllowedIpsInput,
-} from "./ipRestriction.js";
-import {
   DEVICE_ACCESS_DENIED_MESSAGE,
   DEVICE_RESTRICTION_EMPTY_WARNING,
   DEVICE_STATUSES,
   ENROLLMENT_CODE_TTL_MS,
+  buildClearDeviceCookie,
   buildDeviceCookie,
   checkEnrollRateLimit,
   countActiveAuthorizedDevices,
   extractDeviceTokenFromCookie,
   generateDeviceToken,
   generateEnrollmentCode,
+  getAuditClientIp,
   hashDeviceSecret,
   invalidateDeviceCaches,
   lookupDeviceByTokenHash,
@@ -106,8 +99,9 @@ const frontendDist = path.resolve(__dirname, "../../frontend/dist");
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
-const trustProxyConfig = resolveTrustProxy();
-app.set("trust proxy", trustProxyConfig);
+if (process.env.K_SERVICE || process.env.VERCEL || process.env.NODE_ENV === "production") {
+  app.set("trust proxy", 1);
+}
 
 const configuredOrigins = String(process.env.CLIENT_URL || "")
   .split(",")
@@ -272,90 +266,54 @@ const logAudit = async (event, details, meta = null) => {
   }
 };
 
-const describeTrustProxyMode = () => {
-  if (trustProxyConfig === false) return "direct";
-  if (typeof trustProxyConfig === "number") return `${trustProxyConfig} trusted proxy hop${trustProxyConfig === 1 ? "" : "s"}`;
-  return String(trustProxyConfig);
-};
-
-const serializeSettingsResponse = async (settings, req) => {
-  const allowedIps = normalizeStoredAllowedIps(settings?.allowedIps);
-  const activeAllowedIpCount = allowedIps.filter((item) => item.enabled).length;
-  const ipRestriction = Boolean(settings?.ipRestriction);
-  const deviceRestriction = Boolean(settings?.deviceRestriction);
-  const permitsAllRuleCount = allowedIps.filter((item) => item.enabled && item.permitsAll).length;
+const serializeSettingsResponse = async (settings) => {
   const activeDeviceCount = await countActiveAuthorizedDevices(prisma);
+  const { ipRestriction: _ignoredIpFlag, allowedIps: _ignoredAllowedIps, deviceRestriction: _ignoredDeviceFlag, ...cleanSettings } = settings || {};
+  const deviceRestrictionEnabled = Boolean(cleanSettings.deviceRestrictionEnabled);
   return {
-    ...settings,
-    ipRestriction,
-    deviceRestriction,
-    allowedIps,
-    activeAllowedIpCount,
+    ...cleanSettings,
+    deviceRestrictionEnabled,
+    deviceAccessEnforced: deviceRestrictionEnabled,
     activeDeviceCount,
-    permitsAllRuleCount,
-    clientIp: getTrustedClientIp(req),
-    trustProxyMode: describeTrustProxyMode(),
-    ipRestrictionWarning:
-      ipRestriction && activeAllowedIpCount === 0 ? IP_RESTRICTION_EMPTY_WARNING : null,
-    deviceRestrictionWarning:
-      deviceRestriction && activeDeviceCount === 0 ? DEVICE_RESTRICTION_EMPTY_WARNING : null,
+    deviceAccessWarning:
+      deviceRestrictionEnabled && activeDeviceCount === 0 ? DEVICE_RESTRICTION_EMPTY_WARNING : null,
   };
 };
 
-const requireAuthorizedVoterAccess = asyncHandler(async (req, res, next) => {
+const requireAuthorizedDevice = asyncHandler(async (req, res, next) => {
   res.setHeader("Cache-Control", "no-store, private");
   const settings = await getSystemSettings();
-  const clientIp = getTrustedClientIp(req);
+  const deviceRestrictionEnabled = Boolean(settings?.deviceRestrictionEnabled);
+  req.deviceRestrictionEnabled = deviceRestrictionEnabled;
+
+  const clientIp = getAuditClientIp(req);
   const rawPath = req.originalUrl ? String(req.originalUrl).split("?")[0] : req.path;
   const endpoint = `${req.method} ${rawPath}`;
   const timestamp = new Date().toISOString();
+  const rawToken = extractDeviceTokenFromCookie(req);
 
-  // 1. Enforce IP Restriction (if enabled)
-  const ipDecision = evaluateIpAccess(clientIp, settings);
-  if (!ipDecision.allowed) {
-    const reasonLabel =
-      ipDecision.reason === "no_valid_rules"
-        ? "no active authorized IPs configured"
-        : ipDecision.reason === "unknown_client_ip"
-          ? "client IP unavailable"
-          : "unauthorized IP";
-
-    await logAudit(
-      "Security: IP access blocked",
-      `Blocked ${clientIp || "unknown"} on ${endpoint} at ${timestamp} (${reasonLabel})`,
-      {
-        ipAddress: clientIp || "unknown",
-        endpoint,
-        method: req.method,
-        reason: ipDecision.reason,
+  // When Registered Device Restriction is DISABLED (default), never block access.
+  if (!deviceRestrictionEnabled) {
+    if (rawToken) {
+      const tokenHash = hashDeviceSecret(rawToken);
+      const device = await lookupDeviceByTokenHash(prisma, tokenHash);
+      if (device && device.status === "active") {
+        await recordDeviceActivity(prisma, device, {
+          clientIp,
+          userAgent: req.headers["user-agent"],
+        });
+        req.authorizedDevice = device;
       }
-    );
-
-    return res.status(403).json({
-      allowed: false,
-      ipRestrictionEnabled: true,
-      deviceRestrictionEnabled: Boolean(settings?.deviceRestriction),
-      code: "IP_RESTRICTED",
-      message: IP_ACCESS_DENIED_MESSAGE,
-      confirmationStatus: "failed_retryable",
-      canRetry: false,
-    });
-  }
-
-  req.verifiedClientIp = clientIp;
-
-  // 2. Enforce Registered Device Restriction (if enabled)
-  if (!settings?.deviceRestriction) {
+    }
     return next();
   }
 
-  const rawToken = extractDeviceTokenFromCookie(req);
   if (!rawToken) {
     await logAudit(
       "Security: Device access blocked",
-      `Blocked unregistered device from ${clientIp || "unknown"} on ${endpoint} at ${timestamp} (missing device token)`,
+      `Blocked unregistered device from ${clientIp} on ${endpoint} at ${timestamp} (missing device token)`,
       {
-        ipAddress: clientIp || "unknown",
+        ipAddress: clientIp,
         endpoint,
         method: req.method,
         reason: "missing_device_token",
@@ -364,9 +322,9 @@ const requireAuthorizedVoterAccess = asyncHandler(async (req, res, next) => {
 
     return res.status(403).json({
       allowed: false,
-      ipRestrictionEnabled: Boolean(settings?.ipRestriction),
       deviceRestrictionEnabled: true,
-      code: "DEVICE_RESTRICTED",
+      deviceAccessEnforced: true,
+      code: "DEVICE_NOT_AUTHORIZED",
       message: DEVICE_ACCESS_DENIED_MESSAGE,
       confirmationStatus: "failed_retryable",
       canRetry: false,
@@ -379,9 +337,9 @@ const requireAuthorizedVoterAccess = asyncHandler(async (req, res, next) => {
   if (!device) {
     await logAudit(
       "Security: Suspicious device attempt",
-      `Blocked invalid or forged device token from ${clientIp || "unknown"} on ${endpoint} at ${timestamp}`,
+      `Blocked invalid or forged device token from ${clientIp} on ${endpoint} at ${timestamp}`,
       {
-        ipAddress: clientIp || "unknown",
+        ipAddress: clientIp,
         endpoint,
         method: req.method,
         reason: "invalid_device_token",
@@ -390,9 +348,9 @@ const requireAuthorizedVoterAccess = asyncHandler(async (req, res, next) => {
 
     return res.status(403).json({
       allowed: false,
-      ipRestrictionEnabled: Boolean(settings?.ipRestriction),
       deviceRestrictionEnabled: true,
-      code: "DEVICE_RESTRICTED",
+      deviceAccessEnforced: true,
+      code: "DEVICE_NOT_AUTHORIZED",
       message: DEVICE_ACCESS_DENIED_MESSAGE,
       confirmationStatus: "failed_retryable",
       canRetry: false,
@@ -402,9 +360,9 @@ const requireAuthorizedVoterAccess = asyncHandler(async (req, res, next) => {
   if (device.status !== "active") {
     await logAudit(
       "Security: Device access blocked",
-      `Blocked ${device.status} device "${device.name}" (${device.id}) from ${clientIp || "unknown"} on ${endpoint} at ${timestamp}`,
+      `Blocked ${device.status} device "${device.name}" (${device.id}) from ${clientIp} on ${endpoint} at ${timestamp}`,
       {
-        ipAddress: clientIp || "unknown",
+        ipAddress: clientIp,
         endpoint,
         method: req.method,
         reason: `device_${device.status}`,
@@ -413,31 +371,19 @@ const requireAuthorizedVoterAccess = asyncHandler(async (req, res, next) => {
 
     return res.status(403).json({
       allowed: false,
-      ipRestrictionEnabled: Boolean(settings?.ipRestriction),
       deviceRestrictionEnabled: true,
-      code: "DEVICE_RESTRICTED",
+      deviceAccessEnforced: true,
+      code: "DEVICE_NOT_AUTHORIZED",
       message: DEVICE_ACCESS_DENIED_MESSAGE,
       confirmationStatus: "failed_retryable",
       canRetry: false,
     });
   }
 
-  const { ipChanged, previousIp } = await recordDeviceActivity(prisma, device, {
+  await recordDeviceActivity(prisma, device, {
     clientIp,
     userAgent: req.headers["user-agent"],
   });
-  if (ipChanged) {
-    await logAudit(
-      "Security: Suspicious device activity",
-      `Active device "${device.name}" (${device.id}) changed IP from ${previousIp} to ${clientIp} on ${endpoint}`,
-      {
-        ipAddress: clientIp || "unknown",
-        endpoint,
-        method: req.method,
-        reason: "device_ip_changed",
-      }
-    );
-  }
 
   req.authorizedDevice = device;
   return next();
@@ -603,14 +549,49 @@ const requirePermission = (...requiredPermissions) => {
   });
 };
 
+const requireSuperAdmin = asyncHandler(async (req, res, next) => {
+  const { admin, csrfFailed } = await resolveAdminSession(req);
+  if (csrfFailed) {
+    return res.status(403).json({
+      message: "Request origin could not be verified. Please refresh and try again.",
+      code: "CSRF_REJECTED",
+    });
+  }
+  if (!admin) {
+    return res.status(401).json({
+      message: "Your administrator session has expired. Please sign in again.",
+      code: "AUTH_REQUIRED",
+    });
+  }
+  if (!admin.isSuperAdmin || admin.roleType !== ROLES.SUPER_ADMIN) {
+    await logAudit(
+      "Security: Unauthorized device management attempt",
+      `Blocked non-Super Admin "${admin.username}" (${admin.roleType}) from ${req.method} ${String(req.originalUrl || req.path).split("?")[0]}`,
+      {
+        ipAddress: getAuditClientIp(req),
+        endpoint: `${req.method} ${String(req.originalUrl || req.path).split("?")[0]}`,
+        method: req.method,
+        reason: "super_admin_required",
+      }
+    );
+    return res.status(403).json({
+      message: "Access denied. Only the Super Admin can manage authorized voting devices.",
+      code: "SUPER_ADMIN_REQUIRED",
+    });
+  }
+  req.adminUser = admin;
+  return next();
+});
+
 const sanitizeSettingsInput = (body = {}) => {
   const allowed = {};
   if (typeof body.darkMode === "boolean") allowed.darkMode = body.darkMode;
   if (typeof body.language === "string" && body.language.trim()) allowed.language = body.language.trim().slice(0, 40);
   if (typeof body.auditLogging === "boolean") allowed.auditLogging = body.auditLogging;
-  if (typeof body.ipRestriction === "boolean") allowed.ipRestriction = body.ipRestriction;
-  if (typeof body.deviceRestriction === "boolean") allowed.deviceRestriction = body.deviceRestriction;
   if (typeof body.voteConfirmation === "boolean") allowed.voteConfirmation = body.voteConfirmation;
+  if (typeof body.deviceRestrictionEnabled === "boolean") {
+    allowed.deviceRestrictionEnabled = body.deviceRestrictionEnabled;
+  }
   if (body.ballotSessionMinutes !== undefined) {
     const mins = Number(body.ballotSessionMinutes);
     if (Number.isFinite(mins) && mins >= 1 && mins <= 240) {
@@ -622,17 +603,6 @@ const sanitizeSettingsInput = (body = {}) => {
   }
   if (typeof body.arkeselPhoneBook === "string" && body.arkeselPhoneBook.trim()) {
     allowed.arkeselPhoneBook = sanitizePhoneBook(body.arkeselPhoneBook);
-  }
-  if (body.allowedIps !== undefined) {
-    const validated = validateAllowedIpsInput(body.allowedIps);
-    if (!validated.ok) {
-      return {
-        ok: false,
-        message: validated.message,
-        invalidEntries: validated.invalidEntries,
-      };
-    }
-    allowed.allowedIps = validated.entries;
   }
   return { ok: true, data: allowed };
 };
@@ -920,26 +890,19 @@ app.get("/api/auth/admin/me", asyncHandler(async (req, res) => {
   });
 }));
 
-app.get("/api/voter-access/status", requireAuthorizedVoterAccess, asyncHandler(async (req, res) => {
-  const settings = await getSystemSettings();
-  let currentDevice = req.authorizedDevice || null;
-  if (!currentDevice) {
-    const rawToken = extractDeviceTokenFromCookie(req);
-    if (rawToken) {
-      const candidate = await lookupDeviceByTokenHash(prisma, hashDeviceSecret(rawToken));
-      if (candidate && candidate.status === "active") currentDevice = candidate;
-    }
-  }
+app.get("/api/voter-access/status", requireAuthorizedDevice, asyncHandler(async (req, res) => {
+  const currentDevice = req.authorizedDevice;
+  const deviceRestrictionEnabled = Boolean(req.deviceRestrictionEnabled);
   res.json({
     allowed: true,
-    ipRestrictionEnabled: Boolean(settings?.ipRestriction),
-    deviceRestrictionEnabled: Boolean(settings?.deviceRestriction),
+    deviceRestrictionEnabled,
+    deviceAccessEnforced: deviceRestrictionEnabled,
     currentDeviceRegistered: Boolean(currentDevice),
     currentDeviceName: currentDevice ? currentDevice.name : null,
   });
 }));
 
-app.post("/api/auth/voter", requireAuthorizedVoterAccess, asyncHandler(async (req, res) => {
+app.post("/api/auth/voter", requireAuthorizedDevice, asyncHandler(async (req, res) => {
   const secretCode = String(req.body.secretCode || "").trim().toUpperCase();
   const voter = await prisma.voter.findUnique({ where: { secretCode } });
 
@@ -964,7 +927,7 @@ app.post("/api/auth/voter", requireAuthorizedVoterAccess, asyncHandler(async (re
 }));
 
 /** Called after voting session ends; requires the same secret code used to sign in. */
-app.post("/api/auth/revoke-access", requireAuthorizedVoterAccess, asyncHandler(async (req, res) => {
+app.post("/api/auth/revoke-access", requireAuthorizedDevice, asyncHandler(async (req, res) => {
   const voterId = String(req.body.voterId || "");
   const secretCode = String(req.body.secretCode || "").trim().toUpperCase();
   if (!voterId || !secretCode) return res.status(400).json({ message: "Invalid request." });
@@ -2790,7 +2753,7 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
   res.json(results);
 }));
 
-app.get("/api/positions/active", requireAuthorizedVoterAccess, asyncHandler(async (req, res) => {
+app.get("/api/positions/active", requireAuthorizedDevice, asyncHandler(async (req, res) => {
   const positions = await getActivePositions(prisma);
   const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
   const existingVotes = voterId
@@ -2819,7 +2782,7 @@ app.get("/api/results/podium", requirePermission("results:view", "results:broadc
   res.json(podium);
 }));
 
-app.post("/api/ballots/confirm", requireAuthorizedVoterAccess, asyncHandler(async (req, res) => {
+app.post("/api/ballots/confirm", requireAuthorizedDevice, asyncHandler(async (req, res) => {
   const voterId = typeof req.body?.voterId === "string" ? req.body.voterId.trim() : "";
   const submissionId = typeof req.body?.submissionId === "string" ? req.body.submissionId.trim() : null;
   const secretCode = typeof req.body?.secretCode === "string" ? req.body.secretCode.trim() : null;
@@ -2837,7 +2800,7 @@ app.post("/api/ballots/confirm", requireAuthorizedVoterAccess, asyncHandler(asyn
   res.json(status);
 }));
 
-app.post("/api/ballots/submit", requireAuthorizedVoterAccess, asyncHandler(async (req, res) => {
+app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req, res) => {
   const { voterId, votes, submissionId = null, revokeAfterSubmit = true } = req.body;
   if (!voterId) {
     return res.status(400).json({
@@ -2922,7 +2885,7 @@ app.post("/api/ballots/submit", requireAuthorizedVoterAccess, asyncHandler(async
   });
 }));
 
-app.post("/api/votes", requireAuthorizedVoterAccess, asyncHandler(async (req, res) => {
+app.post("/api/votes", requireAuthorizedDevice, asyncHandler(async (req, res) => {
   const { voterId, electionId, candidateId } = req.body;
   const [voter, election] = await Promise.all([
     prisma.voter.findUnique({ where: { id: voterId } }),
@@ -3008,22 +2971,40 @@ app.post("/api/votes", requireAuthorizedVoterAccess, asyncHandler(async (req, re
   });
 }));
 
-app.get("/api/settings", requirePermission("settings:view", "settings:manage"), asyncHandler(async (req, res) => {
+app.get("/api/settings", requirePermission("settings:view", "settings:manage"), asyncHandler(async (_req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   const settings = await getSystemSettings();
-  res.json(await serializeSettingsResponse(settings, req));
+  res.json(await serializeSettingsResponse(settings));
 }));
 
 app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
-  const sanitized = sanitizeSettingsInput(req.body);
-  if (!sanitized.ok) {
-    return res.status(400).json({
-      message: sanitized.message,
-      invalidEntries: sanitized.invalidEntries || [],
-      code: "INVALID_IP_CONFIGURATION",
+  const touchingDeviceRestriction = Object.prototype.hasOwnProperty.call(
+    req.body || {},
+    "deviceRestrictionEnabled"
+  );
+  if (touchingDeviceRestriction && (!req.adminUser.isSuperAdmin || req.adminUser.roleType !== ROLES.SUPER_ADMIN)) {
+    await logAudit(
+      "Security: Unauthorized device management attempt",
+      `Blocked non-Super Admin "${req.adminUser.username}" (${req.adminUser.roleType}) from toggling Registered Device Restriction`,
+      {
+        ipAddress: getAuditClientIp(req),
+        endpoint: "PUT /api/settings",
+        method: "PUT",
+        reason: "super_admin_required",
+      }
+    );
+    return res.status(403).json({
+      message: "Access denied. Only the Super Admin can enable or disable Registered Device Restriction.",
+      code: "SUPER_ADMIN_REQUIRED",
     });
   }
+
+  const sanitized = sanitizeSettingsInput(req.body);
+  if (!sanitized.ok) {
+    return res.status(400).json({ message: sanitized.message || "Invalid settings payload." });
+  }
+  const previousSettings = await getSystemSettings();
   const safeUpdate = sanitized.data;
   const settings = await prisma.setting.upsert({
     where: { singleton: "system" },
@@ -3031,46 +3012,50 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
     create: safeUpdate,
   });
   await invalidateSettingsCache();
-  const payload = await serializeSettingsResponse(settings, req);
-  const ipChanged = "ipRestriction" in safeUpdate || "allowedIps" in safeUpdate;
-  const deviceChanged = "deviceRestriction" in safeUpdate;
-  const parts = [];
-  if (ipChanged) {
-    parts.push(
-      `IP restriction: ${payload.ipRestriction ? "enabled" : "disabled"} (${payload.activeAllowedIpCount}/${payload.allowedIps.length} rules)`
+  const payload = await serializeSettingsResponse(settings);
+
+  const prevEnabled = Boolean(previousSettings?.deviceRestrictionEnabled);
+  const nextEnabled = Boolean(settings?.deviceRestrictionEnabled);
+  if (safeUpdate.deviceRestrictionEnabled !== undefined && prevEnabled !== nextEnabled) {
+    await logAudit(
+      nextEnabled ? "Security: Device restriction enabled" : "Security: Device restriction disabled",
+      `Super Admin ${req.adminUser.username} ${nextEnabled ? "enabled" : "disabled"} Registered Device Restriction`,
+      {
+        ipAddress: getAuditClientIp(req),
+        endpoint: "PUT /api/settings",
+        method: "PUT",
+        reason: nextEnabled ? "device_restriction_enabled" : "device_restriction_disabled",
+      }
     );
+  } else {
+    await logAudit("Updated settings", `System preferences changed by ${req.adminUser.username}`);
   }
-  if (deviceChanged) {
-    parts.push(
-      `Device restriction: ${payload.deviceRestriction ? "enabled" : "disabled"} (${payload.activeDeviceCount} active devices)`
-    );
-  }
-  const details = parts.length
-    ? `System preferences updated by ${req.adminUser.username} (${parts.join("; ")})`
-    : `System preferences changed by ${req.adminUser.username}`;
-  await logAudit(deviceChanged || ipChanged ? "Security: Updated access settings" : "Updated settings", details);
   res.json(payload);
 }));
 
-// ===================== REGISTERED VOTING DEVICES =====================
+// ===================== SUPER ADMIN REGISTERED VOTING DEVICES =====================
 
-app.get("/api/devices", requirePermission("settings:view", "settings:manage"), asyncHandler(async (req, res) => {
+app.get("/api/devices", requireSuperAdmin, asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   const currentRawToken = extractDeviceTokenFromCookie(req);
   const currentTokenHash = currentRawToken ? hashDeviceSecret(currentRawToken) : "";
-  const devices = await prisma.authorizedDevice.findMany({ orderBy: { createdAt: "desc" } });
+  const [devices, settings] = await Promise.all([
+    prisma.authorizedDevice.findMany({ orderBy: { createdAt: "desc" } }),
+    getSystemSettings(),
+  ]);
   const activeCount = devices.filter((d) => d.status === "active").length;
   res.json({
     items: devices.map((device) => sanitizeDeviceRecord(device, { currentTokenHash })),
     activeCount,
     totalCount: devices.length,
+    deviceRestrictionEnabled: Boolean(settings?.deviceRestrictionEnabled),
     currentDeviceRegistered: Boolean(
       currentTokenHash && devices.some((d) => d.tokenHash === currentTokenHash && d.status === "active")
     ),
   });
 }));
 
-app.post("/api/devices", requirePermission("settings:manage"), asyncHandler(async (req, res) => {
+app.post("/api/devices", requireSuperAdmin, asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   const name = sanitizeDeviceLabel(req.body?.name);
   const notes = sanitizeDeviceNotes(req.body?.notes);
@@ -3097,11 +3082,11 @@ app.post("/api/devices", requirePermission("settings:manage"), asyncHandler(asyn
   });
 
   await invalidateDeviceCaches();
-  const clientIp = getTrustedClientIp(req);
+  const clientIp = getAuditClientIp(req);
   await logAudit(
-    "Security: Device registered",
-    `Admin ${req.adminUser.username} registered device "${created.name}" (${created.id}) with one-time enrollment code (${autoApproveOnEnroll ? "auto-approve" : "manual approval"})`,
-    { ipAddress: clientIp || "unknown", endpoint: "POST /api/devices", method: "POST", reason: "device_created" }
+    "Security: Enrollment code generated",
+    `Super Admin ${req.adminUser.username} registered device "${created.name}" (${created.id}) and generated a 24h single-use enrollment code (${autoApproveOnEnroll ? "auto-approve" : "manual approval"})`,
+    { ipAddress: clientIp, endpoint: "POST /api/devices", method: "POST", reason: "enrollment_code_generated" }
   );
 
   res.status(201).json({
@@ -3111,7 +3096,7 @@ app.post("/api/devices", requirePermission("settings:manage"), asyncHandler(asyn
   });
 }));
 
-app.post("/api/devices/register-current", requirePermission("settings:manage"), asyncHandler(async (req, res) => {
+app.post("/api/devices/register-current", requireSuperAdmin, asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   const name = sanitizeDeviceLabel(req.body?.name);
   const notes = sanitizeDeviceNotes(req.body?.notes);
@@ -3124,7 +3109,7 @@ app.post("/api/devices/register-current", requirePermission("settings:manage"), 
   const token = generateDeviceToken();
   const tokenHash = hashDeviceSecret(token);
   const now = new Date();
-  const clientIp = getTrustedClientIp(req);
+  const clientIp = getAuditClientIp(req);
   const userAgentHint = sanitizeUserAgentHint(req.headers["user-agent"]);
 
   const created = await prisma.authorizedDevice.create({
@@ -3136,9 +3121,9 @@ app.post("/api/devices/register-current", requirePermission("settings:manage"), 
       tokenHash,
       tokenIssuedAt: now,
       enrolledAt: now,
-      enrolledIp: clientIp || null,
+      enrolledIp: clientIp !== "unknown" ? clientIp : null,
       lastSeenAt: now,
-      lastIp: clientIp || null,
+      lastIp: clientIp !== "unknown" ? clientIp : null,
       userAgentHint: userAgentHint || null,
       registeredBy: req.adminUser.username,
       approvedBy: activateImmediately ? req.adminUser.username : null,
@@ -3151,8 +3136,8 @@ app.post("/api/devices/register-current", requirePermission("settings:manage"), 
 
   await logAudit(
     "Security: Device registered",
-    `Admin ${req.adminUser.username} registered and bound current browser as "${created.name}" (${created.id}) with status ${created.status} from ${clientIp || "unknown"}`,
-    { ipAddress: clientIp || "unknown", endpoint: "POST /api/devices/register-current", method: "POST", reason: "device_bound_current" }
+    `Super Admin ${req.adminUser.username} registered and bound current browser as "${created.name}" (${created.id}) with status ${created.status}`,
+    { ipAddress: clientIp, endpoint: "POST /api/devices/register-current", method: "POST", reason: "device_bound_current" }
   );
 
   res.status(201).json({
@@ -3162,13 +3147,13 @@ app.post("/api/devices/register-current", requirePermission("settings:manage"), 
 
 app.post("/api/devices/enroll", asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
-  const clientIp = getTrustedClientIp(req);
+  const clientIp = getAuditClientIp(req);
   const limitCheck = checkEnrollRateLimit(clientIp);
   if (!limitCheck.allowed) {
     await logAudit(
       "Security: Suspicious device attempt",
-      `Rate-limited device enrollment attempts from ${clientIp || "unknown"}`,
-      { ipAddress: clientIp || "unknown", endpoint: "POST /api/devices/enroll", method: "POST", reason: "enroll_rate_limited" }
+      `Rate-limited device enrollment attempts from ${clientIp}`,
+      { ipAddress: clientIp, endpoint: "POST /api/devices/enroll", method: "POST", reason: "enroll_rate_limited" }
     );
     return res.status(429).json({
       message: `Too many enrollment attempts. Try again in ${limitCheck.retryAfterSeconds} seconds.`,
@@ -3186,10 +3171,22 @@ app.post("/api/devices/enroll", asyncHandler(async (req, res) => {
   });
 
   if (!device) {
+    const previouslyUsed = await prisma.authorizedDevice.findFirst({
+      where: { usedEnrollmentCodeHash: codeHash },
+    });
+    if (previouslyUsed) {
+      await logAudit(
+        "Security: Enrollment code replay blocked",
+        `Attempted reuse of already-consumed enrollment code for device "${previouslyUsed.name}" (${previouslyUsed.id}) from ${clientIp}`,
+        { ipAddress: clientIp, endpoint: "POST /api/devices/enroll", method: "POST", reason: "reused_enrollment_code" }
+      );
+      return res.status(400).json({ message: "This enrollment code has already been used and cannot be reused." });
+    }
+
     await logAudit(
       "Security: Suspicious device attempt",
-      `Invalid or already-used device enrollment code attempted from ${clientIp || "unknown"}`,
-      { ipAddress: clientIp || "unknown", endpoint: "POST /api/devices/enroll", method: "POST", reason: "invalid_enrollment_code" }
+      `Invalid device enrollment code attempted from ${clientIp}`,
+      { ipAddress: clientIp, endpoint: "POST /api/devices/enroll", method: "POST", reason: "invalid_enrollment_code" }
     );
     return res.status(400).json({ message: "This enrollment code is invalid or has already been used." });
   }
@@ -3197,19 +3194,19 @@ app.post("/api/devices/enroll", asyncHandler(async (req, res) => {
   if (device.status === "revoked") {
     await logAudit(
       "Security: Suspicious device attempt",
-      `Attempted enrollment on revoked device "${device.name}" (${device.id}) from ${clientIp || "unknown"}`,
-      { ipAddress: clientIp || "unknown", endpoint: "POST /api/devices/enroll", method: "POST", reason: "revoked_device_enroll" }
+      `Attempted enrollment on revoked device "${device.name}" (${device.id}) from ${clientIp}`,
+      { ipAddress: clientIp, endpoint: "POST /api/devices/enroll", method: "POST", reason: "revoked_device_enroll" }
     );
     return res.status(403).json({ message: "This device registration has been revoked." });
   }
 
   if (device.enrollmentExpiresAt && new Date(device.enrollmentExpiresAt).getTime() <= Date.now()) {
     await logAudit(
-      "Security: Suspicious device attempt",
-      `Expired enrollment code attempted for device "${device.name}" (${device.id}) from ${clientIp || "unknown"}`,
-      { ipAddress: clientIp || "unknown", endpoint: "POST /api/devices/enroll", method: "POST", reason: "expired_enrollment_code" }
+      "Security: Enrollment code expired",
+      `Expired enrollment code attempted for device "${device.name}" (${device.id}) from ${clientIp}`,
+      { ipAddress: clientIp, endpoint: "POST /api/devices/enroll", method: "POST", reason: "expired_enrollment_code" }
     );
-    return res.status(400).json({ message: "This enrollment code has expired. Ask an administrator to reissue a new code." });
+    return res.status(400).json({ message: "This enrollment code has expired. Contact the Super Admin to reissue a new code." });
   }
 
   const token = generateDeviceToken();
@@ -3225,14 +3222,15 @@ app.post("/api/devices/enroll", asyncHandler(async (req, res) => {
       tokenHash,
       tokenIssuedAt: now,
       enrollmentCodeHash: null,
+      usedEnrollmentCodeHash: codeHash,
       enrollmentExpiresAt: null,
       enrolledAt: now,
-      enrolledIp: clientIp || null,
+      enrolledIp: clientIp !== "unknown" ? clientIp : null,
       lastSeenAt: now,
-      lastIp: clientIp || null,
+      lastIp: clientIp !== "unknown" ? clientIp : null,
       userAgentHint: userAgentHint || null,
       approvedAt: nextStatus === "active" ? now : device.approvedAt,
-      approvedBy: nextStatus === "active" ? device.registeredBy || "auto" : device.approvedBy,
+      approvedBy: nextStatus === "active" ? device.registeredBy || "Super Admin" : device.approvedBy,
     },
   });
 
@@ -3241,8 +3239,8 @@ app.post("/api/devices/enroll", asyncHandler(async (req, res) => {
 
   await logAudit(
     "Security: Device enrolled",
-    `Device "${updated.name}" (${updated.id}) enrolled from ${clientIp || "unknown"} with status ${updated.status}`,
-    { ipAddress: clientIp || "unknown", endpoint: "POST /api/devices/enroll", method: "POST", reason: "device_enrolled" }
+    `Enrollment code redeemed for device "${updated.name}" (${updated.id}) from ${clientIp} with status ${updated.status}`,
+    { ipAddress: clientIp, endpoint: "POST /api/devices/enroll", method: "POST", reason: "enrollment_code_used" }
   );
 
   res.json({
@@ -3255,12 +3253,12 @@ app.post("/api/devices/enroll", asyncHandler(async (req, res) => {
     active: updated.status === "active",
     message:
       updated.status === "active"
-        ? "This device is now authorized to vote in this election."
-        : "This device has been registered and is awaiting administrator approval.",
+        ? "This device is now authorized to access the voting portal."
+        : "This device has been enrolled and is awaiting Super Admin approval.",
   });
 }));
 
-app.patch("/api/devices/:id", requirePermission("settings:manage"), asyncHandler(async (req, res) => {
+app.patch("/api/devices/:id", requireSuperAdmin, asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   const deviceId = String(req.params.id || "").trim();
   const existing = await prisma.authorizedDevice.findUnique({ where: { id: deviceId } });
@@ -3269,6 +3267,7 @@ app.patch("/api/devices/:id", requirePermission("settings:manage"), asyncHandler
   const updateData = {};
   let auditEvent = "Security: Device updated";
   const auditReasons = [];
+  let clearCallerCookie = false;
 
   if (req.body?.name !== undefined) {
     const cleanName = sanitizeDeviceLabel(req.body.name);
@@ -3286,6 +3285,9 @@ app.patch("/api/devices/:id", requirePermission("settings:manage"), asyncHandler
   if (typeof req.body?.autoApproveOnEnroll === "boolean") {
     updateData.autoApproveOnEnroll = req.body.autoApproveOnEnroll;
   }
+
+  const currentRawToken = extractDeviceTokenFromCookie(req);
+  const currentTokenHash = currentRawToken ? hashDeviceSecret(currentRawToken) : "";
 
   if (req.body?.status !== undefined) {
     const nextStatus = String(req.body.status || "").trim().toLowerCase();
@@ -3315,6 +3317,9 @@ app.patch("/api/devices/:id", requirePermission("settings:manage"), asyncHandler
       updateData.revokedAt = new Date();
       auditEvent = "Security: Device revoked";
       auditReasons.push("revoked and token invalidated");
+      if (currentTokenHash && existing.tokenHash && currentTokenHash === existing.tokenHash) {
+        clearCallerCookie = true;
+      }
     }
   }
 
@@ -3328,20 +3333,21 @@ app.patch("/api/devices/:id", requirePermission("settings:manage"), asyncHandler
   });
 
   await invalidateDeviceCaches();
+  if (clearCallerCookie) {
+    res.setHeader("Set-Cookie", buildClearDeviceCookie(req));
+  }
 
-  const currentRawToken = extractDeviceTokenFromCookie(req);
-  const currentTokenHash = currentRawToken ? hashDeviceSecret(currentRawToken) : "";
-  const clientIp = getTrustedClientIp(req);
+  const clientIp = getAuditClientIp(req);
   await logAudit(
     auditEvent,
-    `Admin ${req.adminUser.username} updated device "${updated.name}" (${updated.id})${auditReasons.length ? `: ${auditReasons.join(", ")}` : ""}`,
-    { ipAddress: clientIp || "unknown", endpoint: `PATCH /api/devices/${existing.id}`, method: "PATCH", reason: "device_updated" }
+    `Super Admin ${req.adminUser.username} updated device "${updated.name}" (${updated.id})${auditReasons.length ? `: ${auditReasons.join(", ")}` : ""}`,
+    { ipAddress: clientIp, endpoint: `PATCH /api/devices/${existing.id}`, method: "PATCH", reason: "device_updated" }
   );
 
   res.json({ device: sanitizeDeviceRecord(updated, { currentTokenHash }) });
 }));
 
-app.post("/api/devices/:id/reissue-code", requirePermission("settings:manage"), asyncHandler(async (req, res) => {
+app.post("/api/devices/:id/reissue-code", requireSuperAdmin, asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   const deviceId = String(req.params.id || "").trim();
   const existing = await prisma.authorizedDevice.findUnique({ where: { id: deviceId } });
@@ -3351,6 +3357,12 @@ app.post("/api/devices/:id/reissue-code", requirePermission("settings:manage"), 
   const enrollmentCodeHash = hashDeviceSecret(enrollmentCode);
   const enrollmentExpiresAt = new Date(Date.now() + ENROLLMENT_CODE_TTL_MS);
 
+  const currentRawToken = extractDeviceTokenFromCookie(req);
+  const currentTokenHash = currentRawToken ? hashDeviceSecret(currentRawToken) : "";
+  const clearCallerCookie = Boolean(
+    currentTokenHash && existing.tokenHash && currentTokenHash === existing.tokenHash
+  );
+
   const updated = await prisma.authorizedDevice.update({
     where: { id: existing.id },
     data: {
@@ -3358,6 +3370,7 @@ app.post("/api/devices/:id/reissue-code", requirePermission("settings:manage"), 
       tokenHash: null,
       tokenIssuedAt: null,
       enrollmentCodeHash,
+      usedEnrollmentCodeHash: existing.enrollmentCodeHash || existing.usedEnrollmentCodeHash || null,
       enrollmentExpiresAt,
       revokedAt: null,
       autoApproveOnEnroll: req.body?.autoApproveOnEnroll !== false,
@@ -3365,11 +3378,15 @@ app.post("/api/devices/:id/reissue-code", requirePermission("settings:manage"), 
   });
 
   await invalidateDeviceCaches();
-  const clientIp = getTrustedClientIp(req);
+  if (clearCallerCookie) {
+    res.setHeader("Set-Cookie", buildClearDeviceCookie(req));
+  }
+
+  const clientIp = getAuditClientIp(req);
   await logAudit(
-    "Security: Device code reissued",
-    `Admin ${req.adminUser.username} revoked previous token and issued a new enrollment code for "${updated.name}" (${updated.id})`,
-    { ipAddress: clientIp || "unknown", endpoint: `POST /api/devices/${existing.id}/reissue-code`, method: "POST", reason: "device_code_reissued" }
+    "Security: Enrollment code reissued",
+    `Super Admin ${req.adminUser.username} revoked previous token and issued a new 24h enrollment code for "${updated.name}" (${updated.id})`,
+    { ipAddress: clientIp, endpoint: `POST /api/devices/${existing.id}/reissue-code`, method: "POST", reason: "device_code_reissued" }
   );
 
   res.json({
@@ -3379,20 +3396,29 @@ app.post("/api/devices/:id/reissue-code", requirePermission("settings:manage"), 
   });
 }));
 
-app.delete("/api/devices/:id", requirePermission("settings:manage"), asyncHandler(async (req, res) => {
+app.delete("/api/devices/:id", requireSuperAdmin, asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   const deviceId = String(req.params.id || "").trim();
   const existing = await prisma.authorizedDevice.findUnique({ where: { id: deviceId } });
   if (!existing) return res.status(404).json({ message: "Device not found." });
 
+  const currentRawToken = extractDeviceTokenFromCookie(req);
+  const currentTokenHash = currentRawToken ? hashDeviceSecret(currentRawToken) : "";
+  const clearCallerCookie = Boolean(
+    currentTokenHash && existing.tokenHash && currentTokenHash === existing.tokenHash
+  );
+
   await prisma.authorizedDevice.delete({ where: { id: existing.id } });
   await invalidateDeviceCaches();
+  if (clearCallerCookie) {
+    res.setHeader("Set-Cookie", buildClearDeviceCookie(req));
+  }
 
-  const clientIp = getTrustedClientIp(req);
+  const clientIp = getAuditClientIp(req);
   await logAudit(
     "Security: Device removed",
-    `Admin ${req.adminUser.username} permanently removed device "${existing.name}" (${existing.id})`,
-    { ipAddress: clientIp || "unknown", endpoint: `DELETE /api/devices/${existing.id}`, method: "DELETE", reason: "device_deleted" }
+    `Super Admin ${req.adminUser.username} permanently removed device "${existing.name}" (${existing.id})`,
+    { ipAddress: clientIp, endpoint: `DELETE /api/devices/${existing.id}`, method: "DELETE", reason: "device_deleted" }
   );
 
   res.status(204).end();

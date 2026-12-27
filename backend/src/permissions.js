@@ -133,7 +133,7 @@ export const PERMISSION_MODULES = [
     description: "System preferences, security policies, and destructive maintenance.",
     permissions: [
       { key: "settings:view", action: "View", label: "View settings", description: "View console preferences and security rules." },
-      { key: "settings:manage", action: "Manage", label: "Modify settings", description: "Update theme, audit logging, IP restriction, and session settings." },
+      { key: "settings:manage", action: "Manage", label: "Modify settings", description: "Update theme, audit logging, and ballot session settings." },
       { key: "danger:reset", action: "Delete", label: "Reset all elections", description: "Permanently delete all elections, candidates, and votes." },
       { key: "danger:purge", action: "Delete", label: "Purge historical logs", description: "Clear historical audit records from the danger zone." },
     ],

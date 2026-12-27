@@ -65,7 +65,8 @@ const VoterDashboard = ({ user, onLogout }) => {
   const [positions, setPositions] = useState([]);
   const [loadingPositions, setLoadingPositions] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [ipBlocked, setIpBlocked] = useState(false);
+  const [deviceBlocked, setDeviceBlocked] = useState(false);
+  const [deviceBlockedMessage, setDeviceBlockedMessage] = useState("");
   const [selectedCandidates, setSelectedCandidates] = useState({});
   const [profileOpen, setProfileOpen] = useState(false);
   const [ballotOpen, setBallotOpen] = useState(false);
@@ -94,14 +95,16 @@ const VoterDashboard = ({ user, onLogout }) => {
     try {
       setLoadingPositions(true);
       setLoadError("");
-      setIpBlocked(false);
+      setDeviceBlocked(false);
+      setDeviceBlockedMessage("");
       setPositions(await api.get(`/positions/active?voterId=${encodeURIComponent(voterId)}`));
     } catch (error) {
-      if (
-        error?.status === 403 &&
-        (error?.data?.code === "IP_RESTRICTED" || error?.data?.code === "DEVICE_RESTRICTED")
-      ) {
-        setIpBlocked(true);
+      if (error?.status === 403 && error?.data?.code === "DEVICE_NOT_AUTHORIZED") {
+        setDeviceBlocked(true);
+        setDeviceBlockedMessage(
+          error.message ||
+            "Access Denied – This device is not authorized to access the voting portal. Contact your election administrator."
+        );
       }
       setLoadError(error.message);
       toast.error(error.message);
@@ -250,7 +253,20 @@ const VoterDashboard = ({ user, onLogout }) => {
             submittingRef.current = false;
             return "failed_retryable";
           }
-        } catch {
+        } catch (error) {
+          if (error?.status === 403 && error?.data?.code === "DEVICE_NOT_AUTHORIZED") {
+            setDeviceBlocked(true);
+            setDeviceBlockedMessage(
+              error.message ||
+                "Access Denied – This device is not authorized to access the voting portal. Contact your election administrator."
+            );
+            setShowConfirm(false);
+            setBallotOpen(false);
+            setVerifyingStatus(false);
+            setIsVoting(false);
+            submittingRef.current = false;
+            return "unauthorized_device";
+          }
           // Still unreachable — retry up to maxAttempts, then stay safely in "processing".
         }
       }
@@ -325,6 +341,18 @@ const VoterDashboard = ({ user, onLogout }) => {
         setIsVoting(false);
         toast.success(auto ? t("autoSubmitToast") : t("voteSubmittedToast"));
       } catch (error) {
+        if (error?.status === 403 && error?.data?.code === "DEVICE_NOT_AUTHORIZED") {
+          setDeviceBlocked(true);
+          setDeviceBlockedMessage(
+            error.message ||
+              "Access Denied – This device is not authorized to access the voting portal. Contact your election administrator."
+          );
+          setShowConfirm(false);
+          setBallotOpen(false);
+          submittingRef.current = false;
+          setIsVoting(false);
+          return;
+        }
         const serverStatus = error?.data?.confirmationStatus;
 
         if (serverStatus === "already_submitted" || error?.status === 409) {
@@ -479,6 +507,44 @@ const VoterDashboard = ({ user, onLogout }) => {
     handleSelectCandidate,
     goToStep,
   ]);
+
+  // Immediate lock-out if device access is revoked during an active voting session
+  if (deviceBlocked) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] flex flex-col">
+          <header className="h-15 border-b border-[var(--sv-border)] bg-[var(--sv-surface)] px-4 sm:px-8 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[15px] font-extrabold tracking-[-0.025em]">
+              <BrandLogo size="sm" />
+              <span>SecureVote</span>
+            </div>
+            <Badge tone="danger">Access Denied</Badge>
+          </header>
+          <main className="flex-1 flex items-center justify-center p-5 sm:p-8">
+            <Card className="w-full max-w-[460px] p-6 sm:p-8 text-center space-y-5">
+              <div className="w-12 h-12 mx-auto rounded-[12px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)] text-[var(--sv-danger-text)] flex items-center justify-center">
+                <AlertCircle className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <div className="space-y-2">
+                <h1 className="text-[20px] font-bold text-[var(--sv-text)]">Access Denied</h1>
+                <p className="text-[13.5px] text-[var(--sv-danger-text)] leading-relaxed">
+                  {deviceBlockedMessage ||
+                    "Access Denied – This device is not authorized to access the voting portal. Contact your election administrator."}
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+                <Button variant="secondary" onClick={loadPositions}>
+                  <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                  Check access again
+                </Button>
+                <Button onClick={onLogout}>Return to sign-in</Button>
+              </div>
+            </Card>
+          </main>
+        </div>
+      </MotionConfig>
+    );
+  }
 
   // Explicit "Vote Already Submitted" screen (distinct from fresh recording)
   if (submissionState === "already_submitted") {
@@ -1313,7 +1379,7 @@ const VoterDashboard = ({ user, onLogout }) => {
             ) : loadError ? (
               <EmptyState
                 icon={AlertCircle}
-                title={ipBlocked ? "Access Denied" : t("unableToLoadPositions")}
+                title={deviceBlocked ? "Access Denied" : t("unableToLoadPositions")}
                 description={loadError}
                 action={<Button variant="secondary" onClick={loadPositions}>{t("retry")}</Button>}
               />

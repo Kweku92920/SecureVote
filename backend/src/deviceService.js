@@ -7,9 +7,9 @@ export const DEVICE_TOKEN_TTL_SECONDS = 365 * 24 * 60 * 60; // 1 year (revoked i
 export const ENROLLMENT_CODE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const DEVICE_STATUSES = ["pending", "active", "inactive", "revoked"];
 export const DEVICE_ACCESS_DENIED_MESSAGE =
-  "Access Denied – This device is not authorized to vote in this election.";
+  "Access Denied – This device is not authorized to access the voting portal. Contact your election administrator.";
 export const DEVICE_RESTRICTION_EMPTY_WARNING =
-  "Device restriction is enabled, but no active authorized devices are registered. All voter access is currently blocked until at least one device is registered and active.";
+  "Registered device restriction is enabled, but no active authorized voting devices are registered. All voter portal access is currently blocked until the Super Admin registers and activates at least one device or disables the restriction.";
 
 const DEVICE_CACHE_PREFIX = "devices:";
 const DEVICE_CACHE_TTL_SECONDS = 30;
@@ -68,6 +68,16 @@ export const buildDeviceCookie = (req, token, maxAgeSeconds = DEVICE_TOKEN_TTL_S
 export const buildClearDeviceCookie = (req) => buildDeviceCookie(req, "", 0);
 
 /**
+ * Extract normalized client IP strictly for informational security audit logs.
+ * NEVER used for authorization decisions.
+ */
+export const getAuditClientIp = (req) => {
+  const raw = String(req?.ip || req?.socket?.remoteAddress || "").trim();
+  if (!raw) return "unknown";
+  return raw.replace(/^::ffff:/i, "").slice(0, 64);
+};
+
+/**
  * Build a concise, sanitized device hint for admin display ONLY (never used for authorization!).
  */
 export const sanitizeUserAgentHint = (userAgent) => {
@@ -108,7 +118,7 @@ export const sanitizeDeviceNotes = (raw) =>
  */
 export const sanitizeDeviceRecord = (device, { currentTokenHash = "" } = {}) => {
   if (!device) return null;
-  const { tokenHash, enrollmentCodeHash, ...safe } = device;
+  const { tokenHash, enrollmentCodeHash, usedEnrollmentCodeHash, ...safe } = device;
   const hasEnrollmentCode = Boolean(enrollmentCodeHash);
   const enrollmentExpired =
     hasEnrollmentCode &&
@@ -170,20 +180,19 @@ export const countActiveAuthorizedDevices = async (prisma) =>
   );
 
 /**
- * Record last activity / IP without saturating MongoDB writes during high-volume elections.
- * Returns `{ ipChanged, previousIp }` so the caller can emit suspicious-activity audit logs.
+ * Record last activity and informational IP without saturating database writes.
+ * IP changes are completely permitted so authorized devices work across Wi-Fi and mobile data.
  */
 export const recordDeviceActivity = async (prisma, device, { clientIp, userAgent }) => {
-  if (!device?.id) return { ipChanged: false, previousIp: null };
+  if (!device?.id) return;
   const now = Date.now();
-  const previousIp = device.lastIp || device.enrolledIp || null;
   const prevEntry = lastSeenWriteCache.get(device.id);
   const lastWrite = typeof prevEntry === "object" ? prevEntry.ts : prevEntry || 0;
-  const lastSeenIp = typeof prevEntry === "object" ? prevEntry.ip : previousIp;
-  const effectiveIpChanged = Boolean(lastSeenIp && clientIp && lastSeenIp !== clientIp);
+  const lastSeenIp = typeof prevEntry === "object" ? prevEntry.ip : device.lastIp || null;
+  const ipUpdated = Boolean(clientIp && clientIp !== "unknown" && lastSeenIp !== clientIp);
 
-  if (!effectiveIpChanged && now - lastWrite < LAST_SEEN_TOUCH_INTERVAL_MS) {
-    return { ipChanged: false, previousIp: lastSeenIp };
+  if (!ipUpdated && now - lastWrite < LAST_SEEN_TOUCH_INTERVAL_MS) {
+    return;
   }
 
   lastSeenWriteCache.set(device.id, { ts: now, ip: clientIp || lastSeenIp });
@@ -194,7 +203,7 @@ export const recordDeviceActivity = async (prisma, device, { clientIp, userAgent
 
   const updateData = {
     lastSeenAt: new Date(now),
-    ...(clientIp ? { lastIp: clientIp } : {}),
+    ...(clientIp && clientIp !== "unknown" ? { lastIp: clientIp } : {}),
   };
   const uaHint = sanitizeUserAgentHint(userAgent);
   if (uaHint && !device.userAgentHint) {
@@ -204,12 +213,10 @@ export const recordDeviceActivity = async (prisma, device, { clientIp, userAgent
   prisma.authorizedDevice
     .update({ where: { id: device.id }, data: updateData })
     .then(() => {
-      if (effectiveIpChanged && device.tokenHash) {
+      if (ipUpdated && device.tokenHash) {
         return cacheDelByPrefix(`${DEVICE_CACHE_PREFIX}tok:${device.tokenHash}`);
       }
       return undefined;
     })
     .catch(() => {});
-
-  return { ipChanged: effectiveIpChanged, previousIp: lastSeenIp };
 };

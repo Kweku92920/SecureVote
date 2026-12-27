@@ -34,15 +34,10 @@ const VoterLoginPage = ({ onLogin }) => {
       await api.get("/voter-access/status", { skipAuthRedirect: true });
       setAccessBlockedMessage("");
     } catch (error) {
-      if (
-        error?.status === 403 &&
-        (error?.data?.code === "IP_RESTRICTED" || error?.data?.code === "DEVICE_RESTRICTED")
-      ) {
+      if (error?.status === 403 && error?.data?.code === "DEVICE_NOT_AUTHORIZED") {
         setAccessBlockedMessage(
           error.message ||
-            (error?.data?.code === "DEVICE_RESTRICTED"
-              ? "Access Denied – This device is not authorized to vote in this election."
-              : "Access Denied: Voting is only permitted from an authorized network or IP address. Please contact the election administrator for assistance.")
+            "Access Denied – This device is not authorized to access the voting portal. Contact your election administrator."
         );
       }
     } finally {
@@ -70,10 +65,7 @@ const VoterLoginPage = ({ onLogin }) => {
       toast.success(t("welcomeBallotReady"));
       navigate("/voter");
     } catch (error) {
-      if (
-        error?.status === 403 &&
-        (error?.data?.code === "IP_RESTRICTED" || error?.data?.code === "DEVICE_RESTRICTED")
-      ) {
+      if (error?.status === 403 && error?.data?.code === "DEVICE_NOT_AUTHORIZED") {
         setAccessBlockedMessage(error.message);
       } else {
         setFormError(error.message);

@@ -100,35 +100,34 @@ model Setting {
   darkMode             Boolean  @default(false)
   language             String   @default("English")
   auditLogging         Boolean  @default(true)
-  ipRestriction        Boolean  @default(false)
-  allowedIps           Json     @default("[]")
-  deviceRestriction    Boolean  @default(false)
-  voteConfirmation     Boolean  @default(true)
-  ballotSessionMinutes Int      @default(15)
-  updatedAt            DateTime @updatedAt
+  voteConfirmation         Boolean  @default(true)
+  ballotSessionMinutes     Int      @default(15)
+  deviceRestrictionEnabled Boolean  @default(false)
+  updatedAt                DateTime @updatedAt
 }
 
 model AuthorizedDevice {
-  id                  String    @id @default(auto()) @map("_id") @db.ObjectId
-  name                String
-  notes               String    @default("")
-  status              String    @default("pending")
-  autoApproveOnEnroll Boolean   @default(false)
-  tokenHash           String?
-  tokenIssuedAt       DateTime?
-  enrollmentCodeHash  String?
-  enrollmentExpiresAt DateTime?
-  enrolledAt          DateTime?
-  enrolledIp          String?
-  lastSeenAt          DateTime?
-  lastIp              String?
-  userAgentHint       String    @default("")
-  registeredBy        String    @default("")
-  approvedBy          String?
-  approvedAt          DateTime?
-  revokedAt           DateTime?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  id                     String    @id @default(auto()) @map("_id") @db.ObjectId
+  name                   String
+  notes                  String    @default("")
+  status                 String    @default("pending")
+  autoApproveOnEnroll    Boolean   @default(false)
+  tokenHash              String?
+  tokenIssuedAt          DateTime?
+  enrollmentCodeHash     String?
+  usedEnrollmentCodeHash String?
+  enrollmentExpiresAt    DateTime?
+  enrolledAt             DateTime?
+  enrolledIp             String?
+  lastSeenAt             DateTime?
+  lastIp                 String?
+  userAgentHint          String    @default("")
+  registeredBy           String    @default("")
+  approvedBy             String?
+  approvedAt             DateTime?
+  revokedAt              DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
   @@index([status, createdAt])
 }
