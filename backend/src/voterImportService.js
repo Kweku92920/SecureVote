@@ -85,6 +85,7 @@ export const serializeImportJob = (job) => {
     id: job.id,
     fileName: job.fileName || "voters_import.csv",
     status: job.status,
+    cancelRequested: Boolean(job.cancelRequested),
     defaultStatus: job.defaultStatus || "Verified",
     duplicateStrategy: job.duplicateStrategy || "skip",
     createdBy: job.createdBy || "",

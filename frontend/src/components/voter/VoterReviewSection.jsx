@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import CandidateAvatar from "../ui/CandidateAvatar";
 import Button from "../ui/Button";
+import { getAccentPalette } from "../ui/status";
 
 /**
  * Dedicated, prominent Review Your Selections view shown before the final
@@ -62,69 +63,76 @@ const VoterReviewSection = ({
         </div>
       )}
 
-      {/* Clean Single-Elevation Hairline Selection Summary List */}
+      {/* Selection Summary List — color-accented rows matching each position's ballot accent */}
       <div className="rounded-[16px] border border-[var(--sv-border)] bg-[var(--sv-surface)] divide-y divide-[var(--sv-border)] overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        {selectedSummary.map(({ position, candidate, colorIndex }, idx) => (
-          <div
-            key={position.positionId}
-            className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[var(--sv-surface-hover)]/60 transition-colors"
-          >
-            <div className="flex items-center gap-3.5 min-w-0 flex-1">
-              {candidate ? (
-                <CandidateAvatar
-                  src={candidate.photoUrl}
-                  name={candidate.name}
-                  size="md"
-                  variant="neutral"
-                  colorIndex={colorIndex}
-                />
-              ) : (
-                <div className="w-12 h-12 rounded-[12px] border border-dashed border-[var(--sv-warning-border)] bg-[var(--sv-warning-soft)] text-[var(--sv-warning-text)] flex items-center justify-center shrink-0">
-                  <AlertCircle className="w-5 h-5" aria-hidden="true" />
-                </div>
-              )}
-
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-[12.5px] font-medium text-[var(--sv-text-muted)] truncate">
-                  {idx + 1}. {position.title}
-                </p>
-                {candidate ? (
-                  <>
-                    <p className="text-[16px] font-bold text-[var(--sv-text)] truncate">
-                      {candidate.name}
-                    </p>
-                    <p className="text-[12.5px] font-medium text-[var(--sv-text-secondary)] flex items-center gap-1.5 flex-wrap">
-                      {candidate.party ? (
-                        <>
-                          <span className="truncate">{candidate.party}</span>
-                          <span aria-hidden="true">&middot;</span>
-                        </>
-                      ) : null}
-                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
-                        <Check className="w-3.5 h-3.5 stroke-[2.8]" aria-hidden="true" />
-                        Selected
-                      </span>
-                    </p>
-                  </>
-                ) : (
-                  <p className="text-[14.5px] font-semibold text-[var(--sv-warning-text)]">
-                    Selection required
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={isVoting}
-              onClick={() => onEditPosition(idx)}
-              className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-[10px] border border-[var(--sv-border-strong)] bg-[var(--sv-surface)] hover:bg-[var(--sv-surface-subtle)] text-[13px] font-semibold text-[var(--sv-text)] transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+        {selectedSummary.map(({ position, candidate, colorIndex }, idx) => {
+          const palette = getAccentPalette(colorIndex);
+          return (
+            <div
+              key={position.positionId}
+              className="relative p-4 sm:p-5 pl-5 sm:pl-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[var(--sv-surface-hover)]/60 transition-colors"
             >
-              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{candidate ? "Change" : "Select"}</span>
-            </button>
-          </div>
-        ))}
+              <span
+                aria-hidden="true"
+                className={`absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b ${palette.bar}`}
+              />
+
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                {candidate ? (
+                  <CandidateAvatar
+                    src={candidate.photoUrl}
+                    name={candidate.name}
+                    size="md"
+                    variant="accent"
+                    colorIndex={colorIndex}
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-[12px] border border-dashed border-[var(--sv-warning-border)] bg-[var(--sv-warning-soft)] text-[var(--sv-warning-text)] flex items-center justify-center shrink-0">
+                    <AlertCircle className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                )}
+
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-[12.5px] font-medium text-[var(--sv-text-muted)] truncate">
+                    {idx + 1}. {position.title}
+                  </p>
+                  {candidate ? (
+                    <>
+                      <p className="text-[16px] font-bold text-[var(--sv-text)] truncate">
+                        {candidate.name}
+                      </p>
+                      <p className="text-[12.5px] font-medium text-[var(--sv-text-secondary)] flex items-center gap-2 flex-wrap">
+                        {candidate.party ? (
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11.5px] font-semibold ${palette.softBg} ${palette.softText} ${palette.border}`}>
+                            {candidate.party}
+                          </span>
+                        ) : null}
+                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                          <Check className="w-3.5 h-3.5 stroke-[2.8]" aria-hidden="true" />
+                          Selected
+                        </span>
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-[14.5px] font-semibold text-[var(--sv-warning-text)]">
+                      Selection required
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isVoting}
+                onClick={() => onEditPosition(idx)}
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-[10px] border border-[var(--sv-border-strong)] bg-[var(--sv-surface)] hover:bg-[var(--sv-surface-subtle)] text-[13px] font-semibold text-[var(--sv-text)] transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{candidate ? "Change" : "Select"}</span>
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       {/* Ballot Secrecy Assurance Strip */}

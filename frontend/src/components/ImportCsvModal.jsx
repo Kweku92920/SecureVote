@@ -190,6 +190,10 @@ const STATUS_BADGE = {
   cancelled: { tone: "warning", label: "Cancelled" },
 };
 
+const isCancelling = (job, cancellingFlag) =>
+  Boolean(cancellingFlag) ||
+  (Boolean(job?.cancelRequested) && isActiveStatus(job?.status));
+
 const ImportCsvModal = ({
   isOpen,
   onClose,
@@ -206,8 +210,10 @@ const ImportCsvModal = ({
   const [job, setJob] = useState(null);
   const [error, setError] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
+  const [cancelRequested, setCancelRequested] = useState(false);
   const fileRef = useRef(null);
   const notifiedCompletedIdRef = useRef(null);
+  const uploadAbortRef = useRef(false);
 
   const reportJobUpdate = useCallback(
     (nextJob) => {
@@ -231,6 +237,7 @@ const ImportCsvModal = ({
       setJob(initialJob);
       setPhase("tracking");
       setError("");
+      setCancelRequested(false);
     }
   }, [isOpen, initialJob]);
 
@@ -262,6 +269,7 @@ const ImportCsvModal = ({
     setError("");
     setUploadPct(0);
     setStatusNote("");
+    setCancelRequested(false);
     if (fileRef.current) fileRef.current.value = "";
   };
 
@@ -280,6 +288,8 @@ const ImportCsvModal = ({
     }
 
     setError("");
+    setCancelRequested(false);
+    uploadAbortRef.current = false;
     setPhase("parsing");
     setUploadPct(0);
     setStatusNote(`Reading ${file.name}...`);
@@ -304,6 +314,12 @@ const ImportCsvModal = ({
 
       const totalChunks = Math.ceil(rows.length / UPLOAD_CHUNK_SIZE);
       for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+        if (uploadAbortRef.current) {
+          await api.post(`/voters/import/jobs/${createdJob.id}/cancel`, {}).catch(() => {});
+          setError("Import cancelled before any rows were processed.");
+          resetForNewFile();
+          return;
+        }
         const start = chunkIndex * UPLOAD_CHUNK_SIZE;
         const slice = rows.slice(start, start + UPLOAD_CHUNK_SIZE);
         await api.post(`/voters/import/jobs/${createdJob.id}/chunks`, {
@@ -320,8 +336,14 @@ const ImportCsvModal = ({
       const startedJob = await api.post(`/voters/import/jobs/${createdJob.id}/start`, {});
       notifiedCompletedIdRef.current = null;
       reportJobUpdate(startedJob);
+      setCancelRequested(false);
       setPhase("tracking");
     } catch (err) {
+      if (uploadAbortRef.current) {
+        setError("Import cancelled.");
+        resetForNewFile();
+        return;
+      }
       setError(err?.message || "Could not start bulk voter import.");
       setPhase("idle");
     }
@@ -334,6 +356,7 @@ const ImportCsvModal = ({
     try {
       const resumed = await api.post(`/voters/import/jobs/${job.id}/retry`, {});
       notifiedCompletedIdRef.current = null;
+      setCancelRequested(false);
       reportJobUpdate(resumed);
     } catch (err) {
       setError(err?.message || "Could not retry import job.");
@@ -345,11 +368,17 @@ const ImportCsvModal = ({
   const handleCancelJob = async () => {
     if (!job?.id) return;
     setActionBusy(true);
+    setCancelRequested(true);
     setError("");
     try {
       const updated = await api.post(`/voters/import/jobs/${job.id}/cancel`, {});
+      setCancelRequested(false);
       reportJobUpdate(updated);
+      if (isActiveStatus(updated?.status)) {
+        setStatusNote("Cancel requested — stopping after the current batch...");
+      }
     } catch (err) {
+      setCancelRequested(false);
       setError(err?.message || "Could not cancel import job.");
     } finally {
       setActionBusy(false);
@@ -376,6 +405,15 @@ const ImportCsvModal = ({
     } catch (err) {
       setError(err?.message || "Could not download error report.");
     }
+  };
+
+  const handleCancelUpload = () => {
+    if (phase === "uploading" || phase === "parsing") {
+      uploadAbortRef.current = true;
+      setStatusNote("Cancelling import...");
+      return;
+    }
+    onClose();
   };
 
   const handleDrag = (e) => {
@@ -405,8 +443,9 @@ const ImportCsvModal = ({
   };
 
   const active = phase === "tracking" && job && isActiveStatus(job.status);
+  const cancelling = isCancelling(job, cancelRequested);
   const badgeMeta = STATUS_BADGE[job?.status] || STATUS_BADGE.queued;
-  const busy = phase === "parsing" || phase === "uploading";
+  const busy = phase === "parsing" || phase === "uploading" || cancelling;
 
   return (
     <Modal
@@ -430,8 +469,12 @@ const ImportCsvModal = ({
             )}
             {active ? (
               <>
-                <Button variant="dangerGhost" onClick={handleCancelJob} disabled={actionBusy}>
-                  Cancel import
+                <Button
+                  variant="dangerGhost"
+                  onClick={handleCancelJob}
+                  disabled={actionBusy || cancelling}
+                >
+                  {cancelling ? "Cancelling…" : "Cancel import"}
                 </Button>
                 <Button onClick={onClose}>Run in background</Button>
               </>
@@ -456,8 +499,8 @@ const ImportCsvModal = ({
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Sample CSV
             </Button>
-            <Button variant="secondary" onClick={onClose} disabled={busy}>
-              Cancel
+            <Button variant="secondary" onClick={handleCancelUpload}>
+              {phase === "uploading" || phase === "parsing" ? "Cancel import" : "Cancel"}
             </Button>
           </>
         )
@@ -478,7 +521,9 @@ const ImportCsvModal = ({
                 ) : (
                   <RefreshCw className="w-4 h-4 text-[var(--sv-accent)] animate-spin" aria-hidden="true" />
                 )}
-                <Badge tone={badgeMeta.tone}>{badgeMeta.label}</Badge>
+                <Badge tone={cancelling ? "warning" : badgeMeta.tone}>
+                  {cancelling ? "Cancelling…" : badgeMeta.label}
+                </Badge>
               </div>
               <span className="text-[12.5px] font-semibold text-[var(--sv-text-secondary)] tabular-nums">
                 {Number(job.processedRows ?? 0).toLocaleString()} /{" "}

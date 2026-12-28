@@ -2,6 +2,7 @@ import React from "react";
 import { motion } from "framer-motion";
 import { Check } from "lucide-react";
 import CandidateAvatar from "./CandidateAvatar";
+import { getAccentPalette } from "./status";
 import { useLanguage } from "../../context/LanguageContext";
 
 /**
@@ -18,6 +19,7 @@ export const CandidateCard = ({
   onSelect,
 }) => {
   const { t } = useLanguage();
+  const palette = getAccentPalette(colorIndex);
 
   return (
     <motion.button
@@ -27,12 +29,20 @@ export const CandidateCard = ({
       onClick={onSelect}
       whileTap={{ scale: 0.992 }}
       transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-      className={`group relative w-full h-full text-start rounded-[16px] border transition-all duration-150 flex flex-col cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25 ${
+      className={`group relative w-full h-full text-start rounded-[16px] border transition-all duration-150 flex flex-col cursor-pointer overflow-hidden focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25 ${
         selected
           ? "border-indigo-600 dark:border-indigo-400 bg-indigo-50/65 dark:bg-indigo-500/[0.11] ring-1 ring-indigo-600 dark:ring-indigo-400 shadow-[0_6px_20px_-10px_rgba(79,70,229,0.28)]"
           : "border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-slate-300 dark:hover:border-slate-600 hover:bg-[var(--sv-surface-hover)] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
       }`}
     >
+      {/* Per-card colored accent rail (dims when another candidate is selected) */}
+      <span
+        aria-hidden="true"
+        className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${palette.bar} transition-opacity duration-150 ${
+          selected ? "opacity-0" : "opacity-100"
+        }`}
+      />
+
       <div className="p-4 sm:p-5 flex items-start gap-4 flex-1 w-full">
         {/* Prominent Candidate Portrait */}
         <div className="relative shrink-0">
@@ -40,7 +50,7 @@ export const CandidateCard = ({
             src={candidate.photoUrl}
             name={candidate.name}
             size="xl"
-            variant="neutral"
+            variant={selected ? "neutral" : "accent"}
             colorIndex={colorIndex}
             className={
               selected

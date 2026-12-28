@@ -18,6 +18,7 @@ import { useLanguage } from "../context/LanguageContext";
 import useTimer from "../hooks/useTimer";
 import { api } from "../lib/api";
 import BrandLogo from "../components/BrandLogo";
+import { getAccentPalette } from "../components/ui/status";
 import {
   Button,
   CandidateAvatar,
@@ -1100,39 +1101,42 @@ const VoterDashboard = ({ user, onLogout }) => {
                   const chosen = (position.candidates || []).find(
                     (c) => c.id === selectedCandidates[position.positionId]
                   );
+                  const palette = getAccentPalette(idx);
 
-                  const statusText = position.hasVoted
-                    ? t("voted")
-                    : chosen
-                      ? "Selected"
+                  const isDone = Boolean(position.hasVoted);
+                  const isChosen = Boolean(chosen) && !position.hasVoted;
+                  const statusPill = isDone
+                    ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/35"
+                    : isChosen
+                      ? "bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/35"
                       : isClosingSoon
-                        ? t("closingSoon")
-                        : t("openNow");
-
-                  const statusColor = position.hasVoted || chosen
-                    ? "text-emerald-700 dark:text-emerald-400"
-                    : isClosingSoon
-                      ? "text-[var(--sv-warning-text)]"
-                      : "text-indigo-700 dark:text-indigo-300";
+                        ? "bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/35"
+                        : "bg-cyan-50 dark:bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-200 dark:border-cyan-500/35";
 
                   return (
                     <article
                       key={position.positionId}
-                      className={`rounded-[16px] border p-5 flex flex-col justify-between gap-5 transition-colors ${
-                        chosen && !position.hasVoted
-                          ? "border-indigo-300 dark:border-indigo-500/45 bg-indigo-50/40 dark:bg-indigo-500/[0.06]"
-                          : "border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-[var(--sv-border-strong)]"
+                      className={`relative overflow-hidden rounded-[16px] border p-5 pt-6 flex flex-col justify-between gap-5 transition-all duration-200 ${
+                        isChosen
+                          ? "border-indigo-300 dark:border-indigo-500/45 bg-indigo-50/40 dark:bg-indigo-500/[0.06] shadow-[0_4px_16px_-8px_rgba(79,70,229,0.25)]"
+                          : "border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-[var(--sv-border-strong)] hover:shadow-[0_4px_16px_-8px_rgba(15,23,42,0.18)]"
                       }`}
                     >
+                      {/* Colored identity bar per position */}
+                      <span
+                        aria-hidden="true"
+                        className={`absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r ${palette.bar}`}
+                      />
+
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-3">
                           <h3 className="text-[17px] font-bold text-[var(--sv-text)] leading-snug">
                             {position.title}
                           </h3>
                           <span
-                            className={`text-[12.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${statusColor}`}
+                            className={`text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1 rounded-full border ${statusPill}`}
                           >
-                            {(position.hasVoted || chosen) && (
+                            {(isDone || isChosen) && (
                               <Check className="w-3.5 h-3.5 stroke-[2.8]" aria-hidden="true" />
                             )}
                             {statusText}
@@ -1158,14 +1162,14 @@ const VoterDashboard = ({ user, onLogout }) => {
                           )}
                         </p>
 
-                        {/* Clean hairline preview of drafted selection */}
-                        {chosen && !position.hasVoted && (
+                        {/* Tinted preview of drafted selection */}
+                        {isChosen && (
                           <div className="pt-3 border-t border-[var(--sv-border)] flex items-center gap-3">
                             <CandidateAvatar
                               src={chosen.photoUrl}
                               name={chosen.name}
                               size="sm"
-                              variant="neutral"
+                              variant="accent"
                               colorIndex={idx}
                             />
                             <div className="min-w-0">
