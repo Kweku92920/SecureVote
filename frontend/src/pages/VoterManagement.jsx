@@ -54,6 +54,7 @@ const VoterManagement = ({ user }) => {
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isDeletingAll, setIsDeletingAll] = useState(false);
   const [isImportCsvOpen, setIsImportCsvOpen] = useState(false);
+  const [activeImportJob, setActiveImportJob] = useState(null);
   const [voters, setVoters] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedVoters, setSelectedVoters] = useState([]);
@@ -83,7 +84,52 @@ const VoterManagement = ({ user }) => {
 
   useEffect(() => {
     loadVoters();
+    if (canImport) {
+      api
+        .get("/voters/import/jobs")
+        .then((jobs) => {
+          const running = Array.isArray(jobs)
+            ? jobs.find((j) => ["queued", "processing", "recovering"].includes(j.status))
+            : null;
+          if (running) setActiveImportJob(running);
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Poll active background import while modal is closed so the banner stays live
+  useEffect(() => {
+    if (
+      !activeImportJob?.id ||
+      isImportCsvOpen ||
+      !["queued", "processing", "recovering"].includes(activeImportJob.status)
+    ) {
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      try {
+        const fresh = await api.get(`/voters/import/jobs/${activeImportJob.id}`);
+        if (cancelled) return;
+        setActiveImportJob(fresh);
+        if (fresh.status === "completed") {
+          toast.success(
+            `Import complete: ${fresh.successfulRows.toLocaleString()} added${
+              fresh.duplicateRows ? `, ${fresh.duplicateRows.toLocaleString()} duplicates` : ""
+            }${fresh.failedRows ? `, ${fresh.failedRows.toLocaleString()} failed` : ""}.`
+          );
+          loadVoters();
+        }
+      } catch {
+        // transient poll error ignored
+      }
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeImportJob?.id, activeImportJob?.status, isImportCsvOpen]);
 
   const handleAddVoter = async (newVoter) => {
     try {
@@ -107,17 +153,16 @@ const VoterManagement = ({ user }) => {
     }
   };
 
-  const handleBulkImport = async (importedVoters) => {
-    try {
-      const created = await api.post("/voters/import", { voters: importedVoters });
-      setVoters((prev) => [
-        ...created,
-        ...prev.filter((oldVoter) => !created.some((newVoter) => newVoter.id === oldVoter.id)),
-      ]);
-      toast.success(`${created.length} voter records imported.`);
-    } catch (error) {
-      toast.error(error.message);
-    }
+  const handleImportComplete = async (completedJob) => {
+    setActiveImportJob(completedJob);
+    toast.success(
+      `Import complete: ${Number(completedJob.successfulRows ?? 0).toLocaleString()} added${
+        completedJob.updatedRows ? `, ${Number(completedJob.updatedRows).toLocaleString()} updated` : ""
+      }${completedJob.duplicateRows ? `, ${Number(completedJob.duplicateRows).toLocaleString()} duplicates` : ""}${
+        completedJob.failedRows ? `, ${Number(completedJob.failedRows).toLocaleString()} failed` : ""
+      }.`
+    );
+    await loadVoters();
   };
 
   const handleRegenerate = async (voterId) => {
@@ -770,10 +815,43 @@ const VoterManagement = ({ user }) => {
           </div>
         </form>
       </Modal>
+      {activeImportJob &&
+        ["queued", "processing", "recovering"].includes(activeImportJob.status) &&
+        !isImportCsvOpen && (
+          <div className="fixed bottom-4 right-4 z-40 max-w-sm w-[calc(100vw-2rem)] rounded-[14px] border border-[var(--sv-accent-border)] bg-[var(--sv-surface)] shadow-lg p-3.5 space-y-2 text-left">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[13px] font-bold text-[var(--sv-text)] truncate">
+                Importing {activeImportJob.fileName}
+              </p>
+              <Button variant="secondary" size="sm" onClick={() => setIsImportCsvOpen(true)}>
+                View progress
+              </Button>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[var(--sv-border)] overflow-hidden">
+              <div
+                className="h-full bg-indigo-600 transition-all duration-300"
+                style={{ width: `${Math.min(100, Number(activeImportJob.progressPct) || 0)}%` }}
+              />
+            </div>
+            <p className="text-[11.5px] text-[var(--sv-text-muted)] tabular-nums">
+              {Number(activeImportJob.processedRows ?? 0).toLocaleString()} /{" "}
+              {Number(activeImportJob.totalRows ?? 0).toLocaleString()} ·{" "}
+              {Number(activeImportJob.rowsPerSec ?? 0).toLocaleString()} rows/sec
+            </p>
+          </div>
+        )}
+
       <ImportCsvModal
         isOpen={isImportCsvOpen}
         onClose={() => setIsImportCsvOpen(false)}
-        onImport={handleBulkImport}
+        initialJob={
+          activeImportJob &&
+          ["queued", "processing", "recovering"].includes(activeImportJob.status)
+            ? activeImportJob
+            : null
+        }
+        onJobChange={setActiveImportJob}
+        onImportComplete={handleImportComplete}
       />
     </div>
   );

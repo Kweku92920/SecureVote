@@ -19,6 +19,8 @@ const COLLECTIONS = {
   authorizedDevice: "AuthorizedDevice",
   reconciliationReport: "ReconciliationReport",
   submissionEvent: "SubmissionEvent",
+  voterImportJob: "VoterImportJob",
+  voterImportChunk: "VoterImportChunk",
 };
 
 const stripWrappingQuotes = (input) => {
@@ -219,6 +221,8 @@ const ensureIndexes = async (db) => {
   await Promise.all([
     db.collection(COLLECTIONS.voter).createIndex({ phone: 1 }, { unique: true }),
     db.collection(COLLECTIONS.voter).createIndex({ secretCode: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.voter).createIndex({ createdAt: -1 }),
+    db.collection(COLLECTIONS.voter).createIndex({ status: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.election).createIndex({ status: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.position).createIndex({ electionId: 1, title: 1 }, { unique: true }),
     db.collection(COLLECTIONS.position).createIndex({ electionId: 1, order: 1 }),
@@ -260,6 +264,12 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.authorizedDevice).createIndex({ status: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.reconciliationReport).createIndex({ electionId: 1, generatedAt: -1 }),
     db.collection(COLLECTIONS.submissionEvent).createIndex({ outcome: 1, createdAt: -1 }),
+    db.collection(COLLECTIONS.voterImportJob).createIndex({ status: 1, createdAt: -1 }),
+    db.collection(COLLECTIONS.voterImportJob).createIndex({ createdBy: 1, createdAt: -1 }),
+    db
+      .collection(COLLECTIONS.voterImportChunk)
+      .createIndex({ jobId: 1, chunkIndex: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.voterImportChunk).createIndex({ jobId: 1, status: 1 }),
   ]);
   globalStore.indexesReady = true;
 };
@@ -580,6 +590,158 @@ const makeCrudClient = (session = null) => {
         const voteCol = await getCollection("vote");
         await voteCol.deleteMany({ voterId: { $in: ids } }, opts);
         return { count: result.deletedCount };
+      },
+      findExistingByPhones: async (phones = []) => {
+        const clean = Array.isArray(phones) ? phones.filter(Boolean) : [];
+        if (!clean.length) return [];
+        const col = await getCollection("voter");
+        const docs = await col
+          .find(
+            { phone: { $in: clean } },
+            { projection: { _id: 1, phone: 1, name: 1, status: 1 }, ...opts }
+          )
+          .toArray();
+        return docs.map((doc) => ({
+          id: doc._id ? String(doc._id) : "",
+          phone: doc.phone,
+          name: doc.name,
+          status: doc.status,
+        }));
+      },
+      findExistingSecretCodes: async (codes = []) => {
+        const clean = Array.isArray(codes) ? codes.filter(Boolean) : [];
+        if (!clean.length) return [];
+        const col = await getCollection("voter");
+        const docs = await col
+          .find(
+            { secretCode: { $in: clean } },
+            { projection: { secretCode: 1 }, ...opts }
+          )
+          .toArray();
+        return docs.map((doc) => doc.secretCode).filter(Boolean);
+      },
+      bulkInsertNew: async (docs = []) => {
+        if (!Array.isArray(docs) || docs.length === 0) {
+          return {
+            insertedCount: 0,
+            inserted: [],
+            duplicatePhoneIndexes: [],
+            duplicateCodeIndexes: [],
+            failedIndexes: [],
+          };
+        }
+        const col = await getCollection("voter");
+        const now = new Date();
+        const prepared = docs.map((data) => ({
+          status: "Pending",
+          hasVoted: false,
+          accessRevoked: false,
+          votedAt: null,
+          signedOffAt: null,
+          smsVerificationCode: null,
+          smsStatus: "not_sent",
+          smsSentAt: null,
+          smsError: null,
+          smsMessageId: null,
+          ...sanitizeDataForWrite(data),
+          createdAt: now,
+          updatedAt: now,
+        }));
+        const duplicatePhoneIndexes = [];
+        const duplicateCodeIndexes = [];
+        const failedIndexes = [];
+        try {
+          const result = await col.insertMany(prepared, { ordered: false, ...opts });
+          const inserted = [];
+          for (let i = 0; i < prepared.length; i += 1) {
+            const id = result.insertedIds?.[i];
+            if (id) inserted.push(serializeDoc({ _id: id, ...prepared[i] }));
+          }
+          return {
+            insertedCount: result.insertedCount ?? inserted.length,
+            inserted,
+            duplicatePhoneIndexes,
+            duplicateCodeIndexes,
+            failedIndexes,
+          };
+        } catch (err) {
+          const writeErrors = Array.isArray(err?.writeErrors) ? err.writeErrors : null;
+          if (!writeErrors) throw mapMongoError(err);
+          const errorSet = new Set();
+          for (const we of writeErrors) {
+            const idx = we?.index ?? we?.err?.index;
+            if (typeof idx === "number") errorSet.add(idx);
+            const code = we?.code ?? we?.err?.code;
+            const errmsg = String(we?.errmsg || we?.err?.errmsg || "");
+            if (code === 11000) {
+              if (/secretCode/i.test(errmsg)) {
+                duplicateCodeIndexes.push(idx);
+              } else {
+                duplicatePhoneIndexes.push(idx);
+              }
+            } else {
+              failedIndexes.push({ index: idx, message: errmsg || "Insert error" });
+            }
+          }
+          const inserted = [];
+          const insertedIds = err?.result?.insertedIds || err?.insertedIds || {};
+          for (let i = 0; i < prepared.length; i += 1) {
+            if (!errorSet.has(i) && insertedIds[i]) {
+              inserted.push(serializeDoc({ _id: insertedIds[i], ...prepared[i] }));
+            }
+          }
+          return {
+            insertedCount: inserted.length,
+            inserted,
+            duplicatePhoneIndexes,
+            duplicateCodeIndexes,
+            failedIndexes,
+          };
+        }
+      },
+      bulkUpdateByIds: async (updates = []) => {
+        if (!Array.isArray(updates) || updates.length === 0) {
+          return { modifiedCount: 0, matchedCount: 0, failedIndexes: [] };
+        }
+        const col = await getCollection("voter");
+        const now = new Date();
+        const ops = [];
+        for (const item of updates) {
+          const oid = toObjectIdFilterValue(item.id);
+          if (!oid) continue;
+          ops.push({
+            updateOne: {
+              filter: { _id: oid },
+              update: {
+                $set: {
+                  name: item.name,
+                  status: item.status,
+                  updatedAt: now,
+                },
+              },
+            },
+          });
+        }
+        if (!ops.length) return { modifiedCount: 0, matchedCount: 0, failedIndexes: [] };
+        try {
+          const result = await col.bulkWrite(ops, { ordered: false, ...opts });
+          return {
+            modifiedCount: result.modifiedCount ?? 0,
+            matchedCount: result.matchedCount ?? 0,
+            failedIndexes: [],
+          };
+        } catch (err) {
+          const writeErrors = Array.isArray(err?.writeErrors) ? err.writeErrors : null;
+          if (!writeErrors) throw mapMongoError(err);
+          return {
+            modifiedCount: err?.result?.nModified ?? err?.result?.modifiedCount ?? 0,
+            matchedCount: err?.result?.nMatched ?? err?.result?.matchedCount ?? 0,
+            failedIndexes: writeErrors.map((we) => ({
+              index: we?.index ?? we?.err?.index,
+              message: String(we?.errmsg || we?.err?.errmsg || "Update error"),
+            })),
+          };
+        }
       },
     },
 
@@ -1575,6 +1737,131 @@ const makeCrudClient = (session = null) => {
       },
     },
 
+    voterImportJob: {
+      findMany: async (args = {}) => runQueryList("voterImportJob", args),
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("voterImportJob");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("voterImportJob");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("voterImportJob");
+        const now = new Date();
+        const doc = {
+          status: "uploading",
+          defaultStatus: "Verified",
+          duplicateStrategy: "skip",
+          totalRows: 0,
+          uploadedRows: 0,
+          processedRows: 0,
+          successfulRows: 0,
+          updatedRows: 0,
+          duplicateRows: 0,
+          failedRows: 0,
+          batchCount: 0,
+          dbBatchOps: 0,
+          peakHeapMb: 0,
+          durationMs: 0,
+          rowsPerSec: 0,
+          cancelRequested: false,
+          smsNotificationsTriggered: false,
+          errors: [],
+          lastError: null,
+          startedAt: null,
+          completedAt: null,
+          ...sanitizeDataForWrite(data),
+          createdAt: now,
+          updatedAt: now,
+        };
+        const result = await col.insertOne(doc, opts);
+        return serializeDoc({ _id: result.insertedId, ...doc });
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("voterImportJob");
+        const result = await col.findOneAndUpdate(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          { returnDocument: "after", ...opts }
+        );
+        if (!result) throw createError("P2025", "VoterImportJob not found", 404);
+        return serializeDoc(result);
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("voterImportJob");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
+    voterImportChunk: {
+      findMany: async (args = {}) => runQueryList("voterImportChunk", args),
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("voterImportChunk");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("voterImportChunk");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      upsert: async ({ where, update, create }) => {
+        const col = await getCollection("voterImportChunk");
+        const existing = await col.findOne(toMongoFilter(where), opts);
+        if (existing) {
+          const result = await col.findOneAndUpdate(
+            { _id: existing._id },
+            { $set: { ...sanitizeDataForWrite(update), updatedAt: new Date() } },
+            { returnDocument: "after", ...opts }
+          );
+          return serializeDoc(result);
+        }
+        const now = new Date();
+        const doc = {
+          status: "pending",
+          attempts: 0,
+          lastError: null,
+          rows: [],
+          ...sanitizeDataForWrite(create),
+          createdAt: now,
+          updatedAt: now,
+        };
+        try {
+          const result = await col.insertOne(doc, opts);
+          return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("voterImportChunk");
+        const result = await col.findOneAndUpdate(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          { returnDocument: "after", ...opts }
+        );
+        if (!result) throw createError("P2025", "VoterImportChunk not found", 404);
+        return serializeDoc(result);
+      },
+      updateMany: async ({ where, data } = {}) => {
+        const col = await getCollection("voterImportChunk");
+        const result = await col.updateMany(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          opts
+        );
+        return { count: result.modifiedCount };
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("voterImportChunk");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
     $transaction: async (input) => {
       if (Array.isArray(input)) {
         return Promise.all(input);
@@ -1643,6 +1930,7 @@ const MEMORY_UNIQUE_INDEXES = {
   smsJob: [["jobKey"]],
   setting: [["singleton"]],
   authorizedDevice: [["tokenHash"], ["enrollmentCodeHash"]],
+  voterImportChunk: [["jobId", "chunkIndex"]],
 };
 
 const MEMORY_DEFAULT_FIELDS = {
@@ -1729,6 +2017,35 @@ const MEMORY_DEFAULT_FIELDS = {
   reconciliationReport: () => ({}),
   submissionEvent: () => ({
     electionIds: [],
+  }),
+  voterImportJob: () => ({
+    status: "uploading",
+    defaultStatus: "Verified",
+    duplicateStrategy: "skip",
+    totalRows: 0,
+    uploadedRows: 0,
+    processedRows: 0,
+    successfulRows: 0,
+    updatedRows: 0,
+    duplicateRows: 0,
+    failedRows: 0,
+    batchCount: 0,
+    dbBatchOps: 0,
+    peakHeapMb: 0,
+    durationMs: 0,
+    rowsPerSec: 0,
+    cancelRequested: false,
+    smsNotificationsTriggered: false,
+    errors: [],
+    lastError: null,
+    startedAt: null,
+    completedAt: null,
+  }),
+  voterImportChunk: () => ({
+    status: "pending",
+    attempts: 0,
+    lastError: null,
+    rows: [],
   }),
 };
 
@@ -2099,6 +2416,106 @@ const makeMemoryClient = () => {
   for (const key of Object.keys(COLLECTIONS)) {
     client[key] = makeMemoryCrud(store, key);
   }
+  // O(1) indexed bulk primitives for in-memory voter imports (avoids O(N^2) unique scans at 50k+ rows).
+  const buildVoterMaps = () => {
+    const byPhone = new Map();
+    const byId = new Map();
+    const codes = new Set();
+    for (const row of store.voter) {
+      if (row.phone) byPhone.set(row.phone, row);
+      if (row.id) byId.set(row.id, row);
+      if (row.secretCode) codes.add(row.secretCode);
+    }
+    return { byPhone, byId, codes };
+  };
+  client.voter.findExistingByPhones = async (phones = []) => {
+    if (!Array.isArray(phones) || !phones.length) return [];
+    const { byPhone } = buildVoterMaps();
+    const out = [];
+    for (const p of phones) {
+      const hit = byPhone.get(p);
+      if (hit) out.push({ id: hit.id, phone: hit.phone, name: hit.name, status: hit.status });
+    }
+    return out;
+  };
+  client.voter.findExistingSecretCodes = async (codes = []) => {
+    if (!Array.isArray(codes) || !codes.length) return [];
+    const existing = buildVoterMaps().codes;
+    const out = [];
+    for (const c of codes) {
+      if (existing.has(c)) out.push(c);
+    }
+    return out;
+  };
+  client.voter.bulkInsertNew = async (docs = []) => {
+    if (!Array.isArray(docs) || !docs.length) {
+      return {
+        insertedCount: 0,
+        inserted: [],
+        duplicatePhoneIndexes: [],
+        duplicateCodeIndexes: [],
+        failedIndexes: [],
+      };
+    }
+    const { byPhone, codes } = buildVoterMaps();
+    const now = new Date();
+    const inserted = [];
+    const duplicatePhoneIndexes = [];
+    const duplicateCodeIndexes = [];
+    const failedIndexes = [];
+    for (let i = 0; i < docs.length; i += 1) {
+      const entry = docs[i];
+      const phone = entry?.phone;
+      const secretCode = entry?.secretCode;
+      if (phone && byPhone.has(phone)) {
+        duplicatePhoneIndexes.push(i);
+        continue;
+      }
+      if (secretCode && codes.has(secretCode)) {
+        duplicateCodeIndexes.push(i);
+        continue;
+      }
+      const doc = {
+        id: newHexId(),
+        ...MEMORY_DEFAULT_FIELDS.voter(),
+        ...sanitizeDataForWrite(entry),
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.voter.push(doc);
+      if (doc.phone) byPhone.set(doc.phone, doc);
+      if (doc.secretCode) codes.add(doc.secretCode);
+      inserted.push(cloneValue(doc));
+    }
+    return {
+      insertedCount: inserted.length,
+      inserted,
+      duplicatePhoneIndexes,
+      duplicateCodeIndexes,
+      failedIndexes,
+    };
+  };
+  client.voter.bulkUpdateByIds = async (updates = []) => {
+    if (!Array.isArray(updates) || !updates.length) {
+      return { modifiedCount: 0, matchedCount: 0, failedIndexes: [] };
+    }
+    const { byId } = buildVoterMaps();
+    const now = new Date();
+    let matchedCount = 0;
+    let modifiedCount = 0;
+    for (const item of updates) {
+      const target = byId.get(item.id);
+      if (!target) continue;
+      matchedCount += 1;
+      if (target.name !== item.name || target.status !== item.status) {
+        target.name = item.name;
+        target.status = item.status;
+        target.updatedAt = now;
+        modifiedCount += 1;
+      }
+    }
+    return { modifiedCount, matchedCount, failedIndexes: [] };
+  };
   client.smsJob.claimNextJob = async ({ workerId, now = new Date(), staleBefore } = {}) => {
     const nowMs = now instanceof Date ? now.getTime() : Number(now);
     const staleMs = staleBefore ? (staleBefore instanceof Date ? staleBefore.getTime() : Number(staleBefore)) : null;

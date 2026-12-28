@@ -71,6 +71,15 @@ import {
   getSmsQueueStats,
 } from "./smsQueueService.js";
 import {
+  processNextQueuedVoterImport,
+  recoverInterruptedVoterImports,
+  runInlineVoterImport,
+  serializeImportJob,
+  startVoterImportWorker,
+  stopVoterImportWorker,
+  triggerVoterImportWorker,
+} from "./voterImportService.js";
+import {
   GENESIS_HASH,
   chainAuditBatch,
   verifyAuditChain,
@@ -192,16 +201,21 @@ app.use((req, res, next) => {
     return next();
   });
 });
-app.use(
-  express.json({
-    limit: "2mb",
-    verify: (req, _res, buf) => {
-      if (req.path.startsWith("/api/webhooks/")) {
-        req.rawBody = buf.toString("utf8");
-      }
-    },
-  })
-);
+const jsonDefaultParser = express.json({
+  limit: "2mb",
+  verify: (req, _res, buf) => {
+    if (req.path.startsWith("/api/webhooks/")) {
+      req.rawBody = buf.toString("utf8");
+    }
+  },
+});
+const jsonImportParser = express.json({ limit: "12mb" });
+app.use((req, res, next) => {
+  if (req.path.startsWith("/api/voters/import")) {
+    return jsonImportParser(req, res, next);
+  }
+  return jsonDefaultParser(req, res, next);
+});
 if (process.env.NODE_ENV !== "production") {
   app.use(morgan("dev"));
 }
@@ -3074,40 +3088,276 @@ app.post("/api/voters", requirePermission("voters:create"), asyncHandler(async (
   res.status(201).json(voter);
 }));
 
-app.post("/api/voters/import", requirePermission("voters:import"), asyncHandler(async (req, res) => {
-  const voters = Array.isArray(req.body.voters) ? req.body.voters : [];
-  const valid = voters
-    .map((v) => ({
-      name: String(v.name || "").trim(),
-      phone: String(v.phone || "").trim(),
-      status: String(v.status || "Pending").trim().toLowerCase() === "verified" ? "Verified" : "Pending",
-    }))
-    .filter((v) => v.name && v.phone);
+const sanitizeCsvCell = (value) => {
+  let text = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+};
 
-  const results = [];
-  const chunkSize = 40;
-  for (let offset = 0; offset < valid.length; offset += chunkSize) {
-    const slice = valid.slice(offset, offset + chunkSize);
-    const batch = await prisma.$transaction(
-      slice.map((v) =>
-        prisma.voter.upsert({
-          where: { phone: v.phone },
-          update: { name: v.name, status: v.status },
-          create: {
-            name: v.name,
-            phone: v.phone,
-            status: v.status,
-            secretCode: generateVoterCode(),
-            accessRevoked: false,
-          },
-        })
-      )
+app.post("/api/voters/import", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const voters = Array.isArray(req.body?.voters) ? req.body.voters : [];
+  if (!voters.length) {
+    return res.status(400).json({ message: "No voter records provided." });
+  }
+  const defaultStatus =
+    String(req.body?.defaultStatus || "Verified").trim().toLowerCase() === "pending"
+      ? "Pending"
+      : "Verified";
+  const duplicateStrategy =
+    String(req.body?.duplicateStrategy || "update").trim().toLowerCase() === "skip"
+      ? "skip"
+      : "update";
+
+  // Large or explicitly async requests enqueue into the persistent background worker.
+  if (req.query.async === "1" || voters.length > 1_000) {
+    const job = await prisma.voterImportJob.create({
+      data: {
+        fileName: String(req.body?.fileName || "voters_import.csv").slice(0, 140),
+        status: "queued",
+        defaultStatus,
+        duplicateStrategy,
+        createdBy: req.adminUser?.username || "admin",
+        totalRows: voters.length,
+        uploadedRows: voters.length,
+      },
+    });
+    const chunkSize = 2_000;
+    for (let offset = 0, idx = 0; offset < voters.length; offset += chunkSize, idx += 1) {
+      const slice = voters.slice(offset, offset + chunkSize).map((v, i) => ({
+        rowNumber: Number(v?.rowNumber) || offset + i + 1,
+        name: String(v?.name ?? "").trim(),
+        phone: String(v?.phone ?? "").trim(),
+        status: v?.status ?? "",
+      }));
+      await prisma.voterImportChunk.upsert({
+        where: { jobId: job.id, chunkIndex: idx },
+        update: { rows: slice, status: "pending" },
+        create: { jobId: job.id, chunkIndex: idx, rows: slice, status: "pending" },
+      });
+    }
+    await logAudit(
+      "Queued voter import",
+      `${voters.length} voter records queued by ${req.adminUser.username} (${duplicateStrategy} duplicates)`
     );
-    results.push(...batch);
+    triggerVoterImportWorker();
+    return res.status(202).json({ mode: "background", job: serializeImportJob(job) });
   }
 
-  await logAudit("Imported voters", `${results.length} voter records imported`);
-  res.status(201).json(results);
+  // Fast bulk inline path (no per-row transactions, no SMS dispatch).
+  const { records, stats } = await runInlineVoterImport(prisma, voters, {
+    defaultStatus,
+    duplicateStrategy,
+  });
+  await logAudit(
+    "Imported voters",
+    `${stats.successfulRows} inserted, ${stats.updatedRows} updated, ${stats.duplicateRows} duplicates, ${stats.failedRows} failed (${stats.durationMs}ms)`
+  );
+  res.status(201).json(records);
+}));
+
+app.post("/api/voters/import/jobs", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const fileName = String(req.body?.fileName || "voters_import.csv").trim().slice(0, 140) || "voters_import.csv";
+  const totalRows = Math.max(0, Math.floor(Number(req.body?.totalRows) || 0));
+  if (totalRows <= 0) {
+    return res.status(400).json({ message: "Total row count must be greater than zero." });
+  }
+  if (totalRows > 250_000) {
+    return res.status(400).json({ message: "Maximum 250,000 voter rows per import job." });
+  }
+  const defaultStatus =
+    String(req.body?.defaultStatus || "Verified").trim().toLowerCase() === "pending"
+      ? "Pending"
+      : "Verified";
+  const duplicateStrategy =
+    String(req.body?.duplicateStrategy || "skip").trim().toLowerCase() === "update"
+      ? "update"
+      : "skip";
+
+  const job = await prisma.voterImportJob.create({
+    data: {
+      fileName,
+      status: "uploading",
+      defaultStatus,
+      duplicateStrategy,
+      createdBy: req.adminUser?.username || "admin",
+      totalRows,
+      uploadedRows: 0,
+    },
+  });
+  res.status(201).json(serializeImportJob(job));
+}));
+
+app.post("/api/voters/import/jobs/:id/chunks", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
+  if (!job) return res.status(404).json({ message: "Import job not found." });
+  if (job.status !== "uploading") {
+    return res.status(409).json({ message: "Cannot upload chunks after import has started." });
+  }
+
+  const chunkIndex = Math.floor(Number(req.body?.chunkIndex));
+  if (!Number.isFinite(chunkIndex) || chunkIndex < 0) {
+    return res.status(400).json({ message: "Valid chunkIndex is required." });
+  }
+  const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+  if (!rawRows.length) {
+    return res.status(400).json({ message: "Chunk rows array must not be empty." });
+  }
+  if (rawRows.length > 5_000) {
+    return res.status(400).json({ message: "Maximum 5,000 rows per upload chunk." });
+  }
+
+  const sanitizedRows = rawRows.map((row, idx) => ({
+    rowNumber: Number(row?.rowNumber) || chunkIndex * 2_000 + idx + 1,
+    name: typeof row?.name === "string" ? row.name : String(row?.name ?? ""),
+    phone: typeof row?.phone === "string" ? row.phone : String(row?.phone ?? ""),
+    status: typeof row?.status === "string" ? row.status : String(row?.status ?? ""),
+  }));
+
+  const existingChunk = await prisma.voterImportChunk.findUnique({
+    where: { jobId: job.id, chunkIndex },
+  });
+  await prisma.voterImportChunk.upsert({
+    where: { jobId: job.id, chunkIndex },
+    update: { rows: sanitizedRows, status: "pending", lastError: null },
+    create: { jobId: job.id, chunkIndex, rows: sanitizedRows, status: "pending" },
+  });
+
+  const prevLen = Array.isArray(existingChunk?.rows) ? existingChunk.rows.length : 0;
+  const uploadedRows = Math.max(0, (Number(job.uploadedRows) || 0) - prevLen + sanitizedRows.length);
+  const updatedJob = await prisma.voterImportJob.update({
+    where: { id: job.id },
+    data: {
+      uploadedRows,
+      totalRows: Math.max(Number(job.totalRows) || 0, uploadedRows),
+    },
+  });
+
+  res.status(200).json({
+    ok: true,
+    chunkIndex,
+    rowsAccepted: sanitizedRows.length,
+    uploadedRows: updatedJob.uploadedRows,
+  });
+}));
+
+app.post("/api/voters/import/jobs/:id/start", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
+  if (!job) return res.status(404).json({ message: "Import job not found." });
+  if (["queued", "processing", "recovering"].includes(job.status)) {
+    triggerVoterImportWorker();
+    return res.status(202).json(serializeImportJob(job));
+  }
+  if (job.status === "completed") {
+    return res.status(200).json(serializeImportJob(job));
+  }
+  if (job.status !== "uploading") {
+    return res.status(409).json({ message: `Import job cannot be started from status "${job.status}".` });
+  }
+
+  const chunkCount = await prisma.voterImportChunk.count({ where: { jobId: job.id } });
+  if (!chunkCount) {
+    return res.status(400).json({ message: "No voter data chunks were uploaded for this job." });
+  }
+
+  const queued = await prisma.voterImportJob.update({
+    where: { id: job.id },
+    data: {
+      status: "queued",
+      cancelRequested: false,
+      totalRows: Math.max(Number(job.uploadedRows) || 0, 1),
+      lastError: null,
+    },
+  });
+
+  await logAudit(
+    "Queued voter import",
+    `${queued.fileName} (${queued.uploadedRows} rows, ${queued.duplicateStrategy} duplicates) queued by ${req.adminUser.username}`
+  );
+  triggerVoterImportWorker();
+  res.status(202).json(serializeImportJob(queued));
+}));
+
+app.get("/api/voters/import/jobs", requirePermission("voters:import", "voters:view"), asyncHandler(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  const jobs = await prisma.voterImportJob.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 15,
+  });
+  res.json(jobs.map(serializeImportJob));
+}));
+
+app.get("/api/voters/import/jobs/:id", requirePermission("voters:import", "voters:view"), asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
+  if (!job) return res.status(404).json({ message: "Import job not found." });
+  res.json(serializeImportJob(job));
+}));
+
+app.get("/api/voters/import/jobs/:id/errors.csv", requirePermission("voters:import", "voters:view"), asyncHandler(async (req, res) => {
+  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
+  if (!job) return res.status(404).json({ message: "Import job not found." });
+  const errors = Array.isArray(job.errors) ? job.errors : [];
+  const lines = ["row_number,name,phone_masked,reason"];
+  for (const err of errors) {
+    lines.push(
+      [err.rowNumber ?? "", err.name ?? "", err.phone ?? "", err.reason ?? ""]
+        .map(sanitizeCsvCell)
+        .join(",")
+    );
+  }
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="voter-import-errors-${job.id.slice(-6)}.csv"`);
+  res.send(lines.join("\n"));
+}));
+
+app.post("/api/voters/import/jobs/:id/retry", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
+  if (!job) return res.status(404).json({ message: "Import job not found." });
+  if (["queued", "processing"].includes(job.status)) {
+    return res.status(202).json(serializeImportJob(job));
+  }
+  const pendingChunks = await prisma.voterImportChunk.count({
+    where: { jobId: job.id, status: { in: ["pending", "processing", "failed"] } },
+  });
+  if (!pendingChunks) {
+    return res.status(409).json({ message: "No pending or failed chunks remain to retry." });
+  }
+  await prisma.voterImportChunk.updateMany({
+    where: { jobId: job.id, status: { in: ["processing", "failed"] } },
+    data: { status: "pending", attempts: 0, lastError: null },
+  });
+  const resumed = await prisma.voterImportJob.update({
+    where: { id: job.id },
+    data: { status: "recovering", cancelRequested: false, lastError: null },
+  });
+  await logAudit(
+    "Retried voter import",
+    `${resumed.fileName} resumed by ${req.adminUser.username}`
+  );
+  triggerVoterImportWorker();
+  res.status(202).json(serializeImportJob(resumed));
+}));
+
+app.post("/api/voters/import/jobs/:id/cancel", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
+  if (!job) return res.status(404).json({ message: "Import job not found." });
+  if (["completed", "cancelled", "failed"].includes(job.status)) {
+    return res.status(200).json(serializeImportJob(job));
+  }
+  if (job.status === "uploading") {
+    await prisma.voterImportChunk.deleteMany({ where: { jobId: job.id } }).catch(() => {});
+    const cancelled = await prisma.voterImportJob.update({
+      where: { id: job.id },
+      data: { status: "cancelled", cancelRequested: true, completedAt: new Date() },
+    });
+    return res.json(serializeImportJob(cancelled));
+  }
+  const updated = await prisma.voterImportJob.update({
+    where: { id: job.id },
+    data: { cancelRequested: true },
+  });
+  res.json(serializeImportJob(updated));
 }));
 
 app.post("/api/voters/:id/revoke-session", requirePermission("voters:approve", "voters:regenerate"), asyncHandler(async (req, res) => {
@@ -4515,14 +4765,40 @@ const runSmsJobHandler = async (job) => {
 
 // Vercel imports the Express app as a serverless function. Keep the listener
 // for local development, but do not open a second listener in that runtime.
-export { app, flushAuditLogs, resetAuditChainCache, isMandatoryAuditEvent, getSmsQueueStats, enforceElectionClosures };
+export {
+  app,
+  flushAuditLogs,
+  resetAuditChainCache,
+  isMandatoryAuditEvent,
+  getSmsQueueStats,
+  enforceElectionClosures,
+  processNextQueuedVoterImport,
+  recoverInterruptedVoterImports,
+};
 
 if (process.env.VERCEL !== "1") {
   startSmsQueueWorker(prisma, runSmsJobHandler, { intervalMs: 1500, concurrency: 3 });
+  startVoterImportWorker(prisma, {
+    intervalMs: 2000,
+    onComplete: async (job) => {
+      await logAudit(
+        job.status === "completed"
+          ? "Completed voter import"
+          : job.status === "cancelled"
+            ? "Cancelled voter import"
+            : "Failed voter import",
+        `${job.fileName}: ${job.successfulRows} inserted, ${job.updatedRows} updated, ${job.duplicateRows} duplicates, ${job.failedRows} failed (${job.durationMs}ms)`
+      );
+      await flushAuditLogs();
+    },
+  });
   startElectionClosureWorker(prisma, { intervalMs: 5000, onElectionsClosed: handleAutoClosedElections });
   const shutdownFlush = () => {
     stopElectionClosureWorker();
-    drainSmsQueue({ timeoutMs: 4000 })
+    Promise.all([
+      stopVoterImportWorker({ timeoutMs: 4000 }),
+      drainSmsQueue({ timeoutMs: 4000 }),
+    ])
       .then(() => flushAuditLogs())
       .finally(() => process.exit(0));
   };
