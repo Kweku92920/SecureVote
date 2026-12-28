@@ -39,7 +39,9 @@ import {
   PERMISSION_MODULES,
   ROLES,
   ROLE_COLORS,
+  SUPER_ADMIN_ONLY_PERMISSIONS,
   findInvalidPermissions,
+  findSuperAdminOnlyPermissions,
   hasPermission,
   sanitizePermissionList,
 } from "./permissions.js";
@@ -1370,6 +1372,7 @@ app.get(
     res.json({
       modules: PERMISSION_MODULES,
       allPermissions: ALL_PERMISSION_KEYS,
+      superAdminOnlyPermissions: SUPER_ADMIN_ONLY_PERMISSIONS,
       colors: ROLE_COLORS,
     });
   })
@@ -1415,7 +1418,13 @@ app.post(
     if (invalid.length > 0) {
       return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
     }
-    const permissions = sanitizePermissionList(rawPermissions);
+    const reserved = findSuperAdminOnlyPermissions(rawPermissions);
+    if (reserved.length > 0) {
+      return res.status(403).json({
+        message: `These permission(s) are reserved exclusively for Super Admin: ${reserved.join(", ")}.`,
+      });
+    }
+    const permissions = sanitizePermissionList(rawPermissions, { allowSuperAdminOnly: false });
 
     // Non-Super Admins cannot create a role with permissions they do not hold themselves.
     if (!req.adminUser.isSuperAdmin) {
@@ -1497,7 +1506,13 @@ app.patch(
       if (invalid.length > 0) {
         return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
       }
-      permissions = sanitizePermissionList(req.body.permissions);
+      const reserved = findSuperAdminOnlyPermissions(req.body.permissions);
+      if (reserved.length > 0) {
+        return res.status(403).json({
+          message: `These permission(s) are reserved exclusively for Super Admin: ${reserved.join(", ")}.`,
+        });
+      }
+      permissions = sanitizePermissionList(req.body.permissions, { allowSuperAdminOnly: false });
       if (!req.adminUser.isSuperAdmin) {
         const actorSet = new Set(req.adminUser.permissions || []);
         const existingSet = new Set(sanitizePermissionList(existing.permissions));
@@ -1633,8 +1648,21 @@ app.post(
       return res.status(400).json({ message: `Unknown permission(s): ${invalidAny.slice(0, 5).join(", ")}` });
     }
 
-    let customPermissions = sanitizePermissionList(req.body?.customPermissions);
-    const revokedPermissions = sanitizePermissionList(req.body?.revokedPermissions);
+    if (role !== ROLES.SUPER_ADMIN) {
+      const reservedCustom = findSuperAdminOnlyPermissions(req.body?.customPermissions);
+      if (reservedCustom.length > 0) {
+        return res.status(403).json({
+          message: `These permission(s) are reserved exclusively for Super Admin: ${reservedCustom.join(", ")}.`,
+        });
+      }
+    }
+
+    let customPermissions = sanitizePermissionList(req.body?.customPermissions, {
+      allowSuperAdminOnly: false,
+    });
+    const revokedPermissions = sanitizePermissionList(req.body?.revokedPermissions, {
+      allowSuperAdminOnly: false,
+    });
     const revokeSet = new Set(revokedPermissions);
     customPermissions = customPermissions.filter((p) => !revokeSet.has(p));
 
@@ -1736,14 +1764,26 @@ app.patch(
       if (invalid.length > 0) {
         return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
       }
-      customPermissions = sanitizePermissionList(req.body.customPermissions);
+      if (nextRole !== ROLES.SUPER_ADMIN) {
+        const reserved = findSuperAdminOnlyPermissions(req.body.customPermissions);
+        if (reserved.length > 0) {
+          return res.status(403).json({
+            message: `These permission(s) are reserved exclusively for Super Admin: ${reserved.join(", ")}.`,
+          });
+        }
+      }
+      customPermissions = sanitizePermissionList(req.body.customPermissions, {
+        allowSuperAdminOnly: false,
+      });
     }
     if (req.body?.revokedPermissions !== undefined) {
       const invalid = findInvalidPermissions(req.body.revokedPermissions);
       if (invalid.length > 0) {
         return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
       }
-      revokedPermissions = sanitizePermissionList(req.body.revokedPermissions);
+      revokedPermissions = sanitizePermissionList(req.body.revokedPermissions, {
+        allowSuperAdminOnly: false,
+      });
     }
 
     // Ensure custom grants and revokes are mutually exclusive.
@@ -2216,7 +2256,7 @@ app.get("/api/audit-logs", requirePermission("audit:view"), asyncHandler(async (
   res.json({ items, page, limit, total, totalPages: Math.ceil(total / limit) });
 }));
 
-app.get("/api/audit-logs/verify", requirePermission("audit:view"), asyncHandler(async (_req, res) => {
+app.get("/api/audit-logs/verify", requirePermission("audit:verify", "audit:view"), asyncHandler(async (_req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   await flushAuditLogs();
   const report = await verifyAuditChain(prisma);
@@ -3313,7 +3353,7 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
   res.json(results);
 }));
 
-app.get("/api/results/verify", requirePermission("results:view", "results:export"), asyncHandler(async (_req, res) => {
+app.get("/api/results/verify", requirePermission("results:verify", "results:view", "results:export"), asyncHandler(async (_req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   await enforceElectionClosures();
   const settings = await getSystemSettings();
@@ -3499,7 +3539,7 @@ app.put(
 
 app.get(
   "/api/broadcast/participation",
-  requirePermission("results:view", "results:broadcast", "dashboard:view"),
+  requirePermission("results:participation", "results:view", "results:broadcast", "dashboard:view"),
   asyncHandler(async (_req, res) => {
     res.setHeader("Cache-Control", "no-store, private");
     const now = new Date();
