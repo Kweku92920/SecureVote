@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { Pencil, Plus, Search, LayoutGrid, List, Vote, Trash2, Pause, Play, Square, RotateCcw, FileCheck2 } from "lucide-react";
 import ElectionCard from "../components/ElectionCard";
@@ -41,6 +41,12 @@ const actionLabels = {
   draft: { label: "Start", icon: Play },
 };
 
+const isPastElectionEndTime = (endTime, clockOffsetMs = 0) => {
+  if (!endTime) return false;
+  const endMs = new Date(endTime).getTime();
+  return !Number.isNaN(endMs) && Date.now() + clockOffsetMs >= endMs;
+};
+
 const ElectionsManagement = ({ user }) => {
   const isSuperAdmin = Boolean(user?.isSuperAdmin || user?.roleType === "Super Admin");
   const canCreate = hasPermission(user, "elections:create");
@@ -58,20 +64,88 @@ const ElectionsManagement = ({ user }) => {
   const [isLoading, setIsLoading] = useState(true);
   const confirm = useConfirm();
 
-  const loadElections = async () => {
-    try {
-      setIsLoading(true);
-      setElectionsDataset(await api.get("/elections"));
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      setIsLoading(false);
+  const clockOffsetRef = useRef(0);
+  const expiredSyncRef = useRef(new Set());
+
+  const applyServerClock = useCallback((rows) => {
+    const sample = Array.isArray(rows) ? rows.find((r) => r?.serverTime) : null;
+    if (!sample?.serverTime) return;
+    const serverMs = new Date(sample.serverTime).getTime();
+    if (!Number.isNaN(serverMs)) {
+      clockOffsetRef.current = serverMs - Date.now();
     }
-  };
+  }, []);
+
+  const loadElections = useCallback(
+    async ({ silent = false } = {}) => {
+      try {
+        if (!silent) setIsLoading(true);
+        const rows = await api.get("/elections");
+        applyServerClock(rows);
+        setElectionsDataset(rows);
+        setDetailElection((current) =>
+          current ? rows.find((item) => item.id === current.id) || null : null
+        );
+      } catch (error) {
+        if (!silent) toast.error(error.message);
+      } finally {
+        if (!silent) setIsLoading(false);
+      }
+    },
+    [applyServerClock]
+  );
 
   useEffect(() => {
     loadElections();
-  }, []);
+  }, [loadElections]);
+
+  // Periodically refresh silently so automatic closures and Super Admin extensions appear without reloading.
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadElections({ silent: true });
+      }
+    }, 10000);
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        loadElections({ silent: true });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [loadElections]);
+
+  // Trigger an immediate silent sync the second any active/paused election reaches its scheduled endTime.
+  useEffect(() => {
+    const activeWithEnd = electionsDataset.filter(
+      (item) => (item.status === "active" || item.status === "paused") && item.endTime
+    );
+    if (!activeWithEnd.length) return undefined;
+
+    const timerId = window.setInterval(() => {
+      const serverNow = Date.now() + clockOffsetRef.current;
+      let shouldSync = false;
+      for (const item of activeWithEnd) {
+        const endMs = new Date(item.endTime).getTime();
+        if (Number.isNaN(endMs)) continue;
+        const key = `${item.id}:${endMs}`;
+        if (serverNow >= endMs && !expiredSyncRef.current.has(key)) {
+          expiredSyncRef.current.add(key);
+          shouldSync = true;
+        }
+      }
+      if (shouldSync) {
+        loadElections({ silent: true });
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timerId);
+  }, [electionsDataset, loadElections]);
 
   const filterTabs = ["all", "active", "paused", "ended", "draft"];
 
@@ -100,11 +174,25 @@ const ElectionsManagement = ({ user }) => {
   const handleUpdateElection = async (electionId, updatedData) => {
     try {
       const updated = await api.patch(`/elections/${electionId}`, updatedData);
+      if (updated?.serverTime) {
+        const serverMs = new Date(updated.serverTime).getTime();
+        if (!Number.isNaN(serverMs)) {
+          clockOffsetRef.current = serverMs - Date.now();
+        }
+      }
       setElectionsDataset((current) =>
         current.map((item) => (item.id === updated.id ? updated : item))
       );
       if (detailElection?.id === updated.id) setDetailElection(updated);
-      toast.success("Election updated.");
+      if (updated?.reopened) {
+        toast.success("Election extended and reopened. Voting can now resume.");
+      } else if (updated?.extended) {
+        toast.success("Election end date and time extended.");
+      } else if (updated?.autoClosed) {
+        toast.success("Election closed based on the updated end date and time.");
+      } else {
+        toast.success("Election updated.");
+      }
     } catch (error) {
       toast.error(error.message);
       throw error;
@@ -112,6 +200,19 @@ const ElectionsManagement = ({ user }) => {
   };
 
   const handleStatusChange = async (election) => {
+    const isPastEnd = isPastElectionEndTime(election?.endTime, clockOffsetRef.current);
+
+    if (nextStatus[election.status] === "active" && isPastEnd) {
+      if (isSuperAdmin) {
+        toast.info("Extend the election's end date and time to reopen voting.");
+        setDetailElection(null);
+        setEditingElection(election);
+      } else {
+        toast.error("Only the Super Admin can extend an ended election's end date and time.");
+      }
+      return;
+    }
+
     try {
       const updated = await api.patch(`/elections/${election.id}/status`, {
         status: nextStatus[election.status],
@@ -277,7 +378,11 @@ const ElectionsManagement = ({ user }) => {
               status={election.status}
               colorIndex={idx}
               onDetails={() => setDetailElection(election)}
-              onStatusChange={canManageStatus ? () => handleStatusChange(election) : undefined}
+              onStatusChange={
+                canManageStatus && (election.status !== "ended" || isSuperAdmin)
+                  ? () => handleStatusChange(election)
+                  : undefined
+              }
               onEdit={canEdit ? () => setEditingElection(election) : undefined}
               onDelete={canDelete ? () => handleDelete(election.id) : undefined}
               onViewReport={
@@ -351,7 +456,7 @@ const ElectionsManagement = ({ user }) => {
                               Report
                             </Button>
                           )}
-                          {canManageStatus && (
+                          {canManageStatus && (election.status !== "ended" || isSuperAdmin) && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -399,6 +504,7 @@ const ElectionsManagement = ({ user }) => {
       <CreateElectionModal
         isOpen={isModalOpen || Boolean(editingElection)}
         initialElection={editingElection}
+        isSuperAdmin={isSuperAdmin}
         onClose={() => {
           setIsModalOpen(false);
           setEditingElection(null);
@@ -447,7 +553,7 @@ const ElectionsManagement = ({ user }) => {
                   Report
                 </Button>
               )}
-              {canManageStatus && (
+              {canManageStatus && (detailElection.status !== "ended" || isSuperAdmin) && (
                 <Button variant="secondary" onClick={() => handleStatusChange(detailElection)}>
                   {(actionLabels[detailElection.status] || actionLabels.draft).label}
                 </Button>

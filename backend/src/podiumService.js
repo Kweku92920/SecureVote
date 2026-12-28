@@ -34,6 +34,7 @@ const groupCandidatesByPosition = (candidates) => {
 };
 
 export const buildPodiumResults = async (prisma, { positionId = null } = {}) => {
+  const serverTime = new Date().toISOString();
   const [rawPositions, voteGroups, allVoters, positionDocs, distinctVoteRows] = await Promise.all([
     prisma.election.findMany({
       where: positionId ? { id: positionId } : undefined,
@@ -150,6 +151,10 @@ export const buildPodiumResults = async (prisma, { positionId = null } = {}) => 
         maxCandidates: meta?.maxCandidates ?? null,
         candidateCount: candidates.length,
         status: election.status,
+        electionStartTime: election.startTime ? new Date(election.startTime).toISOString() : null,
+        electionEndTime: election.endTime ? new Date(election.endTime).toISOString() : null,
+        electionEndedAt: election.endedAt ? new Date(election.endedAt).toISOString() : null,
+        serverTime,
         totalRegisteredVoters,
         totalVoters,
         votersVoted,

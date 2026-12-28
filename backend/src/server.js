@@ -12,6 +12,16 @@ import { checkBallotConfirmationStatus, submitFullBallot, getActivePositions } f
 import { buildPodiumResults } from "./podiumService.js";
 import { asyncHandler, generateVoterCode, normalizeStatus, toElectionSummary } from "./utils.js";
 import {
+  closeExpiredElections,
+  hasEndTimeChanged,
+  isElectionPastEndTime,
+  isEndTimeExtension,
+  parseElectionDate,
+  resolveStatusForUpdatedEndTime,
+  startElectionClosureWorker,
+  stopElectionClosureWorker,
+} from "./electionLifecycleService.js";
+import {
   SESSION_COOKIE_NAME,
   buildClearSessionCookie,
   buildSessionCookie,
@@ -1273,7 +1283,24 @@ app.all("/api/webhooks/arkesel", asyncHandler(async (req, res) => {
   res.status(200).json({ ok: true, status: normalizedStatus, verified: Boolean(verification.verified) });
 }));
 
+const handleAutoClosedElections = async (closedElections = []) => {
+  if (!closedElections.length) return;
+  await Promise.all([
+    cacheDelByPrefix("positions:"),
+    cacheDelByPrefix("elections:"),
+    cacheDelByPrefix("results:"),
+  ]);
+  for (const election of closedElections) {
+    const endLabel = election.endTime ? new Date(election.endTime).toISOString() : "scheduled time";
+    await logAudit("Auto-closed election", `${election.title} automatically ended at ${endLabel}`);
+  }
+};
+
+const enforceElectionClosures = async (now = new Date()) =>
+  closeExpiredElections(prisma, { now, onElectionsClosed: handleAutoClosedElections });
+
 app.get("/api/dashboard", requirePermission("dashboard:view"), asyncHandler(async (_req, res) => {
+  await enforceElectionClosures();
   const [rawElections, allVoters, voteVoterRows, alerts, positionsCount] = await Promise.all([
     prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
@@ -1829,22 +1856,38 @@ app.delete(
 );
 
 app.get("/api/elections", requirePermission("elections:view", "positions:view", "candidates:view", "results:view"), asyncHandler(async (_req, res) => {
+  const now = new Date();
+  await enforceElectionClosures(now);
   const rawElections = await prisma.election.findMany({ orderBy: { createdAt: "desc" } });
   const elections = await hydrateElectionsWithCandidates(prisma, rawElections);
   const counts = await getElectionVoteCounts();
-  res.json(elections.map((election) => toElectionSummary(election, counts.get(election.id) || 0)));
+  const serverTime = now.toISOString();
+  res.json(
+    elections.map((election) => ({
+      ...toElectionSummary(election, counts.get(election.id) || 0),
+      serverTime,
+    }))
+  );
 }));
 
 app.post("/api/elections", requirePermission("elections:create"), asyncHandler(async (req, res) => {
   const { title, description, startTime, endTime, maxVotes } = req.body;
   if (typeof title !== "string" || !title.trim()) return res.status(400).json({ message: "Election title is required." });
 
+  const parsedStart = parseElectionDate(startTime, { fieldName: "start date and time" });
+  if (!parsedStart.ok) return res.status(parsedStart.status).json({ message: parsedStart.message });
+  const parsedEnd = parseElectionDate(endTime, { fieldName: "end date and time" });
+  if (!parsedEnd.ok) return res.status(parsedEnd.status).json({ message: parsedEnd.message });
+  if (parsedStart.date && parsedEnd.date && parsedEnd.date.getTime() <= parsedStart.date.getTime()) {
+    return res.status(400).json({ message: "Election end date and time must be after the start date and time." });
+  }
+
   const election = await prisma.election.create({
     data: {
       title: title.trim(),
       description: typeof description === "string" && description.trim() ? description.trim() : "No description provided.",
-      startTime: startTime ? new Date(startTime) : null,
-      endTime: endTime ? new Date(endTime) : null,
+      startTime: parsedStart.provided ? parsedStart.date : null,
+      endTime: parsedEnd.provided ? parsedEnd.date : null,
       maxVotes: Math.max(Number(maxVotes) || 1, 1),
       allowWriteIn: false,
       status: "draft",
@@ -1852,8 +1895,9 @@ app.post("/api/elections", requirePermission("elections:create"), asyncHandler(a
     },
   });
   await cacheDelByPrefix("elections:");
+  await cacheDelByPrefix("results:");
   await logAudit("Created election", `election - ${election.title}`);
-  res.status(201).json(toElectionSummary(election, 0));
+  res.status(201).json({ ...toElectionSummary(election, 0), serverTime: new Date().toISOString() });
 }));
 
 app.patch("/api/elections/:id/candidates", requirePermission("candidates:edit"), asyncHandler(async (req, res) => {
@@ -2255,19 +2299,58 @@ app.delete("/api/candidates/:id", requirePermission("candidates:delete"), asyncH
 }));
 
 app.patch("/api/elections/:id/status", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
+  const now = new Date();
+  await enforceElectionClosures(now);
+  const existing = await prisma.election.findUnique({ where: { id: req.params.id } });
+  if (!existing) return res.status(404).json({ message: "Election not found." });
+
   const status = normalizeStatus(req.body.status);
   const allowed = ["active", "paused", "ended", "draft"];
   if (!allowed.includes(status)) return res.status(400).json({ message: "Invalid election status." });
 
-  const election = await prisma.election.update({ where: { id: req.params.id }, data: { status } });
-  await cacheDelByPrefix("positions:");
-  await cacheDelByPrefix("elections:");
+  const isSuperAdmin = Boolean(req.adminUser?.isSuperAdmin && req.adminUser?.roleType === ROLES.SUPER_ADMIN);
+  if (status === "active" && isElectionPastEndTime(existing, now)) {
+    if (!isSuperAdmin) {
+      await logAudit(
+        "Security: Unauthorized election reopen attempt",
+        `Blocked non-Super Admin "${req.adminUser.username}" from reopening ended election "${existing.title}"`,
+        {
+          ipAddress: getAuditClientIp(req),
+          endpoint: `PATCH /api/elections/${req.params.id}/status`,
+          method: "PATCH",
+          reason: "super_admin_required",
+        }
+      );
+      return res.status(403).json({
+        code: "SUPER_ADMIN_REQUIRED",
+        message: "Only the Super Admin can extend an ended election's end date and time.",
+      });
+    }
+    return res.status(400).json({
+      code: "ELECTION_PAST_END_TIME",
+      message: "This election has passed its end date and time. Edit the end date and time to extend and resume voting.",
+    });
+  }
+
+  const statusUpdateData =
+    status === "ended"
+      ? { status, endedAt: now, endReason: "manual" }
+      : { status, endedAt: null, endReason: null };
+
+  const election = await prisma.election.update({ where: { id: req.params.id }, data: statusUpdateData });
+  await Promise.all([
+    cacheDelByPrefix("positions:"),
+    cacheDelByPrefix("elections:"),
+    cacheDelByPrefix("results:"),
+  ]);
   await logAudit("Updated election", `${election.title} changed to ${status}`);
   const voteCount = await countDistinctElectionVoters(election.id);
-  res.json(toElectionSummary(election, voteCount));
+  res.json({ ...toElectionSummary(election, voteCount), serverTime: now.toISOString() });
 }));
 
 app.patch("/api/elections/:id", requirePermission("elections:edit"), asyncHandler(async (req, res) => {
+  const now = new Date();
+  await enforceElectionClosures(now);
   const existing = await prisma.election.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ message: "Election not found." });
 
@@ -2277,24 +2360,93 @@ app.patch("/api/elections/:id", requirePermission("elections:edit"), asyncHandle
   const description = typeof req.body?.description === "string"
     ? (req.body.description.trim() || "No description provided.")
     : existing.description;
-  const startTime = req.body?.startTime !== undefined
-    ? (req.body.startTime ? new Date(req.body.startTime) : null)
-    : existing.startTime;
-  const endTime = req.body?.endTime !== undefined
-    ? (req.body.endTime ? new Date(req.body.endTime) : null)
-    : existing.endTime;
+
+  const parsedStart = parseElectionDate(req.body?.startTime, { fieldName: "start date and time" });
+  if (!parsedStart.ok) return res.status(parsedStart.status).json({ message: parsedStart.message });
+  const parsedEnd = parseElectionDate(req.body?.endTime, { fieldName: "end date and time" });
+  if (!parsedEnd.ok) return res.status(parsedEnd.status).json({ message: parsedEnd.message });
+
+  const startTime = parsedStart.provided ? parsedStart.date : existing.startTime;
+  const endTime = parsedEnd.provided ? parsedEnd.date : existing.endTime;
+
+  if (startTime && endTime && new Date(endTime).getTime() <= new Date(startTime).getTime()) {
+    return res.status(400).json({ message: "Election end date and time must be after the start date and time." });
+  }
+
+  const endTimeChanged = parsedEnd.provided && hasEndTimeChanged(existing.endTime, endTime);
+  const extending = endTimeChanged && isEndTimeExtension(existing.endTime, endTime);
+  const editingEndedDeadline = endTimeChanged && (existing.status === "ended" || isElectionPastEndTime(existing, now));
+  const isSuperAdmin = Boolean(req.adminUser?.isSuperAdmin && req.adminUser?.roleType === ROLES.SUPER_ADMIN);
+
+  if ((extending || editingEndedDeadline) && !isSuperAdmin) {
+    await logAudit(
+      "Security: Unauthorized election extension attempt",
+      `Blocked non-Super Admin "${req.adminUser.username}" (${req.adminUser.roleType}) from extending election "${existing.title}"`,
+      {
+        ipAddress: getAuditClientIp(req),
+        endpoint: `PATCH /api/elections/${req.params.id}`,
+        method: "PATCH",
+        reason: "super_admin_required",
+      }
+    );
+    return res.status(403).json({
+      code: "SUPER_ADMIN_REQUIRED",
+      message: "Only the Super Admin can extend an election's end date and time.",
+    });
+  }
+
+  const nextStatus = endTimeChanged
+    ? resolveStatusForUpdatedEndTime({ existing, nextEndTime: endTime, now })
+    : existing.status;
+
+  const statusChanged = nextStatus !== existing.status;
+  const reopened = existing.status === "ended" && nextStatus === "active";
+  const autoClosed = existing.status !== "ended" && nextStatus === "ended";
+
   const maxVotes = req.body?.maxVotes !== undefined
     ? Math.max(Number(req.body.maxVotes) || 1, 1)
     : existing.maxVotes;
+
+  const updateData = {
+    title,
+    description,
+    startTime,
+    endTime,
+    maxVotes,
+    allowWriteIn: false,
+    ...(statusChanged ? { status: nextStatus } : {}),
+    ...(autoClosed ? { endedAt: now, endReason: "scheduled_end" } : {}),
+    ...(reopened ? { endedAt: null, endReason: null } : {}),
+  };
+
   const updated = await prisma.election.update({
     where: { id: req.params.id },
-    data: { title, description, startTime, endTime, maxVotes, allowWriteIn: false },
+    data: updateData,
   });
-  await invalidateCandidateCaches();
+  await Promise.all([
+    invalidateCandidateCaches(),
+    cacheDelByPrefix("results:"),
+  ]);
   const hydrated = (await hydrateElectionsWithCandidates(prisma, [updated]))[0];
-  await logAudit("Updated election", `election - ${updated.title}`);
+  const auditEvent = reopened
+    ? "Extended and reopened election"
+    : extending
+      ? "Extended election"
+      : autoClosed
+        ? "Ended election"
+        : "Updated election";
+  const auditDetail = endTimeChanged
+    ? `${updated.title} end time updated to ${endTime ? new Date(endTime).toISOString() : "none"} by ${req.adminUser.username}`
+    : `election - ${updated.title}`;
+  await logAudit(auditEvent, auditDetail);
   const voteCount = await countDistinctElectionVoters(updated.id);
-  res.json(toElectionSummary(hydrated, voteCount));
+  res.json({
+    ...toElectionSummary(hydrated, voteCount),
+    serverTime: now.toISOString(),
+    extended: extending,
+    reopened,
+    autoClosed,
+  });
 }));
 
 app.delete("/api/elections/:id", requirePermission("elections:delete"), asyncHandler(async (req, res) => {
@@ -2967,6 +3119,7 @@ app.delete("/api/voters/:id", requirePermission("voters:delete"), asyncHandler(a
 }));
 
 app.get("/api/results", requirePermission("results:view", "results:export"), asyncHandler(async (req, res) => {
+  await enforceElectionClosures();
   const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
 
   const [rawElections, allVoters, voteGroups, allVoteVoterRows, voterElectionRows] = await Promise.all([
@@ -3045,6 +3198,7 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
 }));
 
 app.get("/api/results/verify", requirePermission("results:view", "results:export"), asyncHandler(async (_req, res) => {
+  await enforceElectionClosures();
   res.setHeader("Cache-Control", "no-store, private");
   const [rawElections, voteGroups] = await Promise.all([
     prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
@@ -3073,6 +3227,8 @@ app.get("/api/results/verify", requirePermission("results:view", "results:export
 }));
 
 app.get("/api/positions/active", requireAuthorizedDevice, requireVoterSession, asyncHandler(async (req, res) => {
+  const now = new Date();
+  await enforceElectionClosures(now);
   const requestedVoterId = typeof req.query.voterId === "string" ? req.query.voterId.trim() : "";
   if (requestedVoterId && requestedVoterId !== req.voterSession.voterId) {
     return res.status(403).json({
@@ -3081,7 +3237,7 @@ app.get("/api/positions/active", requireAuthorizedDevice, requireVoterSession, a
     });
   }
   const voterId = req.voterSession.voterId;
-  const positions = await getActivePositions(prisma);
+  const positions = await getActivePositions(prisma, { now });
   const existingVotes = positions.length
     ? await prisma.vote.findMany({
         where: { voterId, electionId: { in: [...new Set(positions.map((position) => position.electionId))] } },
@@ -3096,6 +3252,8 @@ app.get("/api/positions/active", requireAuthorizedDevice, requireVoterSession, a
       title: position.title,
       description: position.description,
       status: position.status,
+      endTime: position.endTime || null,
+      serverTime: now.toISOString(),
       hasVoted: votedKeys.has(`${position.electionId}:${position.title}`),
       candidates: Array.isArray(position.candidates) ? position.candidates : [],
     }))
@@ -3103,6 +3261,7 @@ app.get("/api/positions/active", requireAuthorizedDevice, requireVoterSession, a
 }));
 
 app.get("/api/results/podium", requirePermission("results:view", "results:broadcast", "dashboard:view"), asyncHandler(async (req, res) => {
+  await enforceElectionClosures();
   const positionId = typeof req.query.positionId === "string" ? req.query.positionId : null;
   const podium = await buildPodiumResults(prisma, { positionId });
   res.json(podium);
@@ -3154,6 +3313,7 @@ app.post("/api/ballots/confirm", requireAuthorizedDevice, asyncHandler(async (re
 
 app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
+  await enforceElectionClosures();
   const { voterId, votes, submissionId = null, secretCode = null, revokeAfterSubmit = true } = req.body || {};
   if (typeof voterId !== "string" || !voterId.trim()) {
     return res.status(400).json({
@@ -3241,6 +3401,7 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
             });
       }
       return res.status(result.status).json({
+        ...(result.code ? { code: result.code } : {}),
         message: result.message,
         confirmationStatus: result.confirmationStatus || "failed_retryable",
         canRetry: Boolean(result.canRetry),
@@ -3319,6 +3480,8 @@ app.post("/api/votes", requireAuthorizedDevice, requireVoterSession, asyncHandle
     });
   }
 
+  const now = new Date();
+  await enforceElectionClosures(now);
   const voter = req.voter;
   const election = await prisma.election.findUnique({ where: { id: cleanElectionId } });
 
@@ -3336,7 +3499,16 @@ app.post("/api/votes", requireAuthorizedDevice, requireVoterSession, asyncHandle
     }
     return res.status(403).json({ message: "This access code is no longer valid.", confirmationStatus: "failed_retryable", canRetry: false });
   }
-  if (!election || election.status !== "active") return res.status(400).json({ message: "This election is not active.", confirmationStatus: "failed_retryable", canRetry: false });
+  if (!election || election.status !== "active" || isElectionPastEndTime(election, now)) {
+    return res.status(400).json({
+      code: "ELECTION_ENDED",
+      message: isElectionPastEndTime(election, now)
+        ? "This election has reached its scheduled end time. Voting is now closed."
+        : "This election is not active.",
+      confirmationStatus: "failed_retryable",
+      canRetry: false,
+    });
+  }
 
   const [hydratedElection] = await hydrateElectionsWithCandidates(prisma, [election]);
   const candidate = (Array.isArray(hydratedElection.candidates) ? hydratedElection.candidates : []).find((item) => item.id === cleanCandidateId);
@@ -3926,11 +4098,13 @@ const runSmsJobHandler = async (job) => {
 
 // Vercel imports the Express app as a serverless function. Keep the listener
 // for local development, but do not open a second listener in that runtime.
-export { app, flushAuditLogs, resetAuditChainCache, isMandatoryAuditEvent, getSmsQueueStats };
+export { app, flushAuditLogs, resetAuditChainCache, isMandatoryAuditEvent, getSmsQueueStats, enforceElectionClosures };
 
 if (process.env.VERCEL !== "1") {
   startSmsQueueWorker(prisma, runSmsJobHandler, { intervalMs: 1500, concurrency: 3 });
+  startElectionClosureWorker(prisma, { intervalMs: 5000, onElectionsClosed: handleAutoClosedElections });
   const shutdownFlush = () => {
+    stopElectionClosureWorker();
     drainSmsQueue({ timeoutMs: 4000 })
       .then(() => flushAuditLogs())
       .finally(() => process.exit(0));

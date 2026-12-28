@@ -10,7 +10,6 @@ import {
   Users,
   Vote,
   TrendingUp,
-  Trophy,
   Tv,
   ShieldCheck,
   Copy,
@@ -21,6 +20,7 @@ import { api } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import useLivePolling from "../hooks/useLivePolling";
 import StatCard from "../components/StatCard";
+import ElectionCountdownCard from "../components/ElectionCountdownCard";
 import {
   AnimatedNumber,
   Badge,
@@ -227,6 +227,41 @@ export default function Results({ user }) {
     return { totalVotes, totalRegistered, votersVoted, overallTurnout };
   }, [filteredResults, selectedElectionTitle]);
 
+  const countdownTarget = useMemo(() => {
+    if (!filteredResults.length) return null;
+    const byElection = new Map();
+    for (const row of filteredResults) {
+      const key = row.electionId || row.electionTitle;
+      if (!byElection.has(key)) {
+        byElection.set(key, {
+          electionId: row.electionId,
+          electionTitle: row.electionTitle,
+          status: row.status,
+          endTime: row.electionEndTime || null,
+          serverTime: row.serverTime || null,
+        });
+      }
+    }
+    const list = Array.from(byElection.values());
+    if (list.length === 1) return list[0];
+
+    const activeWithEnd = list
+      .filter((e) => e.status === "active" && e.endTime)
+      .sort((a, b) => new Date(a.endTime).getTime() - new Date(b.endTime).getTime());
+    if (activeWithEnd.length > 0) return activeWithEnd[0];
+
+    const anyActive = list.find((e) => e.status === "active");
+    if (anyActive) return anyActive;
+
+    const anyPaused = list.find((e) => e.status === "paused");
+    if (anyPaused) return anyPaused;
+
+    const allEnded = list.every((e) => e.status === "ended");
+    if (allEnded) return { ...list[0], status: "ended", electionTitle: null };
+
+    return list[0];
+  }, [filteredResults]);
+
   const rankings = position?.rankings ?? [];
 
   const exportCsv = () => {
@@ -416,12 +451,12 @@ export default function Results({ user }) {
                 icon={Users}
                 hint={`${aggregateStats.votersVoted} voted`}
               />
-              <StatCard
-                label="Voter turnout"
-                value={<AnimatedNumber value={aggregateStats.overallTurnout} decimals={1} suffix="%" />}
-                tone="violet"
-                icon={Trophy}
-                hint={`${filteredResults.length} ${filteredResults.length === 1 ? "position" : "positions"} tracked`}
+              <ElectionCountdownCard
+                endTime={countdownTarget?.endTime || null}
+                status={countdownTarget?.status || "draft"}
+                serverTime={countdownTarget?.serverTime || null}
+                electionTitle={selectedElectionTitle ? null : countdownTarget?.electionTitle || null}
+                onExpired={refresh}
               />
             </div>
 

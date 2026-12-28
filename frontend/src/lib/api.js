@@ -116,8 +116,16 @@ export const api = {
 export const formatDateRange = (startTime, endTime) => {
   const format = (value) => {
     if (!value) return "TBD";
-    return new Date(value).toLocaleDateString();
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "TBD";
+    return date.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
   };
-  return `${format(startTime)} - ${format(endTime)}`;
+  return `${format(startTime)} – ${format(endTime)}`;
 };
 

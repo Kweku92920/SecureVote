@@ -618,6 +618,15 @@ const makeCrudClient = (session = null) => {
         if (!result) throw createError("P2025", "Election not found", 404);
         return serializeDoc(result);
       },
+      updateMany: async ({ where, data } = {}) => {
+        const col = await getCollection("election");
+        const result = await col.updateMany(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          opts
+        );
+        return { count: result.modifiedCount ?? 0 };
+      },
       delete: async ({ where }) => {
         const col = await getCollection("election");
         const doc = await col.findOneAndDelete(toMongoFilter(where), opts);

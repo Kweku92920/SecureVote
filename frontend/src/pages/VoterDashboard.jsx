@@ -89,14 +89,25 @@ const VoterDashboard = ({ user, onLogout }) => {
   const voterId = user?.id;
   const sessionExpiresAt = user?.sessionExpiresAt;
 
-  const loadPositions = useCallback(async () => {
+  const electionClockOffsetRef = useRef(0);
+  const expiredPositionsSyncRef = useRef(new Set());
+
+  const loadPositions = useCallback(async ({ silent = false } = {}) => {
     if (!voterId) return;
     try {
-      setLoadingPositions(true);
-      setLoadError("");
+      if (!silent) setLoadingPositions(true);
+      if (!silent) setLoadError("");
       setDeviceBlocked(false);
       setDeviceBlockedMessage("");
-      setPositions(await api.get(`/positions/active?voterId=${encodeURIComponent(voterId)}`));
+      const list = await api.get(`/positions/active?voterId=${encodeURIComponent(voterId)}`);
+      const sample = Array.isArray(list) ? list.find((item) => item?.serverTime) : null;
+      if (sample?.serverTime) {
+        const serverMs = new Date(sample.serverTime).getTime();
+        if (!Number.isNaN(serverMs)) {
+          electionClockOffsetRef.current = serverMs - Date.now();
+        }
+      }
+      setPositions(list);
     } catch (error) {
       if (error?.status === 403 && error?.data?.code === "DEVICE_NOT_AUTHORIZED") {
         setDeviceBlocked(true);
@@ -105,16 +116,48 @@ const VoterDashboard = ({ user, onLogout }) => {
             "Access Denied – This device is not authorized to access the voting portal. Contact your election administrator."
         );
       }
-      setLoadError(error.message);
-      toast.error(error.message);
+      if (!silent) {
+        setLoadError(error.message);
+        toast.error(error.message);
+      }
     } finally {
-      setLoadingPositions(false);
+      if (!silent) setLoadingPositions(false);
     }
   }, [voterId]);
 
   useEffect(() => {
     loadPositions();
   }, [loadPositions]);
+
+  useEffect(() => {
+    if (!voterId || voteSummary || submissionState === "recorded" || submissionState === "already_submitted") {
+      return undefined;
+    }
+    const positionsWithEnd = positions.filter((p) => p?.endTime);
+    if (!positionsWithEnd.length) return undefined;
+
+    const timerId = window.setInterval(() => {
+      const serverNow = Date.now() + electionClockOffsetRef.current;
+      let expired = false;
+      for (const pos of positionsWithEnd) {
+        const endMs = new Date(pos.endTime).getTime();
+        if (Number.isNaN(endMs)) continue;
+        const key = `${pos.electionId}:${endMs}`;
+        if (serverNow >= endMs && !expiredPositionsSyncRef.current.has(key)) {
+          expiredPositionsSyncRef.current.add(key);
+          expired = true;
+        }
+      }
+      if (expired) {
+        toast.info("Voting has ended for a scheduled election.");
+        setShowConfirm(false);
+        setBallotOpen(false);
+        loadPositions({ silent: true });
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timerId);
+  }, [voterId, positions, voteSummary, submissionState, loadPositions]);
 
   useEffect(() => {
     if (!profileOpen) return undefined;
