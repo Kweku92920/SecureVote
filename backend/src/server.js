@@ -21,6 +21,7 @@ import {
   startElectionClosureWorker,
   stopElectionClosureWorker,
 } from "./electionLifecycleService.js";
+import { generateAndSaveReconciliationReport } from "./reconciliationService.js";
 import {
   SESSION_COOKIE_NAME,
   buildClearSessionCookie,
@@ -1309,6 +1310,11 @@ const handleAutoClosedElections = async (closedElections = []) => {
   for (const election of closedElections) {
     const endLabel = election.endTime ? new Date(election.endTime).toISOString() : "scheduled time";
     await logAudit("Auto-closed election", `${election.title} automatically ended at ${endLabel}`);
+    try {
+      await generateAndSaveReconciliationReport(prisma, election.id, { trigger: "auto_close" });
+    } catch (err) {
+      console.error("Failed to generate reconciliation report on auto-close:", err?.message || err);
+    }
   }
 };
 
@@ -2360,8 +2366,51 @@ app.patch("/api/elections/:id/status", requirePermission("elections:manage"), as
     cacheDelByPrefix("results:"),
   ]);
   await logAudit("Updated election", `${election.title} changed to ${status}`);
+  if (status === "ended") {
+    try {
+      await generateAndSaveReconciliationReport(prisma, election.id, {
+        generatedBy: req.adminUser,
+        trigger: "manual_close",
+      });
+    } catch (err) {
+      console.error("Failed to generate reconciliation report on manual close:", err?.message || err);
+    }
+  }
   const voteCount = await countDistinctElectionVoters(election.id);
   res.json({ ...toElectionSummary(election, voteCount), serverTime: now.toISOString() });
+}));
+
+app.get("/api/elections/:id/reconciliation-report", requireSuperAdmin, asyncHandler(async (req, res) => {
+  await enforceElectionClosures();
+  const election = await prisma.election.findUnique({ where: { id: req.params.id } });
+  if (!election) return res.status(404).json({ message: "Election not found." });
+
+  const report = await prisma.reconciliationReport.findFirst({
+    where: { electionId: election.id },
+    orderBy: { generatedAt: "desc" },
+  });
+  if (!report) {
+    return res.status(404).json({ message: "No reconciliation report has been generated for this election yet." });
+  }
+  res.setHeader("Cache-Control", "no-store, private");
+  res.json(report);
+}));
+
+app.post("/api/elections/:id/reconciliation-report", requireSuperAdmin, asyncHandler(async (req, res) => {
+  await enforceElectionClosures();
+  const election = await prisma.election.findUnique({ where: { id: req.params.id } });
+  if (!election) return res.status(404).json({ message: "Election not found." });
+
+  const report = await generateAndSaveReconciliationReport(prisma, election.id, {
+    generatedBy: req.adminUser,
+    trigger: "manual_regeneration",
+  });
+  await logAudit(
+    "Generated reconciliation report",
+    `Super Admin ${req.adminUser.username} generated reconciliation report (${report.reconciliationStatus}) for "${election.title}"`
+  );
+  res.setHeader("Cache-Control", "no-store, private");
+  res.status(201).json(report);
 }));
 
 app.patch("/api/elections/:id", requirePermission("elections:edit"), asyncHandler(async (req, res) => {
@@ -2455,6 +2504,16 @@ app.patch("/api/elections/:id", requirePermission("elections:edit"), asyncHandle
     ? `${updated.title} end time updated to ${endTime ? new Date(endTime).toISOString() : "none"} by ${req.adminUser.username}`
     : `election - ${updated.title}`;
   await logAudit(auditEvent, auditDetail);
+  if (autoClosed) {
+    try {
+      await generateAndSaveReconciliationReport(prisma, updated.id, {
+        generatedBy: req.adminUser,
+        trigger: "scheduled_end_update",
+      });
+    } catch (err) {
+      console.error("Failed to generate reconciliation report on end-time closure:", err?.message || err);
+    }
+  }
   const voteCount = await countDistinctElectionVoters(updated.id);
   res.json({
     ...toElectionSummary(hydrated, voteCount),
@@ -4358,6 +4417,10 @@ app.post("/api/settings/purge-logs", requirePermission("danger:purge", "audit:pu
   await logAudit("Purged audit logs", `${result.count} audit logs older than 90 days purged by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
+
+app.use("/api", (_req, res) => {
+  res.status(404).json({ message: "API endpoint not found." });
+});
 
 if (fs.existsSync(frontendDist)) {
   app.use(express.static(frontendDist));

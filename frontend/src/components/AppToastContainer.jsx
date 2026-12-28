@@ -71,7 +71,7 @@ const ToastCloseButton = ({ closeToast, ariaLabel }) => (
       closeToast?.(event);
     }}
   >
-    <X className="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
+    <X className="w-3 h-3" strokeWidth={2.2} aria-hidden="true" />
   </button>
 );
 

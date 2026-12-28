@@ -325,65 +325,67 @@ export const buildReconciliationPrintHtml = (report) => {
 </html>`;
 };
 
-export const printReconciliationReport = (report) => {
-  if (!report) return { ok: false, method: "none" };
+let activeCleanup = null;
 
-  const html = buildReconciliationPrintHtml(report);
+export const cleanupReconciliationPrintMode = () => {
+  if (typeof activeCleanup === "function") {
+    activeCleanup();
+    activeCleanup = null;
+  } else if (typeof document !== "undefined") {
+    document.body.classList.remove("sv-printing-reconciliation");
+  }
+};
+
+export const printReconciliationReport = (report) => {
+  if (!report || typeof window === "undefined" || typeof document === "undefined") {
+    return { ok: false, method: "none" };
+  }
+
+  cleanupReconciliationPrintMode();
+
+  const previousTitle = document.title;
+  const safeTitle = String(report.electionTitle || "SecureVote")
+    .replace(/[\r\n]+/g, " ")
+    .trim();
+
+  const mediaQuery = window.matchMedia ? window.matchMedia("print") : null;
+  let cleaned = false;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    document.body.classList.remove("sv-printing-reconciliation");
+    document.title = previousTitle;
+    window.removeEventListener("afterprint", cleanup);
+    if (mediaQuery?.removeEventListener) {
+      mediaQuery.removeEventListener("change", onMediaChange);
+    }
+    if (activeCleanup === cleanup) activeCleanup = null;
+  };
+
+  const onMediaChange = (event) => {
+    if (!event.matches) cleanup();
+  };
+
+  activeCleanup = cleanup;
 
   try {
-    const existing = document.getElementById("sv-reconciliation-print-frame");
-    if (existing) existing.remove();
-
-    const iframe = document.createElement("iframe");
-    iframe.id = "sv-reconciliation-print-frame";
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.style.position = "fixed";
-    iframe.style.right = "0";
-    iframe.style.bottom = "0";
-    iframe.style.width = "0";
-    iframe.style.height = "0";
-    iframe.style.border = "0";
-    iframe.style.opacity = "0";
-    iframe.style.pointerEvents = "none";
-    document.body.appendChild(iframe);
-
-    let printed = false;
-    const triggerIframePrint = () => {
-      if (printed) return;
-      printed = true;
-      try {
-        const frameWin = iframe.contentWindow;
-        if (!frameWin) throw new Error("Print frame unavailable");
-        frameWin.focus();
-        frameWin.print();
-        window.setTimeout(() => iframe.remove(), 60_000);
-      } catch {
-        iframe.remove();
-        window.print();
-      }
-    };
-
-    iframe.onload = () => {
-      window.setTimeout(triggerIframePrint, 120);
-    };
-
-    const doc = iframe.contentDocument || iframe.contentWindow?.document;
-    if (doc) {
-      doc.open();
-      doc.write(html);
-      doc.close();
-      window.setTimeout(triggerIframePrint, 250);
-      return { ok: true, method: "iframe" };
+    document.body.classList.add("sv-printing-reconciliation");
+    document.title = `Election Reconciliation Report — ${safeTitle}`;
+    window.addEventListener("afterprint", cleanup, { once: true });
+    if (mediaQuery?.addEventListener) {
+      mediaQuery.addEventListener("change", onMediaChange);
     }
 
-    iframe.srcdoc = html;
-    return { ok: true, method: "iframe-srcdoc" };
+    if (typeof window.print !== "function") {
+      cleanup();
+      return { ok: false, method: "unsupported" };
+    }
+
+    window.print();
+    return { ok: true, method: "window" };
   } catch {
-    try {
-      window.print();
-      return { ok: true, method: "window" };
-    } catch {
-      return { ok: false, method: "blocked" };
-    }
+    cleanup();
+    return { ok: false, method: "blocked" };
   }
 };

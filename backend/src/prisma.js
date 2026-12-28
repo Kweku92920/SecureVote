@@ -17,6 +17,8 @@ const COLLECTIONS = {
   smsJob: "SmsJob",
   setting: "Setting",
   authorizedDevice: "AuthorizedDevice",
+  reconciliationReport: "ReconciliationReport",
+  submissionEvent: "SubmissionEvent",
 };
 
 const stripWrappingQuotes = (input) => {
@@ -256,6 +258,8 @@ const ensureIndexes = async (db) => {
     ),
     db.collection(COLLECTIONS.authorizedDevice).createIndex({ usedEnrollmentCodeHash: 1 }),
     db.collection(COLLECTIONS.authorizedDevice).createIndex({ status: 1, createdAt: -1 }),
+    db.collection(COLLECTIONS.reconciliationReport).createIndex({ electionId: 1, generatedAt: -1 }),
+    db.collection(COLLECTIONS.submissionEvent).createIndex({ outcome: 1, createdAt: -1 }),
   ]);
   globalStore.indexesReady = true;
 };
@@ -1504,6 +1508,73 @@ const makeCrudClient = (session = null) => {
       },
     },
 
+    reconciliationReport: {
+      findMany: async (args = {}) => runQueryList("reconciliationReport", args),
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("reconciliationReport");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      findFirst: async ({ where, orderBy, select } = {}) => {
+        const col = await getCollection("reconciliationReport");
+        const options = { ...opts };
+        const sort = toMongoSort(orderBy);
+        if (sort) options.sort = sort;
+        const doc = await col.findOne(toMongoFilter(where), options);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("reconciliationReport");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("reconciliationReport");
+        const now = new Date();
+        const doc = {
+          ...sanitizeDataForWrite(data),
+          generatedAt: data?.generatedAt instanceof Date ? data.generatedAt : now,
+          createdAt: now,
+        };
+        const result = await col.insertOne(doc, opts);
+        return serializeDoc({ _id: result.insertedId, ...doc });
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("reconciliationReport");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
+    submissionEvent: {
+      findMany: async (args = {}) => runQueryList("submissionEvent", args),
+      findFirst: async ({ where, orderBy, select } = {}) => {
+        const col = await getCollection("submissionEvent");
+        const options = { ...opts };
+        const sort = toMongoSort(orderBy);
+        if (sort) options.sort = sort;
+        const doc = await col.findOne(toMongoFilter(where), options);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("submissionEvent");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("submissionEvent");
+        const doc = {
+          ...sanitizeDataForWrite(data),
+          createdAt: data?.createdAt instanceof Date ? data.createdAt : new Date(),
+        };
+        const result = await col.insertOne(doc, opts);
+        return serializeDoc({ _id: result.insertedId, ...doc });
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("submissionEvent");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
     $transaction: async (input) => {
       if (Array.isArray(input)) {
         return Promise.all(input);
@@ -1654,6 +1725,10 @@ const MEMORY_DEFAULT_FIELDS = {
     approvedBy: null,
     approvedAt: null,
     revokedAt: null,
+  }),
+  reconciliationReport: () => ({}),
+  submissionEvent: () => ({
+    electionIds: [],
   }),
 };
 

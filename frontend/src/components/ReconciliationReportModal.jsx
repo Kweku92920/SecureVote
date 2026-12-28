@@ -13,7 +13,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { api } from "../lib/api";
-import { printReconciliationReport } from "../lib/printReport";
+import { cleanupReconciliationPrintMode, printReconciliationReport } from "../lib/printReport";
+import ReconciliationPrintDocument from "./ReconciliationPrintDocument";
 import { Badge, Button, Modal, Skeleton } from "./ui";
 
 const formatDateTime = (value) => {
@@ -138,6 +139,8 @@ const ReconciliationReportModal = ({ election, onClose }) => {
     };
   }, [electionId]);
 
+  useEffect(() => () => cleanupReconciliationPrintMode(), []);
+
   const handlePrint = () => {
     if (!report) return;
     const outcome = printReconciliationReport(report);
@@ -201,6 +204,7 @@ const ReconciliationReportModal = ({ election, onClose }) => {
   ];
 
   return (
+    <>
     <Modal
       open={Boolean(election)}
       onClose={onClose}
@@ -449,6 +453,8 @@ const ReconciliationReportModal = ({ election, onClose }) => {
         </div>
       ) : null}
     </Modal>
+    <ReconciliationPrintDocument report={report} />
+    </>
   );
 };
 

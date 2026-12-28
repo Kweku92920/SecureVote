@@ -461,31 +461,31 @@
 .Toastify__toast-container.sv-toast-container {
   font-family: var(--font-sans);
   z-index: 9999;
-  width: min(368px, calc(100vw - 32px));
+  width: min(312px, calc(100vw - 32px));
   max-width: calc(100vw - 24px);
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   pointer-events: none;
 }
 
 .Toastify__toast-container--top-right.sv-toast-container {
-  top: max(18px, env(safe-area-inset-top));
-  right: max(18px, env(safe-area-inset-right));
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
 }
 
 .Toastify__toast.sv-toast-glass {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 9px;
   width: 100%;
-  min-height: 52px;
+  min-height: 40px;
   max-width: 100%;
   margin: 0;
-  padding: 10px 12px 10px 13px;
-  border-radius: 20px;
+  padding: 7px 9px 7px 10px;
+  border-radius: 14px;
   background: var(--sv-toast-bg);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   backdrop-filter: blur(20px) saturate(180%);
@@ -493,10 +493,10 @@
   border: 1px solid var(--sv-toast-border);
   box-shadow: var(--sv-toast-shadow);
   font-family: var(--font-sans);
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.38;
-  letter-spacing: -0.01em;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.008em;
   overflow: visible;
   pointer-events: auto;
   word-break: break-word;
@@ -538,17 +538,17 @@
 
 .Toastify__toast.sv-toast-glass .Toastify__toast-icon {
   margin: 0;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
 .sv-toast-icon-badge {
-  width: 30px;
-  height: 30px;
+  width: 22px;
+  height: 22px;
   border-radius: 9999px;
   display: inline-flex;
   align-items: center;
@@ -559,28 +559,28 @@
 }
 
 .sv-toast-icon-svg {
-  width: 15.5px;
-  height: 15.5px;
+  width: 12.5px;
+  height: 12.5px;
 }
 
 .sv-toast-icon-success {
   background-color: var(--sv-toast-success-bg);
-  box-shadow: 0 0 0 4px var(--sv-toast-success-ring);
+  box-shadow: 0 0 0 3px var(--sv-toast-success-ring);
 }
 
 .sv-toast-icon-error {
   background-color: var(--sv-toast-error-bg);
-  box-shadow: 0 0 0 4px var(--sv-toast-error-ring);
+  box-shadow: 0 0 0 3px var(--sv-toast-error-ring);
 }
 
 .sv-toast-icon-warning {
   background-color: var(--sv-toast-warning-bg);
-  box-shadow: 0 0 0 4px var(--sv-toast-warning-ring);
+  box-shadow: 0 0 0 3px var(--sv-toast-warning-ring);
 }
 
 .sv-toast-icon-info {
   background-color: var(--sv-toast-info-bg);
-  box-shadow: 0 0 0 4px var(--sv-toast-info-ring);
+  box-shadow: 0 0 0 3px var(--sv-toast-info-ring);
 }
 
 .Toastify__toast.sv-toast-glass .Toastify__toast-body {
@@ -590,16 +590,16 @@
   padding: 0;
   color: var(--sv-toast-text);
   font-size: inherit;
-  font-weight: 600;
-  line-height: 1.38;
+  font-weight: 500;
+  line-height: 1.35;
   display: flex;
   align-items: center;
 }
 
 .sv-toast-close-btn {
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
   margin-left: auto;
   border: 0;
   border-radius: 9999px;
@@ -695,17 +695,17 @@
   }
 
   .Toastify__toast.sv-toast-glass {
-    min-height: 48px;
-    padding: 9px 11px 9px 12px;
-    gap: 10px;
-    border-radius: 18px;
-    font-size: 13.5px;
+    min-height: 40px;
+    padding: 7px 9px 7px 10px;
+    gap: 8px;
+    border-radius: 13px;
+    font-size: 12.5px;
   }
 
   .sv-toast-close-btn {
-    width: 32px;
-    height: 32px;
-    flex-basis: 32px;
+    width: 26px;
+    height: 26px;
+    flex-basis: 26px;
   }
 
   .sv-toast-enter {
@@ -730,14 +730,20 @@
   }
 }
 
+.sv-reconciliation-print-root {
+  display: none;
+}
+
 @media print {
   @page {
+    size: A4;
     margin: 12mm;
   }
   html, body {
     background: #ffffff !important;
     color: #0f172a !important;
     overflow: visible !important;
+    height: auto !important;
   }
   .no-print,
   .Toastify__toast-container {
@@ -747,5 +753,195 @@
     padding: 0 !important;
     margin: 0 !important;
     max-width: none !important;
+  }
+
+  body.sv-printing-reconciliation > *:not(#sv-reconciliation-print-root) {
+    display: none !important;
+  }
+  body.sv-printing-reconciliation #sv-reconciliation-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    line-height: 1.45;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  body.sv-printing-reconciliation #sv-reconciliation-print-root * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    box-sizing: border-box;
+  }
+  .sv-print-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+    gap: 16px;
+  }
+  .sv-print-brand {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #4f46e5;
+    margin: 0 0 4px;
+  }
+  .sv-print-title {
+    font-size: 20px;
+    font-weight: 800;
+    margin: 0 0 4px;
+    letter-spacing: -0.02em;
+    color: #0f172a;
+  }
+  .sv-print-subtitle {
+    color: #475569;
+    font-size: 11px;
+    margin: 0;
+  }
+  .sv-print-status {
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+    border: 1px solid;
+  }
+  .sv-print-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 16px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 16px;
+    font-size: 10.5px;
+  }
+  .sv-print-meta-label {
+    color: #64748b;
+    font-weight: 600;
+    margin: 0;
+  }
+  .sv-print-meta-value {
+    color: #0f172a;
+    font-weight: 700;
+    margin: 1px 0 0;
+    word-break: break-word;
+  }
+  .sv-print-heading {
+    font-size: 12px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #1e293b;
+    margin: 16px 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #cbd5e1;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .sv-print-stats-grid,
+  .sv-print-anomaly-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .sv-print-stat-box {
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 8px 10px;
+    background: #ffffff;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .sv-print-stat-label {
+    font-size: 9.5px;
+    color: #475569;
+    font-weight: 600;
+    margin: 0 0 3px;
+  }
+  .sv-print-stat-value {
+    font-size: 16px;
+    font-weight: 800;
+    color: #0f172a;
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .sv-print-pos-block {
+    margin-bottom: 12px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .sv-print-pos-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #e2e8f0;
+    padding: 6px 10px;
+    border-radius: 4px 4px 0 0;
+    border: 1px solid #cbd5e1;
+    border-bottom: none;
+    font-size: 10.5px;
+    gap: 10px;
+  }
+  .sv-print-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 8px;
+    font-size: 10.5px;
+  }
+  .sv-print-table th,
+  .sv-print-table td {
+    border: 1px solid #cbd5e1;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .sv-print-table th {
+    background: #f1f5f9;
+    font-weight: 700;
+    color: #334155;
+  }
+  .sv-print-num {
+    text-align: right !important;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .sv-print-muted {
+    color: #64748b;
+    font-style: italic;
+  }
+  .sv-print-signatures {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 28px;
+    margin-top: 28px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .sv-print-sig-line {
+    border-top: 1px solid #0f172a;
+    padding-top: 6px;
+    font-size: 10px;
+    color: #334155;
+  }
+  .sv-print-footer {
+    margin-top: 18px;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 8px;
+    font-size: 9.5px;
+    color: #64748b;
+    display: flex;
+    justify-content: space-between;
   }
 }
