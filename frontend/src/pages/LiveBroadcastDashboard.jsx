@@ -408,14 +408,14 @@ const LiveBroadcastDashboard = ({ user }) => {
             </div>
 
             {/* Center Stage: Balanced Results Podium + Optional Field Standings */}
-            <main className="relative z-10 flex-1 min-h-0 px-3 sm:px-6 lg:px-10 py-3 sm:py-4 flex items-center justify-center">
+            <main className="relative z-10 flex-1 w-full px-3 sm:px-6 lg:px-10 py-3 sm:py-5 flex flex-col justify-center">
               <div
-                className={`w-full max-w-[1440px] grid grid-cols-1 gap-4 lg:gap-6 items-center ${
-                  hasFieldStandings ? "lg:grid-cols-12" : "lg:grid-cols-1"
+                className={`w-full max-w-[1440px] mx-auto grid grid-cols-1 gap-5 lg:gap-7 ${
+                  hasFieldStandings ? "lg:grid-cols-12 lg:items-end" : "lg:grid-cols-1 items-center"
                 }`}
               >
                 <section
-                  className={`w-full flex flex-col justify-center ${
+                  className={`w-full min-w-0 flex flex-col justify-end ${
                     hasFieldStandings ? "lg:col-span-8 xl:col-span-9" : "lg:col-span-1"
                   }`}
                 >
@@ -427,7 +427,7 @@ const LiveBroadcastDashboard = ({ user }) => {
                 </section>
 
                 {hasFieldStandings && (
-                  <div className="lg:col-span-4 xl:col-span-3 w-full max-h-[380px] lg:max-h-[430px] flex flex-col">
+                  <div className="lg:col-span-4 xl:col-span-3 w-full min-w-0 max-h-[360px] lg:h-[372px] lg:max-h-[372px] flex flex-col">
                     <BroadcastTicker contenders={contenders} maxVotes={maxVotes} />
                   </div>
                 )}
