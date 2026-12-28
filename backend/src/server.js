@@ -9,7 +9,7 @@ import express from "express";
 import morgan from "morgan";
 import { prisma, isDatabaseConfigured, diagnoseDatabaseUri } from "./prisma.js";
 import { checkBallotConfirmationStatus, submitFullBallot, getActivePositions } from "./ballotService.js";
-import { buildPodiumResults } from "./podiumService.js";
+import { buildPodiumResults, buildConfidentialPodiumResults } from "./podiumService.js";
 import { asyncHandler, generateVoterCode, normalizeStatus, toElectionSummary } from "./utils.js";
 import {
   closeExpiredElections,
@@ -395,12 +395,18 @@ const logAudit = async (event, details, meta = null) => {
   return true;
 };
 
+const BROADCAST_VISIBILITY_MODES = new Set(["live_results", "confidential"]);
+const normalizeBroadcastVisibilityMode = (value) =>
+  String(value || "").trim() === "confidential" ? "confidential" : "live_results";
+
 const serializeSettingsResponse = async (settings) => {
   const activeDeviceCount = await countActiveAuthorizedDevices(prisma);
   const { ipRestriction: _ignoredIpFlag, allowedIps: _ignoredAllowedIps, deviceRestriction: _ignoredDeviceFlag, ...cleanSettings } = settings || {};
   const deviceRestrictionEnabled = Boolean(cleanSettings.deviceRestrictionEnabled);
+  const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(cleanSettings.broadcastVisibilityMode);
   return {
     ...cleanSettings,
+    broadcastVisibilityMode,
     deviceRestrictionEnabled,
     deviceAccessEnforced: deviceRestrictionEnabled,
     activeDeviceCount,
@@ -720,6 +726,16 @@ const sanitizeSettingsInput = (body = {}) => {
   if (typeof body.voteConfirmation === "boolean") allowed.voteConfirmation = body.voteConfirmation;
   if (typeof body.deviceRestrictionEnabled === "boolean") {
     allowed.deviceRestrictionEnabled = body.deviceRestrictionEnabled;
+  }
+  if (body.broadcastVisibilityMode !== undefined) {
+    const mode = typeof body.broadcastVisibilityMode === "string" ? body.broadcastVisibilityMode.trim() : "";
+    if (!BROADCAST_VISIBILITY_MODES.has(mode)) {
+      return {
+        ok: false,
+        message: "broadcastVisibilityMode must be either 'live_results' or 'confidential'.",
+      };
+    }
+    allowed.broadcastVisibilityMode = mode;
   }
   if (body.ballotSessionMinutes !== undefined) {
     const mins = Number(body.ballotSessionMinutes);
@@ -3119,7 +3135,47 @@ app.delete("/api/voters/:id", requirePermission("voters:delete"), asyncHandler(a
 }));
 
 app.get("/api/results", requirePermission("results:view", "results:export"), asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
   await enforceElectionClosures();
+  const settings = await getSystemSettings();
+  const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
+  const isConfidential = broadcastVisibilityMode === "confidential";
+
+  if (isConfidential) {
+    const [rawElections, allVoters] = await Promise.all([
+      prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
+      prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
+    ]);
+    const totalRegisteredVoters = allVoters.length;
+    const verifiedVoters = allVoters.filter((v) => v.status === "Verified");
+    const totalVoters = verifiedVoters.length;
+    const votersVoted = verifiedVoters.filter((v) => Boolean(v.hasVoted)).length;
+    const denominator = totalVoters || totalRegisteredVoters;
+    const turnoutPct = denominator ? Number(((votersVoted / denominator) * 100).toFixed(1)) : 0;
+
+    return res.json(
+      rawElections.map((election) => ({
+        id: election.id,
+        title: election.title,
+        description: election.description,
+        status: election.status,
+        startTime: election.startTime || null,
+        endTime: election.endTime || null,
+        endedAt: election.endedAt || null,
+        createdAt: election.createdAt || null,
+        broadcastVisibilityMode: "confidential",
+        totalRegisteredVoters,
+        totalVoters,
+        votersVoted,
+        electionBallotsCast: votersVoted,
+        positionVotesCast: 0,
+        votesCast: votersVoted,
+        turnoutPct,
+        candidates: [],
+      }))
+    );
+  }
+
   const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
 
   const [rawElections, allVoters, voteGroups, allVoteVoterRows, voterElectionRows] = await Promise.all([
@@ -3182,6 +3238,7 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
 
     return {
       ...election,
+      broadcastVisibilityMode: "live_results",
       totalRegisteredVoters,
       totalVoters,
       votersVoted,
@@ -3198,8 +3255,15 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
 }));
 
 app.get("/api/results/verify", requirePermission("results:view", "results:export"), asyncHandler(async (_req, res) => {
-  await enforceElectionClosures();
   res.setHeader("Cache-Control", "no-store, private");
+  await enforceElectionClosures();
+  const settings = await getSystemSettings();
+  if (normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode) === "confidential") {
+    return res.status(403).json({
+      code: "CONFIDENTIAL_MODE_ACTIVE",
+      message: "Verification tally receipts are hidden while Confidential Voting Mode is active.",
+    });
+  }
   const [rawElections, voteGroups] = await Promise.all([
     prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.vote.groupBy({
@@ -3261,11 +3325,211 @@ app.get("/api/positions/active", requireAuthorizedDevice, requireVoterSession, a
 }));
 
 app.get("/api/results/podium", requirePermission("results:view", "results:broadcast", "dashboard:view"), asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
   await enforceElectionClosures();
+  const settings = await getSystemSettings();
+  const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
   const positionId = typeof req.query.positionId === "string" ? req.query.positionId : null;
+  if (broadcastVisibilityMode === "confidential") {
+    const redacted = await buildConfidentialPodiumResults(prisma, { positionId });
+    return res.json(redacted);
+  }
   const podium = await buildPodiumResults(prisma, { positionId });
-  res.json(podium);
+  res.json(
+    podium.map((row) => ({
+      ...row,
+      broadcastVisibilityMode: "live_results",
+    }))
+  );
 }));
+
+app.get(
+  "/api/broadcast/mode",
+  requirePermission("results:view", "results:broadcast", "dashboard:view", "settings:view"),
+  asyncHandler(async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, private");
+    const settings = await getSystemSettings();
+    const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
+    res.json({
+      broadcastVisibilityMode,
+      isConfidential: broadcastVisibilityMode === "confidential",
+      serverTime: new Date().toISOString(),
+    });
+  })
+);
+
+app.put(
+  "/api/broadcast/mode",
+  asyncHandler(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, private");
+    const { admin, csrfFailed } = await resolveAdminSession(req);
+    if (csrfFailed) {
+      return res.status(403).json({
+        message: "Request origin could not be verified. Please refresh and try again.",
+        code: "CSRF_REJECTED",
+      });
+    }
+    if (!admin) {
+      return res.status(401).json({
+        message: "Your administrator session has expired. Please sign in again.",
+        code: "AUTH_REQUIRED",
+      });
+    }
+    if (!admin.isSuperAdmin || admin.roleType !== ROLES.SUPER_ADMIN) {
+      await logAudit(
+        "Security: Unauthorized broadcast mode change attempt",
+        `Blocked non-Super Admin "${admin.username}" (${admin.roleType}) from changing Broadcast Visibility Mode`,
+        {
+          ipAddress: getAuditClientIp(req),
+          endpoint: "PUT /api/broadcast/mode",
+          method: "PUT",
+          reason: "super_admin_required",
+          mandatory: true,
+        }
+      );
+      return res.status(403).json({
+        message: "Access denied. Only the Super Admin can change the Broadcast Visibility Mode.",
+        code: "SUPER_ADMIN_REQUIRED",
+      });
+    }
+
+    const rawMode =
+      typeof req.body?.broadcastVisibilityMode === "string"
+        ? req.body.broadcastVisibilityMode.trim()
+        : typeof req.body?.mode === "string"
+          ? req.body.mode.trim()
+          : "";
+    if (!BROADCAST_VISIBILITY_MODES.has(rawMode)) {
+      return res.status(400).json({
+        message: "Mode must be either 'live_results' or 'confidential'.",
+      });
+    }
+
+    const previousSettings = await getSystemSettings();
+    const prevMode = normalizeBroadcastVisibilityMode(previousSettings?.broadcastVisibilityMode);
+    await prisma.setting.upsert({
+      where: { singleton: "system" },
+      update: { broadcastVisibilityMode: rawMode },
+      create: { broadcastVisibilityMode: rawMode },
+    });
+    await Promise.all([invalidateSettingsCache(), cacheDelByPrefix("results:")]);
+
+    if (prevMode !== rawMode) {
+      await logAudit(
+        rawMode === "confidential"
+          ? "Security: Confidential voting broadcast enabled"
+          : "Security: Live election results broadcast enabled",
+        `Super Admin ${admin.username} switched broadcast visibility mode from "${prevMode}" to "${rawMode}"`,
+        {
+          ipAddress: getAuditClientIp(req),
+          endpoint: "PUT /api/broadcast/mode",
+          method: "PUT",
+          reason: rawMode === "confidential" ? "broadcast_confidential_enabled" : "broadcast_live_results_enabled",
+          mandatory: true,
+        }
+      );
+    }
+
+    res.json({
+      broadcastVisibilityMode: rawMode,
+      isConfidential: rawMode === "confidential",
+      serverTime: new Date().toISOString(),
+    });
+  })
+);
+
+app.get(
+  "/api/broadcast/participation",
+  requirePermission("results:view", "results:broadcast", "dashboard:view"),
+  asyncHandler(async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, private");
+    const now = new Date();
+    await enforceElectionClosures(now);
+
+    // Strictly query verified voters' participation status and timestamp ONLY.
+    // Never touch vote selections, candidates, positions, emails, phones, or secret codes.
+    const [settings, verifiedVoters, elections] = await Promise.all([
+      getSystemSettings(),
+      prisma.voter.findMany({
+        where: { status: "Verified" },
+        select: { id: true, name: true, hasVoted: true, votedAt: true },
+      }),
+      prisma.election.findMany({
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          startTime: true,
+          endTime: true,
+          endedAt: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+
+    const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
+
+    const voters = verifiedVoters
+      .map((voter) => {
+        const hasVoted = Boolean(voter.hasVoted);
+        return {
+          id: voter.id,
+          name: voter.name,
+          hasVoted,
+          statusLabel: hasVoted ? "Voted" : "Not Yet Voted",
+          votedAt: hasVoted && voter.votedAt ? new Date(voter.votedAt).toISOString() : null,
+        };
+      })
+      .sort((a, b) => {
+        if (a.hasVoted !== b.hasVoted) return a.hasVoted ? -1 : 1;
+        if (a.hasVoted && b.hasVoted) {
+          const ta = a.votedAt ? new Date(a.votedAt).getTime() : 0;
+          const tb = b.votedAt ? new Date(b.votedAt).getTime() : 0;
+          if (tb !== ta) return tb - ta;
+        }
+        return String(a.name || "").localeCompare(String(b.name || ""));
+      });
+
+    const eligibleVoters = voters.length;
+    const ballotsCast = voters.filter((v) => v.hasVoted).length;
+    const remainingBallots = Math.max(eligibleVoters - ballotsCast, 0);
+    const turnoutPct = eligibleVoters > 0 ? Number(((ballotsCast / eligibleVoters) * 100).toFixed(1)) : 0;
+
+    // Pick primary election schedule for the broadcast countdown / ELECTION ENDED state
+    const activeWithEnd = elections
+      .filter((e) => e.status === "active" && e.endTime)
+      .sort((a, b) => new Date(a.endTime).getTime() - new Date(b.endTime).getTime());
+    const primaryElection =
+      activeWithEnd[0] ||
+      elections.find((e) => e.status === "active") ||
+      elections.find((e) => e.status === "paused") ||
+      elections.find((e) => e.status === "ended") ||
+      elections[0] ||
+      null;
+
+    res.json({
+      broadcastVisibilityMode,
+      isConfidential: broadcastVisibilityMode === "confidential",
+      serverTime: now.toISOString(),
+      eligibleVoters,
+      ballotsCast,
+      remainingBallots,
+      turnoutPct,
+      election: primaryElection
+        ? {
+            id: primaryElection.id,
+            title: primaryElection.title,
+            status: primaryElection.status,
+            startTime: primaryElection.startTime ? new Date(primaryElection.startTime).toISOString() : null,
+            endTime: primaryElection.endTime ? new Date(primaryElection.endTime).toISOString() : null,
+            endedAt: primaryElection.endedAt ? new Date(primaryElection.endedAt).toISOString() : null,
+          }
+        : null,
+      voters,
+    });
+  })
+);
 
 app.post("/api/ballots/confirm", requireAuthorizedDevice, asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
@@ -3597,11 +3861,14 @@ app.get("/api/settings", requirePermission("settings:view", "settings:manage"), 
 
 app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
+  const isSuperAdminActor = Boolean(
+    req.adminUser.isSuperAdmin && req.adminUser.roleType === ROLES.SUPER_ADMIN
+  );
   const touchingDeviceRestriction = Object.prototype.hasOwnProperty.call(
     req.body || {},
     "deviceRestrictionEnabled"
   );
-  if (touchingDeviceRestriction && (!req.adminUser.isSuperAdmin || req.adminUser.roleType !== ROLES.SUPER_ADMIN)) {
+  if (touchingDeviceRestriction && !isSuperAdminActor) {
     await logAudit(
       "Security: Unauthorized device management attempt",
       `Blocked non-Super Admin "${req.adminUser.username}" (${req.adminUser.roleType}) from toggling Registered Device Restriction`,
@@ -3618,6 +3885,28 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
     });
   }
 
+  const touchingBroadcastMode = Object.prototype.hasOwnProperty.call(
+    req.body || {},
+    "broadcastVisibilityMode"
+  );
+  if (touchingBroadcastMode && !isSuperAdminActor) {
+    await logAudit(
+      "Security: Unauthorized broadcast mode change attempt",
+      `Blocked non-Super Admin "${req.adminUser.username}" (${req.adminUser.roleType}) from changing Broadcast Visibility Mode`,
+      {
+        ipAddress: getAuditClientIp(req),
+        endpoint: "PUT /api/settings",
+        method: "PUT",
+        reason: "super_admin_required",
+        mandatory: true,
+      }
+    );
+    return res.status(403).json({
+      message: "Access denied. Only the Super Admin can change the Broadcast Visibility Mode.",
+      code: "SUPER_ADMIN_REQUIRED",
+    });
+  }
+
   const sanitized = sanitizeSettingsInput(req.body);
   if (!sanitized.ok) {
     return res.status(400).json({ message: sanitized.message || "Invalid settings payload." });
@@ -3630,6 +3919,13 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
     create: safeUpdate,
   });
   await invalidateSettingsCache();
+  const prevBroadcastMode = normalizeBroadcastVisibilityMode(previousSettings?.broadcastVisibilityMode);
+  const nextBroadcastMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
+  const broadcastModeChanged =
+    safeUpdate.broadcastVisibilityMode !== undefined && prevBroadcastMode !== nextBroadcastMode;
+  if (broadcastModeChanged) {
+    await cacheDelByPrefix("results:");
+  }
   const payload = await serializeSettingsResponse(settings);
 
   const prevEnabled = Boolean(previousSettings?.deviceRestrictionEnabled);
@@ -3651,6 +3947,24 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
       }
     );
   }
+  if (broadcastModeChanged) {
+    await logAudit(
+      nextBroadcastMode === "confidential"
+        ? "Security: Confidential voting broadcast enabled"
+        : "Security: Live election results broadcast enabled",
+      `Super Admin ${req.adminUser.username} switched broadcast visibility mode from "${prevBroadcastMode}" to "${nextBroadcastMode}"`,
+      {
+        ipAddress: getAuditClientIp(req),
+        endpoint: "PUT /api/settings",
+        method: "PUT",
+        reason:
+          nextBroadcastMode === "confidential"
+            ? "broadcast_confidential_enabled"
+            : "broadcast_live_results_enabled",
+        mandatory: true,
+      }
+    );
+  }
   if (auditToggled) {
     await logAudit(
       nextAuditLogging ? "Security: Audit logging enabled" : "Security: Audit logging disabled",
@@ -3664,7 +3978,7 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
       }
     );
   }
-  if (!deviceToggled && !auditToggled) {
+  if (!deviceToggled && !auditToggled && !broadcastModeChanged) {
     await logAudit("Updated settings", `System preferences changed by ${req.adminUser.username}`);
   }
   res.json(payload);

@@ -174,3 +174,79 @@ export const buildPodiumResults = async (prisma, { positionId = null } = {}) => 
 
   return results;
 };
+
+/**
+ * Returns redacted broadcast metadata and aggregate turnout only.
+ * Never queries candidate vote tallies or voter-to-candidate vote records.
+ */
+export const buildConfidentialPodiumResults = async (prisma, { positionId = null } = {}) => {
+  const serverTime = new Date().toISOString();
+  const [elections, positionDocs, allVoters] = await Promise.all([
+    prisma.election.findMany({
+      where: positionId ? { id: positionId } : undefined,
+      orderBy: { createdAt: "asc" },
+    }),
+    prisma.position.findMany({
+      where: positionId ? { electionId: positionId } : undefined,
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+    }),
+    prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
+  ]);
+
+  const totalRegisteredVoters = allVoters.length;
+  const verifiedVoters = allVoters.filter((v) => v.status === "Verified");
+  const totalVoters = verifiedVoters.length;
+  const votersVoted = verifiedVoters.filter((v) => Boolean(v.hasVoted)).length;
+  const denominator = totalVoters || totalRegisteredVoters;
+  const turnoutPct = denominator ? Number(((votersVoted / denominator) * 100).toFixed(1)) : 0;
+
+  const posMetaByElection = new Map();
+  for (const doc of positionDocs) {
+    if (!posMetaByElection.has(doc.electionId)) posMetaByElection.set(doc.electionId, []);
+    posMetaByElection.get(doc.electionId).push(doc);
+  }
+
+  const results = [];
+  for (const election of elections) {
+    const metaList = posMetaByElection.get(election.id) || [];
+    const entries =
+      metaList.length > 0
+        ? metaList
+        : [{ id: null, title: election.title, description: election.description, maxCandidates: null }];
+
+    for (const meta of entries) {
+      results.push({
+        positionId: `${election.id}:${meta.title}`,
+        positionRecordId: meta.id || null,
+        electionId: election.id,
+        electionTitle: election.title,
+        title: meta.title,
+        description: meta.description || election.description,
+        maxCandidates: meta.maxCandidates ?? null,
+        candidateCount: 0,
+        status: election.status,
+        electionStartTime: election.startTime ? new Date(election.startTime).toISOString() : null,
+        electionEndTime: election.endTime ? new Date(election.endTime).toISOString() : null,
+        electionEndedAt: election.endedAt ? new Date(election.endedAt).toISOString() : null,
+        serverTime,
+        broadcastVisibilityMode: "confidential",
+        totalRegisteredVoters,
+        totalVoters,
+        votersVoted,
+        electionBallotsCast: votersVoted,
+        positionVotersVoted: 0,
+        positionVotesCast: 0,
+        votesCast: votersVoted,
+        turnoutPct,
+        winner: null,
+        tiedLeaders: [],
+        runnersUp: [],
+        podium: [],
+        rankings: [],
+      });
+    }
+  }
+
+  return results;
+};
+

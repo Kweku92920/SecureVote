@@ -226,7 +226,7 @@ const AppRoutes = () => {
         {/* Full-screen Broadcast Live Results (no sidebar/header clutter) */}
         <Route
           path="/admin/results/live"
-          element={requireAdminBare(<LiveBroadcastDashboard />, ["results:broadcast", "results:view"])}
+          element={requireAdminBare(<LiveBroadcastDashboard user={user} />, ["results:broadcast", "results:view"])}
         />
         {/* Admin console routes with granular dynamic permissions */}
         <Route

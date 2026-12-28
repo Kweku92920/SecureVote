@@ -105,37 +105,60 @@ const rankAndCompute = (race, prevRanks = new Map(), prevVotes = new Map()) => {
   };
 };
 
-const filterOpenRaces = (apiRaces, prevRanksByRace, prevCandidateVotesByRace) => {
+const selectBroadcastRaces = (
+  apiRaces,
+  prevRanksByRace,
+  prevCandidateVotesByRace,
+  stickyEndedRaceIds = new Set()
+) => {
   if (!Array.isArray(apiRaces)) return [];
-  return apiRaces
-    .filter((r) => String(r.status || "").toLowerCase() === "active")
-    .map((r) => {
-      // Keep stable per-candidate studio color assignment independent of rank swaps
-      const stableList = [...(r.rankings || [])]
-        .sort((a, b) => String(a.id).localeCompare(String(b.id)))
-        .map((c, idx) => ({
-          ...c,
-          colorIndex: idx % STUDIO_COLORS.length,
-        }));
 
-      return rankAndCompute(
-        {
-          positionId: r.positionId,
-          electionId: r.electionId,
-          electionTitle: r.electionTitle || r.title,
-          title: r.title,
-          status: r.status,
-          totalRegisteredVoters: r.totalRegisteredVoters,
-          totalVoters: r.totalVoters || 0,
-          votersVoted: r.votersVoted,
-          electionBallotsCast: r.electionBallotsCast,
-          votesCast: r.votesCast,
-          rankings: stableList,
-        },
-        prevRanksByRace.get(r.positionId) || new Map(),
-        prevCandidateVotesByRace.get(r.positionId) || new Map()
-      );
-    });
+  const activeList = apiRaces.filter((r) => String(r.status || "").toLowerCase() === "active");
+  const endedList = apiRaces.filter((r) => String(r.status || "").toLowerCase() === "ended");
+
+  let selectedRaw;
+  if (activeList.length > 0) {
+    // Keep any race that ended while the broadcast screen was open so it transitions to ELECTION ENDED cleanly.
+    const stickyEnded = endedList.filter((r) => stickyEndedRaceIds.has(r.positionId));
+    selectedRaw = [...activeList, ...stickyEnded];
+  } else if (endedList.length > 0) {
+    // No active races right now: show ended races prominently with final standings & ELECTION ENDED state.
+    selectedRaw = endedList;
+  } else {
+    selectedRaw = [];
+  }
+
+  return selectedRaw.map((r) => {
+    // Keep stable per-candidate studio color assignment independent of rank swaps
+    const stableList = [...(r.rankings || [])]
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      .map((c, idx) => ({
+        ...c,
+        colorIndex: idx % STUDIO_COLORS.length,
+      }));
+
+    return rankAndCompute(
+      {
+        positionId: r.positionId,
+        electionId: r.electionId,
+        electionTitle: r.electionTitle || r.title,
+        title: r.title,
+        status: String(r.status || "").toLowerCase(),
+        electionStartTime: r.electionStartTime || null,
+        electionEndTime: r.electionEndTime || null,
+        electionEndedAt: r.electionEndedAt || null,
+        serverTime: r.serverTime || null,
+        totalRegisteredVoters: r.totalRegisteredVoters,
+        totalVoters: r.totalVoters || 0,
+        votersVoted: r.votersVoted,
+        electionBallotsCast: r.electionBallotsCast,
+        votesCast: r.votesCast,
+        rankings: stableList,
+      },
+      prevRanksByRace.get(r.positionId) || new Map(),
+      prevCandidateVotesByRace.get(r.positionId) || new Map()
+    );
+  });
 };
 
 /**
@@ -146,6 +169,9 @@ const filterOpenRaces = (apiRaces, prevRanksByRace, prevCandidateVotesByRace) =>
 export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {}) => {
   const [races, setRaces] = useState([]);
   const [activeRaceId, setActiveRaceId] = useState("");
+  const [broadcastVisibilityMode, setBroadcastVisibilityMode] = useState("live_results");
+  const [participation, setParticipation] = useState(null);
+  const [switchingMode, setSwitchingMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
   const [connectionState, setConnectionState] = useState("live"); // "live" | "reconnecting" | "paused"
@@ -160,6 +186,7 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
   const prevVotesByRaceRef = useRef(new Map());
   const prevCandidateVotesByRaceRef = useRef(new Map());
   const prevLeaderByRaceRef = useRef(new Map());
+  const seenActiveIdsRef = useRef(new Set());
   const initializedRef = useRef(false);
   const voteEventsRef = useRef([]);
   const alertTimerRef = useRef(null);
@@ -210,24 +237,38 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
 
   const ingestSnapshot = useCallback(
     (rawList) => {
-      const openRaces = filterOpenRaces(
+      if (Array.isArray(rawList)) {
+        for (const r of rawList) {
+          if (String(r.status || "").toLowerCase() === "active" && r.positionId) {
+            seenActiveIdsRef.current.add(r.positionId);
+          }
+        }
+      }
+
+      const broadcastRaces = selectBroadcastRaces(
         rawList,
         prevRanksByRaceRef.current,
-        prevCandidateVotesByRaceRef.current
+        prevCandidateVotesByRaceRef.current,
+        seenActiveIdsRef.current
       );
 
       if (!initializedRef.current) {
         initializedRef.current = true;
+        const activeCount = broadcastRaces.filter((r) => r.status === "active").length;
+        const endedCount = broadcastRaces.filter((r) => r.status === "ended").length;
         appendLog(
           "system",
-          openRaces.length > 0
-            ? `Desk live · tracking ${openRaces.length} open ${openRaces.length === 1 ? "race" : "races"}`
-            : "Desk live · no open elections currently active"
+          activeCount > 0
+            ? `Desk live · tracking ${activeCount} open ${activeCount === 1 ? "race" : "races"}`
+            : endedCount > 0
+              ? `Election ended · showing final standings for ${endedCount} ${endedCount === 1 ? "race" : "races"}`
+              : "Desk live · no open elections currently active"
         );
       }
 
       let totalNewVotes = 0;
-      for (const race of openRaces) {
+      for (const race of broadcastRaces) {
+        const isEndedRace = race.status === "ended";
         const prevTotal = prevVotesByRaceRef.current.get(race.positionId);
         const prevLeaderId = prevLeaderByRaceRef.current.get(race.positionId);
         const newLeader = race.rankings[0];
@@ -243,7 +284,7 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
             race.title
           );
 
-          if (race.positionId === activeRaceIdRef.current && added >= 100) {
+          if (!isEndedRace && race.positionId === activeRaceIdRef.current && added >= 100) {
             pushAlert(
               {
                 type: "MILESTONE",
@@ -262,7 +303,7 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
           prevLeaderId !== newLeader.id
         ) {
           appendLog("lead", `${newLeader.name} moves into first place`, race.title);
-          if (race.positionId === activeRaceIdRef.current) {
+          if (!isEndedRace && race.positionId === activeRaceIdRef.current) {
             pushAlert(
               {
                 type: "LEAD_CHANGE",
@@ -273,6 +314,7 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
             );
           }
         } else if (
+          !isEndedRace &&
           prevTotal !== undefined &&
           race.votesCast > prevTotal &&
           runnerUp &&
@@ -319,9 +361,9 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
       }
 
       recordVoteDelta(totalNewVotes);
-      setRaces(openRaces);
+      setRaces(broadcastRaces);
       setActiveRaceId((cur) =>
-        openRaces.some((r) => r.positionId === cur) ? cur : openRaces[0]?.positionId || ""
+        broadcastRaces.some((r) => r.positionId === cur) ? cur : broadcastRaces[0]?.positionId || ""
       );
       setLastUpdated(new Date());
       setConnectionState("live");
@@ -330,15 +372,79 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
     [appendLog, pushAlert, recordVoteDelta]
   );
 
+  const resetCandidateTracking = useCallback(() => {
+    prevRanksByRaceRef.current = new Map();
+    prevVotesByRaceRef.current = new Map();
+    prevCandidateVotesByRaceRef.current = new Map();
+    prevLeaderByRaceRef.current = new Map();
+    voteEventsRef.current = [];
+    setVelocity(0);
+    setAlert(null);
+  }, []);
+
+  const fetchAndApply = useCallback(async () => {
+    const modeInfo = await api.get("/broadcast/mode");
+    const mode = modeInfo?.broadcastVisibilityMode === "confidential" ? "confidential" : "live_results";
+    setBroadcastVisibilityMode(mode);
+
+    if (mode === "confidential") {
+      const partData = await api.get("/broadcast/participation");
+      resetCandidateTracking();
+      setRaces([]);
+      setParticipation(partData);
+      setLastUpdated(new Date());
+      setConnectionState("live");
+      setLoading(false);
+      return;
+    }
+
+    const result = await api.get("/results/podium");
+    if (Array.isArray(result) && result.some((r) => r.broadcastVisibilityMode === "confidential")) {
+      const partData = await api.get("/broadcast/participation");
+      setBroadcastVisibilityMode("confidential");
+      resetCandidateTracking();
+      setRaces([]);
+      setParticipation(partData);
+      setLastUpdated(new Date());
+      setConnectionState("live");
+      setLoading(false);
+      return;
+    }
+
+    setParticipation(null);
+    ingestSnapshot(result);
+  }, [ingestSnapshot, resetCandidateTracking]);
+
   const pullNow = useCallback(async () => {
     try {
-      const result = await api.get("/results/podium");
-      ingestSnapshot(result);
+      await fetchAndApply();
     } catch {
       setConnectionState("reconnecting");
       setLoading(false);
     }
-  }, [ingestSnapshot]);
+  }, [fetchAndApply]);
+
+  const switchBroadcastMode = useCallback(
+    async (nextMode) => {
+      if (nextMode !== "live_results" && nextMode !== "confidential") {
+        throw new Error("Invalid broadcast visibility mode.");
+      }
+      setSwitchingMode(true);
+      try {
+        await api.put("/broadcast/mode", { broadcastVisibilityMode: nextMode });
+        if (nextMode === "confidential") {
+          resetCandidateTracking();
+          setRaces([]);
+        }
+        setBroadcastVisibilityMode(nextMode);
+        await fetchAndApply();
+        return nextMode;
+      } finally {
+        setSwitchingMode(false);
+      }
+    },
+    [fetchAndApply, resetCandidateTracking]
+  );
 
   // Optional WebSocket transport for drop-in WS backend support
   useEffect(() => {
@@ -351,7 +457,15 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
         try {
           const payload = JSON.parse(event.data);
           if (Array.isArray(payload)) {
-            ingestSnapshot(payload);
+            if (payload.some((r) => r.broadcastVisibilityMode === "confidential")) {
+              setBroadcastVisibilityMode("confidential");
+              resetCandidateTracking();
+              setRaces([]);
+              api.get("/broadcast/participation").then(setParticipation).catch(() => {});
+            } else {
+              setBroadcastVisibilityMode("live_results");
+              ingestSnapshot(payload);
+            }
           }
         } catch {
           // Ignore malformed message
@@ -365,9 +479,9 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
     return () => {
       if (socket && socket.readyState < 2) socket.close();
     };
-  }, [wsUrl, isPaused, ingestSnapshot]);
+  }, [wsUrl, isPaused, ingestSnapshot, resetCandidateTracking]);
 
-  // Live API HTTP polling strictly for open elections
+  // Live API HTTP polling respecting broadcast visibility mode
   useEffect(() => {
     if (wsUrl) return undefined;
     if (isPaused) {
@@ -378,8 +492,7 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
     let cancelled = false;
     const run = async () => {
       try {
-        const result = await api.get("/results/podium");
-        if (!cancelled) ingestSnapshot(result);
+        await fetchAndApply();
       } catch {
         if (!cancelled) {
           setConnectionState("reconnecting");
@@ -405,7 +518,7 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
       clearInterval(id);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [wsUrl, isPaused, pollIntervalMs, ingestSnapshot]);
+  }, [wsUrl, isPaused, pollIntervalMs, fetchAndApply]);
 
   const activeRace = useMemo(
     () => races.find((r) => r.positionId === activeRaceId) || races[0] || null,
@@ -417,6 +530,11 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
     activeRace,
     activeRaceId,
     setActiveRaceId,
+    broadcastVisibilityMode,
+    isConfidential: broadcastVisibilityMode === "confidential",
+    participation,
+    switchingMode,
+    switchBroadcastMode,
     loading,
     isPaused,
     togglePause: () => setIsPaused((p) => !p),

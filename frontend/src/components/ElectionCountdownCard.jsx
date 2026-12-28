@@ -1,40 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React from "react";
 import { Clock, CalendarOff, PauseCircle } from "lucide-react";
-
-const pad = (n) => String(Math.max(0, Math.floor(n))).padStart(2, "0");
-
-const formatRemainingParts = (remainingMs) => {
-  const totalSeconds = Math.max(0, Math.floor(remainingMs / 1000));
-  const days = Math.floor(totalSeconds / 86400);
-  const hours = Math.floor((totalSeconds % 86400) / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-
-  if (days > 0) {
-    return `${days}d ${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`;
-  }
-  if (hours > 0) {
-    return `${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`;
-  }
-  if (minutes > 0) {
-    return `${pad(minutes)}m ${pad(seconds)}s`;
-  }
-  return `${pad(seconds)}s`;
-};
-
-const formatClosingLabel = (endMs) => {
-  if (!endMs) return null;
-  try {
-    return new Date(endMs).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return null;
-  }
-};
+import { formatRemainingParts, useElectionCountdown } from "../hooks/useElectionCountdown";
 
 /**
  * Displays a timezone-safe, clock-skew-compensated countdown until voting closes.
@@ -48,63 +14,20 @@ const ElectionCountdownCard = ({
   electionTitle = null,
   onExpired,
 }) => {
-  const endMs = useMemo(() => {
-    if (!endTime) return null;
-    const ms = new Date(endTime).getTime();
-    return Number.isNaN(ms) ? null : ms;
-  }, [endTime]);
-
-  const clockOffsetRef = useRef(0);
-  const expiredNotifiedForRef = useRef(null);
-
-  useEffect(() => {
-    if (!serverTime) {
-      clockOffsetRef.current = 0;
-      return;
-    }
-    const serverMs = new Date(serverTime).getTime();
-    if (!Number.isNaN(serverMs)) {
-      clockOffsetRef.current = serverMs - Date.now();
-    }
-  }, [serverTime]);
-
-  const [remainingMs, setRemainingMs] = useState(null);
-
-  useEffect(() => {
-    const computeRemaining = () => {
-      if (endMs === null) return null;
-      return Math.max(0, endMs - (Date.now() + clockOffsetRef.current));
-    };
-
-    const nextRemaining = computeRemaining();
-    setRemainingMs(nextRemaining);
-
-    // If extended to a new future endTime, allow a future expiration callback again.
-    if (endMs !== null && nextRemaining > 0 && expiredNotifiedForRef.current === endMs) {
-      expiredNotifiedForRef.current = null;
-    }
-
-    if (endMs === null || status === "ended" || status === "draft") {
-      return undefined;
-    }
-
-    const id = window.setInterval(() => {
-      const updated = Math.max(0, endMs - (Date.now() + clockOffsetRef.current));
-      setRemainingMs(updated);
-      if (updated === 0 && expiredNotifiedForRef.current !== endMs) {
-        expiredNotifiedForRef.current = endMs;
-        onExpired?.();
-      }
-    }, 1000);
-
-    return () => window.clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endMs, status, serverTime]);
-
-  const isEnded = status === "ended" || (endMs !== null && remainingMs === 0 && status !== "draft");
-  const isPaused = status === "paused" && !isEnded;
-  const isDraft = status === "draft";
-  const isUrgent = !isEnded && !isDraft && !isPaused && remainingMs !== null && remainingMs > 0 && remainingMs <= 10 * 60 * 1000;
+  const {
+    endMs,
+    remainingMs,
+    closingLabel,
+    isEnded,
+    isPaused,
+    isDraft,
+    isUrgent,
+  } = useElectionCountdown({
+    endTime,
+    status,
+    serverTime,
+    onExpired,
+  });
 
   let tone = {
     iconBg: "bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300",
@@ -143,7 +66,6 @@ const ElectionCountdownCard = ({
     };
   }
 
-  const closingLabel = formatClosingLabel(endMs);
   const { Icon } = tone;
 
   let displayValue;

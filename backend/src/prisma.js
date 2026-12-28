@@ -444,6 +444,7 @@ const DEFAULT_SETTINGS = {
   voteConfirmation: true,
   ballotSessionMinutes: 15,
   deviceRestrictionEnabled: false,
+  broadcastVisibilityMode: "live_results",
   smsSenderId: "SecureVote",
   arkeselPhoneBook: "SecureVote Voters",
 };
