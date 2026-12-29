@@ -3,15 +3,30 @@ import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   AlertCircle,
+  ArrowUpRight,
+  Check,
   Eye,
   EyeOff,
-  Globe,
+  Loader2,
 } from "lucide-react";
-import { languages, useLanguage } from "../context/LanguageContext";
+import { useLanguage } from "../context/LanguageContext";
 import { api, setAuthToken } from "../lib/api";
 import { getRoleHomePath } from "../lib/permissions";
-import { Button, FieldError, Input, Label, Select } from "../components/ui";
-import BrandLogo from "../components/BrandLogo";
+import { FieldError } from "../components/ui";
+import AuthCardShell from "../components/AuthCardShell";
+
+const fieldClasses = (invalid = false) =>
+  `w-full h-[50px] px-4 rounded-[12px] text-[14.5px] bg-white dark:bg-[#0b1122] text-[#0f172a] dark:text-[#f3f5ff] placeholder:text-[#94a3b8] dark:placeholder:text-slate-500 border transition-all duration-150 focus:outline-none disabled:opacity-60 disabled:bg-slate-50 dark:disabled:bg-slate-900/60 ${
+    invalid
+      ? "border-rose-400 focus:border-rose-500 focus:ring-4 focus:ring-rose-500/12"
+      : "border-[#e2e8f0] dark:border-slate-700/80 hover:border-[#cbd5e1] dark:hover:border-slate-600 focus:border-[#2563eb] dark:focus:border-[#3b82f6] focus:ring-4 focus:ring-blue-500/12 dark:focus:ring-blue-500/20"
+  }`;
+
+const primaryBtnClass =
+  "w-full h-[50px] rounded-[12px] bg-[#2563eb] hover:bg-[#1d4ed8] dark:bg-[#2563eb] dark:hover:bg-[#3b82f6] text-white font-semibold text-[15px] tracking-[-0.005em] shadow-[0_10px_22px_-8px_rgba(37,99,235,0.48)] transition-all duration-150 active:scale-[0.985] disabled:opacity-55 disabled:pointer-events-none inline-flex items-center justify-center gap-1.5 whitespace-nowrap";
+
+const secondaryBtnClass =
+  "w-full h-[50px] rounded-[12px] bg-[#eff4ff] hover:bg-[#e1ebff] dark:bg-blue-500/12 dark:hover:bg-blue-500/20 text-[#2563eb] dark:text-[#60a5fa] font-semibold text-[14.5px] tracking-[-0.005em] transition-all duration-150 active:scale-[0.985] inline-flex items-center justify-center whitespace-nowrap";
 
 /**
  * Dedicated Administrator-only sign-in & first-run setup page (/login/admin).
@@ -19,7 +34,7 @@ import BrandLogo from "../components/BrandLogo";
  */
 const AdminLoginPage = ({ onLogin }) => {
   const navigate = useNavigate();
-  const { language, setLanguage, t } = useLanguage();
+  const { language, t } = useLanguage();
 
   const [setupStatus, setSetupStatus] = useState({
     loading: true,
@@ -141,320 +156,256 @@ const AdminLoginPage = ({ onLogin }) => {
     }
   };
 
-  const isSetupMode = !setupStatus.loading && setupStatus.dbConfigured && setupStatus.dbReachable && setupStatus.needsSetup;
+  const isSetupMode =
+    !setupStatus.loading && setupStatus.dbConfigured && setupStatus.dbReachable && setupStatus.needsSetup;
   const dbUnavailable = !setupStatus.loading && (!setupStatus.dbConfigured || !setupStatus.dbReachable);
 
-  const currentYear = new Date().getFullYear();
+  const pageTitle = isSetupMode
+    ? t("createSuperAdmin")
+    : language === "EN"
+    ? "Administrator Login"
+    : t("adminSignInTitle");
+
+  const pageDescription = isSetupMode
+    ? t("adminSetupDesc")
+    : language === "EN"
+    ? "Sign in with your administrator credentials to manage elections, voters, positions, monitoring and reports."
+    : t("adminSignInDesc");
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] grid grid-cols-1 lg:grid-cols-12">
-      {/* Left Architectural Editorial Panel */}
-      <aside className="hidden lg:flex lg:col-span-5 relative overflow-hidden bg-[#0f172a] text-white p-10 xl:p-12 flex-col justify-between border-r border-slate-800/80">
-        <img
-          src="/images/admin-portal-hero.jpg"
-          alt="Minimalist contemporary institutional atrium with dark slate columns and linear skylight"
-          referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover object-center"
-        />
+    <AuthCardShell
+      backdropImage="/images/admin-portal-hero.jpg"
+      backdropAlt="Minimalist contemporary institutional atrium"
+      icon={Check}
+      iconTone="success"
+      title={pageTitle}
+      description={pageDescription}
+      onClose={() => navigate("/login/voter")}
+      closeLabel="Switch to Voter Portal"
+      footerText={t("authorizedStaffOnly")}
+    >
+      {dbUnavailable && (
         <div
-          className="absolute inset-0 bg-gradient-to-t from-[#090e1a]/95 via-[#090e1a]/62 to-[#090e1a]/55"
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 flex items-center gap-3 self-start">
-          <BrandLogo size="md" />
-          <div className="flex items-center gap-2.5">
-            <span className="text-[17px] font-bold tracking-[-0.02em] text-white whitespace-nowrap">
-              SecureVote
-            </span>
-            <span className="h-4 w-px bg-white/25" aria-hidden="true" />
-            <span className="text-[12.5px] font-medium text-slate-200/85 whitespace-nowrap">
-              Admin Portal
-            </span>
-          </div>
-        </div>
-
-        <div className="relative z-10 space-y-7 max-w-md">
-          <div className="space-y-3">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-300/90">
-              Election Administration
-            </p>
-            <h2 className="text-[30px] xl:text-[34px] font-bold leading-[1.14] tracking-[-0.025em] text-white [text-wrap:balance]">
-              Ballot management and certified tallies.
-            </h2>
-            <p className="text-[14.5px] text-slate-200/85 leading-relaxed">
-              Manage elections, candidate slates, voter eligibility, and audit records from a restricted administrative console.
-            </p>
-          </div>
-
-          <dl className="divide-y divide-white/15 border-t border-white/15 text-[13px] text-slate-200/90">
-            <div className="py-3 flex items-baseline gap-3.5">
-              <dt className="font-mono text-[11px] text-slate-300/70 tabular-nums shrink-0">01</dt>
-              <dd>Role-based access for administrators and observers</dd>
+          role="alert"
+          className="mb-4 p-3.5 rounded-[12px] bg-[var(--sv-warning-soft)] border border-[var(--sv-warning-border)] text-start space-y-1.5"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle
+              className="w-4 h-4 text-[var(--sv-warning-text)] shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-[13px] font-semibold text-[var(--sv-warning-text)]">
+                {!setupStatus.dbConfigured ? "Database not configured" : "Database connection unavailable"}
+              </p>
+              <p className="text-[12.5px] text-[var(--sv-text-secondary)] leading-relaxed">
+                {setupStatus.message || "Verify the DATABASE_URL environment variable and retry."}
+              </p>
             </div>
-            <div className="py-3 flex items-baseline gap-3.5">
-              <dt className="font-mono text-[11px] text-slate-300/70 tabular-nums shrink-0">02</dt>
-              <dd>Recorded audit trail for sign-ins and configuration edits</dd>
-            </div>
-            <div className="py-3 flex items-baseline gap-3.5">
-              <dt className="font-mono text-[11px] text-slate-300/70 tabular-nums shrink-0">03</dt>
-              <dd>Isolated from the voter ballot submission environment</dd>
-            </div>
-          </dl>
-        </div>
-      </aside>
-
-      {/* Right Admin Sign-In Form */}
-      <main className="lg:col-span-7 flex flex-col min-h-[100dvh] bg-[var(--sv-bg)]">
-        <header className="h-16 px-4 sm:px-8 flex items-center justify-between gap-3 border-b border-[var(--sv-border)] bg-[var(--sv-surface)]">
-          <div className="flex items-center gap-2.5 min-w-0 lg:invisible">
-            <BrandLogo size="sm" className="shrink-0" />
-            <span className="text-[15.5px] font-bold tracking-[-0.02em] text-[var(--sv-text)] truncate">
-              SecureVote
-            </span>
-            <span className="hidden sm:inline-block h-3.5 w-px bg-[var(--sv-border-strong)]" aria-hidden="true" />
-            <span className="hidden sm:inline-block text-[12px] font-medium text-[var(--sv-text-muted)] whitespace-nowrap">
-              Admin Portal
-            </span>
           </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <Globe className="w-4 h-4 text-[var(--sv-text-muted)] shrink-0" aria-hidden="true" />
-            <Select
-              aria-label={t("language")}
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              className="h-9 text-[12.5px] sm:text-[13px] w-auto max-w-[112px] sm:max-w-none pr-7"
+          <div className="ps-6.5">
+            <button
+              type="button"
+              onClick={loadSetupStatus}
+              className="text-[12.5px] font-semibold text-[var(--sv-warning-text)] underline underline-offset-2 hover:opacity-80"
             >
-              {languages.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {lang.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-        </header>
-
-        <div className="flex-1 flex items-center justify-center p-5 sm:p-10">
-          <div className="w-full max-w-[430px] space-y-6">
-            <div className="space-y-1.5 text-start">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.07em] text-[var(--sv-text-muted)]">
-                {isSetupMode ? "First-Time Setup" : "Election Administration"}
-              </p>
-              <h1 className="text-[28px] sm:text-[32px] font-bold tracking-[-0.025em] text-[var(--sv-text)] leading-[1.15]">
-                {isSetupMode ? "Create Super Admin" : "Admin Sign In"}
-              </h1>
-              <p className="text-[14.5px] text-[var(--sv-text-secondary)] leading-relaxed">
-                {isSetupMode
-                  ? "Initialize the primary administrator account for this workspace."
-                  : "Restricted access for authorized election officials."}
-              </p>
-            </div>
-
-            {dbUnavailable && (
-              <div
-                role="alert"
-                className="p-4 rounded-[12px] bg-[var(--sv-warning-soft)] border border-[var(--sv-warning-border)] text-left space-y-2"
-              >
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 text-[var(--sv-warning-text)] shrink-0 mt-0.5" aria-hidden="true" />
-                  <div className="space-y-1 min-w-0">
-                    <p className="text-[13px] font-semibold text-[var(--sv-warning-text)]">
-                      {!setupStatus.dbConfigured ? "Database not configured" : "Database connection unavailable"}
-                    </p>
-                    <p className="text-[12.5px] text-[var(--sv-text-secondary)] leading-relaxed">
-                      {setupStatus.message ||
-                        "Verify the DATABASE_URL environment variable and retry."}
-                    </p>
-                  </div>
-                </div>
-                <div className="pl-6.5">
-                  <button
-                    type="button"
-                    onClick={loadSetupStatus}
-                    className="text-[12.5px] font-semibold text-[var(--sv-warning-text)] underline underline-offset-2 hover:opacity-80"
-                  >
-                    Retry connection
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[16px] p-6 sm:p-8 shadow-[0_1px_3px_rgba(15,23,42,0.04),0_12px_32px_-16px_rgba(15,23,42,0.08)]">
-              {isSetupMode ? (
-                <form onSubmit={handleInitialSetup} className="space-y-4 text-start" noValidate>
-                  <div>
-                    <Label htmlFor="setup-name">{t("fullName")}</Label>
-                    <Input
-                      id="setup-name"
-                      type="text"
-                      autoComplete="name"
-                      placeholder="Full name"
-                      value={fullName}
-                      invalid={Boolean(formError && fullName.trim().length < 2)}
-                      onChange={(e) => {
-                        setFullName(e.target.value);
-                        if (formError) setFormError("");
-                      }}
-                      className="h-11.5 rounded-[10px]"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="setup-username">{t("username")}</Label>
-                    <Input
-                      id="setup-username"
-                      type="text"
-                      autoComplete="username"
-                      placeholder="Username"
-                      value={username}
-                      onChange={(e) => {
-                        setUsername(e.target.value);
-                        if (formError) setFormError("");
-                      }}
-                      className="h-11.5 rounded-[10px]"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="setup-password">{t("password")}</Label>
-                    <div className="relative">
-                      <Input
-                        id="setup-password"
-                        type={showPassword ? "text" : "password"}
-                        autoComplete="new-password"
-                        placeholder="Minimum 8 characters"
-                        value={password}
-                        onChange={(e) => {
-                          setPassword(e.target.value);
-                          if (formError) setFormError("");
-                        }}
-                        className="h-11.5 pe-11 rounded-[10px]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((v) => !v)}
-                        aria-label={showPassword ? "Hide password" : "Show password"}
-                        className="absolute end-2 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <Label htmlFor="setup-confirm">{t("confirmPassword")}</Label>
-                    <Input
-                      id="setup-confirm"
-                      type={showPassword ? "text" : "password"}
-                      autoComplete="new-password"
-                      placeholder="Re-enter password"
-                      value={confirmPassword}
-                      onChange={(e) => {
-                        setConfirmPassword(e.target.value);
-                        if (formError) setFormError("");
-                      }}
-                      className="h-11.5 rounded-[10px]"
-                    />
-                  </div>
-
-                  {formError && (
-                    <div className="p-3 rounded-[10px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
-                      <FieldError className="mt-0">{formError}</FieldError>
-                    </div>
-                  )}
-
-                  <Button
-                    type="submit"
-                    variant="dark"
-                    size="lg"
-                    loading={isSubmitting}
-                    className="w-full h-12 rounded-[10px] mt-1 !shadow-none"
-                  >
-                    {isSubmitting ? "Creating account..." : "Create Account"}
-                  </Button>
-                </form>
-              ) : (
-                <form onSubmit={handleSignIn} className="space-y-5 text-start" noValidate>
-                  <div>
-                    <Label htmlFor="admin-username">Username</Label>
-                    <Input
-                      id="admin-username"
-                      type="text"
-                      autoComplete="username"
-                      placeholder="Enter username"
-                      value={username}
-                      disabled={dbUnavailable}
-                      invalid={Boolean(formError && !username.trim())}
-                      onChange={(e) => {
-                        setUsername(e.target.value);
-                        if (formError) setFormError("");
-                      }}
-                      className="h-11.5 rounded-[10px]"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="admin-password">Password</Label>
-                    <div className="relative">
-                      <Input
-                        id="admin-password"
-                        type={showPassword ? "text" : "password"}
-                        autoComplete="current-password"
-                        placeholder="Enter password"
-                        value={password}
-                        disabled={dbUnavailable}
-                        invalid={Boolean(formError && !password.trim())}
-                        onChange={(e) => {
-                          setPassword(e.target.value);
-                          if (formError) setFormError("");
-                        }}
-                        className="h-11.5 pe-11 rounded-[10px]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((v) => !v)}
-                        aria-label={showPassword ? "Hide password" : "Show password"}
-                        className="absolute end-2 top-1/2 -translate-y-1/2 p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {formError && (
-                    <div className="p-3 rounded-[10px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
-                      <FieldError className="mt-0">{formError}</FieldError>
-                    </div>
-                  )}
-
-                  <Button
-                    type="submit"
-                    variant="dark"
-                    size="lg"
-                    loading={isSubmitting}
-                    disabled={dbUnavailable || setupStatus.loading}
-                    className="w-full h-12 rounded-[10px] !shadow-none"
-                  >
-                    {isSubmitting ? "Signing in..." : "Sign In"}
-                  </Button>
-                </form>
-              )}
-            </div>
+              {t("retryConnection")}
+            </button>
           </div>
         </div>
+      )}
 
-        <footer className="px-4 sm:px-8 py-4 border-t border-[var(--sv-border)] bg-[var(--sv-surface)] flex flex-col sm:flex-row items-center justify-between gap-2 text-[12.5px] text-[var(--sv-text-muted)]">
-          <span>&copy; {currentYear} SecureVote</span>
-          <Link
-            to="/login/voter"
-            className="font-medium text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] transition-colors"
-          >
-            Voter Login
-          </Link>
-        </footer>
-      </main>
-    </div>
+      {isSetupMode ? (
+        <form onSubmit={handleInitialSetup} className="space-y-3.5 text-start" noValidate>
+          <div>
+            <label htmlFor="setup-name" className="sr-only">
+              {t("fullName")}
+            </label>
+            <input
+              id="setup-name"
+              type="text"
+              autoComplete="name"
+              placeholder={t("fullName")}
+              value={fullName}
+              aria-invalid={Boolean(formError && fullName.trim().length < 2) || undefined}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                if (formError) setFormError("");
+              }}
+              className={fieldClasses(Boolean(formError && fullName.trim().length < 2))}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="setup-username" className="sr-only">
+              {t("username")}
+            </label>
+            <input
+              id="setup-username"
+              type="text"
+              autoComplete="username"
+              placeholder={language === "EN" ? "Administrator username" : t("username")}
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                if (formError) setFormError("");
+              }}
+              className={fieldClasses()}
+            />
+          </div>
+
+          <div className="relative">
+            <label htmlFor="setup-password" className="sr-only">
+              {t("password")}
+            </label>
+            <input
+              id="setup-password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="new-password"
+              placeholder="Password (min. 8 characters)"
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (formError) setFormError("");
+              }}
+              className={`${fieldClasses()} pe-12`}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? t("hidePassword") : t("showPassword")}
+              className="absolute end-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-[9px] inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition-colors"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+
+          <div>
+            <label htmlFor="setup-confirm" className="sr-only">
+              {t("confirmPassword")}
+            </label>
+            <input
+              id="setup-confirm"
+              type={showPassword ? "text" : "password"}
+              autoComplete="new-password"
+              placeholder={t("confirmPassword")}
+              value={confirmPassword}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                if (formError) setFormError("");
+              }}
+              className={fieldClasses()}
+            />
+          </div>
+
+          {formError && (
+            <div className="p-3 rounded-[12px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
+              <FieldError className="mt-0">{formError}</FieldError>
+            </div>
+          )}
+
+          <div className="pt-1.5 space-y-3">
+            <button type="submit" disabled={isSubmitting} className={primaryBtnClass}>
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                  <span>{t("creatingAccount")}</span>
+                </>
+              ) : (
+                <>
+                  <span>{t("createSuperAdminEnter")}</span>
+                  <ArrowUpRight className="w-4 h-4 stroke-[2.2] shrink-0" aria-hidden="true" />
+                </>
+              )}
+            </button>
+
+            <Link to="/login/voter" className={secondaryBtnClass}>
+              Switch to Voter Portal
+            </Link>
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={handleSignIn} className="space-y-3.5 text-start" noValidate>
+          <div>
+            <label htmlFor="admin-username" className="sr-only">
+              {t("username")}
+            </label>
+            <input
+              id="admin-username"
+              type="text"
+              autoComplete="username"
+              placeholder={language === "EN" ? "Administrator username" : t("enterUsername")}
+              value={username}
+              disabled={dbUnavailable}
+              aria-invalid={Boolean(formError && !username.trim()) || undefined}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                if (formError) setFormError("");
+              }}
+              className={fieldClasses(Boolean(formError && !username.trim()))}
+            />
+          </div>
+
+          <div className="relative">
+            <label htmlFor="admin-password" className="sr-only">
+              {t("password")}
+            </label>
+            <input
+              id="admin-password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              placeholder={language === "EN" ? "Password" : t("enterPassword")}
+              value={password}
+              disabled={dbUnavailable}
+              aria-invalid={Boolean(formError && !password.trim()) || undefined}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (formError) setFormError("");
+              }}
+              className={`${fieldClasses(Boolean(formError && !password.trim()))} pe-12`}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? t("hidePassword") : t("showPassword")}
+              className="absolute end-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-[9px] inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition-colors"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+
+          {formError && (
+            <div className="p-3 rounded-[12px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)]">
+              <FieldError className="mt-0">{formError}</FieldError>
+            </div>
+          )}
+
+          <div className="pt-1.5 space-y-3">
+            <button
+              type="submit"
+              disabled={isSubmitting || dbUnavailable || setupStatus.loading}
+              className={primaryBtnClass}
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                  <span>{t("signingIn")}</span>
+                </>
+              ) : (
+                <>
+                  <span>{language === "EN" ? "Sign in to dashboard" : t("enterAdminConsole")}</span>
+                  <ArrowUpRight className="w-4 h-4 stroke-[2.2] shrink-0" aria-hidden="true" />
+                </>
+              )}
+            </button>
+
+            <Link to="/login/voter" className={secondaryBtnClass}>
+              Switch to Voter Portal
+            </Link>
+          </div>
+        </form>
+      )}
+    </AuthCardShell>
   );
 };
 

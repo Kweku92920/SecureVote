@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { Pencil, Plus, Search, LayoutGrid, List, Vote, Trash2, Pause, Play, Square, RotateCcw, FileCheck2 } from "lucide-react";
 import ElectionCard from "../components/ElectionCard";
 import CreateElectionModal from "../components/CreateElectionModal";
-import ElectionReportModal from "../components/ElectionReportModal";
+import ReconciliationReportModal from "../components/ReconciliationReportModal";
 import { api, formatDateRange } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
@@ -41,48 +41,111 @@ const actionLabels = {
   draft: { label: "Start", icon: Play },
 };
 
+const isPastElectionEndTime = (endTime, clockOffsetMs = 0) => {
+  if (!endTime) return false;
+  const endMs = new Date(endTime).getTime();
+  return !Number.isNaN(endMs) && Date.now() + clockOffsetMs >= endMs;
+};
+
 const ElectionsManagement = ({ user }) => {
+  const isSuperAdmin = Boolean(user?.isSuperAdmin || user?.roleType === "Super Admin");
   const canCreate = hasPermission(user, "elections:create");
   const canEdit = hasPermission(user, "elections:edit");
   const canManageStatus = hasPermission(user, "elections:manage");
   const canDelete = hasPermission(user, "elections:delete");
-  const canViewReport =
-    hasPermission(user, "elections:view") ||
-    hasPermission(user, "results:view") ||
-    hasPermission(user, "results:export") ||
-    hasPermission(user, "audit:view");
-  const canRegenerateReport =
-    hasPermission(user, "elections:manage") ||
-    hasPermission(user, "results:export") ||
-    hasPermission(user, "audit:view");
   const [currentFilter, setCurrentFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState("table");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingElection, setEditingElection] = useState(null);
   const [detailElection, setDetailElection] = useState(null);
-  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
-  const [activeReport, setActiveReport] = useState(null);
-  const [isReportLoading, setIsReportLoading] = useState(false);
-  const [isReportRegenerating, setIsReportRegenerating] = useState(false);
+  const [reportElection, setReportElection] = useState(null);
   const [electionsDataset, setElectionsDataset] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const confirm = useConfirm();
 
-  const loadElections = async () => {
-    try {
-      setIsLoading(true);
-      setElectionsDataset(await api.get("/elections"));
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      setIsLoading(false);
+  const clockOffsetRef = useRef(0);
+  const expiredSyncRef = useRef(new Set());
+
+  const applyServerClock = useCallback((rows) => {
+    const sample = Array.isArray(rows) ? rows.find((r) => r?.serverTime) : null;
+    if (!sample?.serverTime) return;
+    const serverMs = new Date(sample.serverTime).getTime();
+    if (!Number.isNaN(serverMs)) {
+      clockOffsetRef.current = serverMs - Date.now();
     }
-  };
+  }, []);
+
+  const loadElections = useCallback(
+    async ({ silent = false } = {}) => {
+      try {
+        if (!silent) setIsLoading(true);
+        const rows = await api.get("/elections");
+        applyServerClock(rows);
+        setElectionsDataset(rows);
+        setDetailElection((current) =>
+          current ? rows.find((item) => item.id === current.id) || null : null
+        );
+      } catch (error) {
+        if (!silent) toast.error(error.message);
+      } finally {
+        if (!silent) setIsLoading(false);
+      }
+    },
+    [applyServerClock]
+  );
 
   useEffect(() => {
     loadElections();
-  }, []);
+  }, [loadElections]);
+
+  // Periodically refresh silently so automatic closures and Super Admin extensions appear without reloading.
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadElections({ silent: true });
+      }
+    }, 10000);
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        loadElections({ silent: true });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [loadElections]);
+
+  // Trigger an immediate silent sync the second any active/paused election reaches its scheduled endTime.
+  useEffect(() => {
+    const activeWithEnd = electionsDataset.filter(
+      (item) => (item.status === "active" || item.status === "paused") && item.endTime
+    );
+    if (!activeWithEnd.length) return undefined;
+
+    const timerId = window.setInterval(() => {
+      const serverNow = Date.now() + clockOffsetRef.current;
+      let shouldSync = false;
+      for (const item of activeWithEnd) {
+        const endMs = new Date(item.endTime).getTime();
+        if (Number.isNaN(endMs)) continue;
+        const key = `${item.id}:${endMs}`;
+        if (serverNow >= endMs && !expiredSyncRef.current.has(key)) {
+          expiredSyncRef.current.add(key);
+          shouldSync = true;
+        }
+      }
+      if (shouldSync) {
+        loadElections({ silent: true });
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timerId);
+  }, [electionsDataset, loadElections]);
 
   const filterTabs = ["all", "active", "paused", "ended", "draft"];
 
@@ -111,90 +174,61 @@ const ElectionsManagement = ({ user }) => {
   const handleUpdateElection = async (electionId, updatedData) => {
     try {
       const updated = await api.patch(`/elections/${electionId}`, updatedData);
+      if (updated?.serverTime) {
+        const serverMs = new Date(updated.serverTime).getTime();
+        if (!Number.isNaN(serverMs)) {
+          clockOffsetRef.current = serverMs - Date.now();
+        }
+      }
       setElectionsDataset((current) =>
         current.map((item) => (item.id === updated.id ? updated : item))
       );
       if (detailElection?.id === updated.id) setDetailElection(updated);
-      toast.success("Election updated.");
+      if (updated?.reopened) {
+        toast.success("Election extended and reopened. Voting can now resume.");
+      } else if (updated?.extended) {
+        toast.success("Election end date and time extended.");
+      } else if (updated?.autoClosed) {
+        toast.success("Election closed based on the updated end date and time.");
+      } else {
+        toast.success("Election updated.");
+      }
     } catch (error) {
       toast.error(error.message);
       throw error;
     }
   };
 
-  const applyReportMetaToElection = (electionId, report) => {
-    if (!report) return;
-    setElectionsDataset((current) =>
-      current.map((item) =>
-        item.id === electionId
-          ? {
-              ...item,
-              hasReport: true,
-              reconciliationStatus: report.reconciliationStatus,
-              reportGeneratedAt: report.generatedAt,
-            }
-          : item
-      )
-    );
-    setDetailElection((current) =>
-      current?.id === electionId
-        ? {
-            ...current,
-            hasReport: true,
-            reconciliationStatus: report.reconciliationStatus,
-            reportGeneratedAt: report.generatedAt,
-          }
-        : current
-    );
-  };
-
-  const handleOpenReport = async (election) => {
-    setIsReportModalOpen(true);
-    setIsReportLoading(true);
-    setActiveReport(null);
-    try {
-      const report = await api.get(`/elections/${election.id}/report`);
-      setActiveReport(report);
-      applyReportMetaToElection(election.id, report);
-    } catch (error) {
-      toast.error(error.message);
-      setIsReportModalOpen(false);
-    } finally {
-      setIsReportLoading(false);
-    }
-  };
-
-  const handleRegenerateReport = async (electionId) => {
-    try {
-      setIsReportRegenerating(true);
-      const report = await api.post(`/elections/${electionId}/report`, {});
-      setActiveReport(report);
-      applyReportMetaToElection(electionId, report);
-      toast.success("Reconciliation report regenerated and verified.");
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      setIsReportRegenerating(false);
-    }
-  };
-
   const handleStatusChange = async (election) => {
+    const isPastEnd = isPastElectionEndTime(election?.endTime, clockOffsetRef.current);
+
+    if (nextStatus[election.status] === "active" && isPastEnd) {
+      if (isSuperAdmin) {
+        toast.info("Extend the election's end date and time to reopen voting.");
+        setDetailElection(null);
+        setEditingElection(election);
+      } else {
+        toast.error("Only the Super Admin can extend an ended election's end date and time.");
+      }
+      return;
+    }
+
     try {
       const updated = await api.patch(`/elections/${election.id}/status`, {
         status: nextStatus[election.status],
       });
-      const { report, ...electionRecord } = updated || {};
       setElectionsDataset((current) =>
-        current.map((item) => (item.id === electionRecord.id ? electionRecord : item))
+        current.map((item) => (item.id === updated.id ? updated : item))
       );
-      if (detailElection?.id === electionRecord.id) setDetailElection(electionRecord);
-      if (electionRecord.status === "ended" && report) {
-        setActiveReport(report);
-        setIsReportLoading(false);
-        setIsReportModalOpen(true);
-        toast.success("Election closed and reconciliation report generated.");
+      if (detailElection?.id === updated.id) setDetailElection(updated);
+      if (updated.status === "ended") {
+        toast.success("Election ended. Formal reconciliation report generated.");
+        if (isSuperAdmin) {
+          setDetailElection(null);
+          setReportElection(updated);
+        }
       } else {
-        toast.success(`Election marked ${statusLabels[electionRecord.status] || electionRecord.status}.`);
+        toast.success(`Election marked ${statusLabels[updated.status] || updated.status}.`);
       }
     } catch (error) {
       toast.error(error.message);
@@ -342,17 +376,20 @@ const ElectionsManagement = ({ user }) => {
               candidates={election.candidatesCount}
               votes={election.votes}
               status={election.status}
-              reconciliationStatus={election.reconciliationStatus}
               colorIndex={idx}
               onDetails={() => setDetailElection(election)}
-              onViewReport={
-                canViewReport && (election.status === "ended" || election.hasReport)
-                  ? () => handleOpenReport(election)
+              onStatusChange={
+                canManageStatus && (election.status !== "ended" || isSuperAdmin)
+                  ? () => handleStatusChange(election)
                   : undefined
               }
-              onStatusChange={canManageStatus ? () => handleStatusChange(election) : undefined}
               onEdit={canEdit ? () => setEditingElection(election) : undefined}
               onDelete={canDelete ? () => handleDelete(election.id) : undefined}
+              onViewReport={
+                isSuperAdmin && election.status === "ended"
+                  ? () => setReportElection(election)
+                  : undefined
+              }
             />
           ))}
         </div>
@@ -397,24 +434,9 @@ const ElectionsManagement = ({ user }) => {
                         {formatDateRange(election.startTime, election.endTime)}
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone={statusToTone(election.status)}>
-                            {statusLabels[election.status] || election.status}
-                          </Badge>
-                          {election.reconciliationStatus && (
-                            <Badge
-                              tone={
-                                election.reconciliationStatus === "reconciled"
-                                  ? "success"
-                                  : "danger"
-                              }
-                            >
-                              {election.reconciliationStatus === "reconciled"
-                                ? "Reconciled"
-                                : "Discrepancy"}
-                            </Badge>
-                          )}
-                        </div>
+                        <Badge tone={statusToTone(election.status)}>
+                          {statusLabels[election.status] || election.status}
+                        </Badge>
                       </td>
                       <td className="py-3.5 px-4 text-right text-[13px] text-[var(--sv-text-secondary)] tabular-nums">
                         {election.candidatesCount ?? 0}
@@ -424,17 +446,17 @@ const ElectionsManagement = ({ user }) => {
                       </td>
                       <td className="py-3.5 pl-4 pr-5 text-right">
                         <div className="inline-flex items-center gap-1">
-                          {canViewReport && (election.status === "ended" || election.hasReport) && (
+                          {isSuperAdmin && election.status === "ended" && (
                             <Button
                               variant="secondary"
                               size="sm"
-                              onClick={() => handleOpenReport(election)}
+                              onClick={() => setReportElection(election)}
                             >
                               <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
                               Report
                             </Button>
                           )}
-                          {canManageStatus && (
+                          {canManageStatus && (election.status !== "ended" || isSuperAdmin) && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -482,6 +504,7 @@ const ElectionsManagement = ({ user }) => {
       <CreateElectionModal
         isOpen={isModalOpen || Boolean(editingElection)}
         initialElection={editingElection}
+        isSuperAdmin={isSuperAdmin}
         onClose={() => {
           setIsModalOpen(false);
           setEditingElection(null);
@@ -517,20 +540,20 @@ const ElectionsManagement = ({ user }) => {
                   Edit
                 </Button>
               )}
-              {canViewReport && (detailElection.status === "ended" || detailElection.hasReport) && (
+              {isSuperAdmin && detailElection.status === "ended" && (
                 <Button
                   variant="secondary"
                   onClick={() => {
                     const target = detailElection;
                     setDetailElection(null);
-                    handleOpenReport(target);
+                    setReportElection(target);
                   }}
                 >
                   <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  View report
+                  Report
                 </Button>
               )}
-              {canManageStatus && (
+              {canManageStatus && (detailElection.status !== "ended" || isSuperAdmin) && (
                 <Button variant="secondary" onClick={() => handleStatusChange(detailElection)}>
                   {(actionLabels[detailElection.status] || actionLabels.draft).label}
                 </Button>
@@ -583,14 +606,9 @@ const ElectionsManagement = ({ user }) => {
         )}
       </Modal>
 
-      <ElectionReportModal
-        open={isReportModalOpen}
-        report={activeReport}
-        loading={isReportLoading}
-        regenerating={isReportRegenerating}
-        canRegenerate={canRegenerateReport}
-        onClose={() => setIsReportModalOpen(false)}
-        onRegenerate={handleRegenerateReport}
+      <ReconciliationReportModal
+        election={reportElection}
+        onClose={() => setReportElection(null)}
       />
     </div>
   );

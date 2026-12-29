@@ -34,14 +34,22 @@ const parseResponse = async (response, { skipAuthRedirect = false, requestToken 
 
   if (!response.ok) {
     const tokenChangedSinceRequest = requestToken !== memoryAuthToken;
+    const isAdminAuthExpired = response.status === 401 && data?.code === "AUTH_REQUIRED";
+    const isVoterSessionInvalid =
+      (response.status === 401 || response.status === 403) &&
+      typeof data?.code === "string" &&
+      (data.code === "VOTER_SESSION_REQUIRED" ||
+        data.code === "VOTER_SESSION_INVALID" ||
+        data.code === "VOTER_SESSION_EXPIRED" ||
+        data.code === "VOTER_ACCESS_REVOKED" ||
+        data.code === "VOTER_DEVICE_MISMATCH");
     if (
-      response.status === 401 &&
-      data?.code === "AUTH_REQUIRED" &&
+      (isAdminAuthExpired || isVoterSessionInvalid) &&
       !skipAuthRedirect &&
       !tokenChangedSinceRequest &&
       unauthorizedHandler
     ) {
-      unauthorizedHandler();
+      unauthorizedHandler(data?.code, data?.message);
     }
     const err = new Error(data?.message || "Request failed. Please try again.");
     err.status = response.status;
@@ -108,8 +116,16 @@ export const api = {
 export const formatDateRange = (startTime, endTime) => {
   const format = (value) => {
     if (!value) return "TBD";
-    return new Date(value).toLocaleDateString();
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "TBD";
+    return date.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
   };
-  return `${format(startTime)} - ${format(endTime)}`;
+  return `${format(startTime)} – ${format(endTime)}`;
 };
 

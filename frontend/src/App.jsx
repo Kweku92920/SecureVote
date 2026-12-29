@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
-import { ToastContainer } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
+import AppToastContainer from "./components/AppToastContainer";
 import VoterLoginPage from "./pages/VoterLoginPage";
 import AdminLoginPage from "./pages/AdminLoginPage";
 import AdminDashboard from "./pages/AdminDashboard";
@@ -25,20 +24,6 @@ import { ThemeProvider } from "./context/ThemeContext";
 import { api, setAuthToken, setUnauthorizedHandler } from "./lib/api";
 import { getRoleHomePath, hasAnyPermission } from "./lib/permissions";
 
-const storedUser = () => {
-  try {
-    const parsed = JSON.parse(localStorage.getItem("securevote_user"));
-    // Never restore admin identity from localStorage; admin sessions are verified server-side.
-    if (parsed?.role === "admin") {
-      localStorage.removeItem("securevote_user");
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-};
-
 const SessionCheckScreen = () => (
   <div className="min-h-[100dvh] bg-[var(--sv-bg)] text-[var(--sv-text)] flex items-center justify-center p-6">
     <div className="flex flex-col items-center gap-3 text-center">
@@ -49,34 +34,41 @@ const SessionCheckScreen = () => (
 );
 
 const AppRoutes = () => {
-  const [user, setUser] = useState(storedUser);
-  const [authReady, setAuthReady] = useState(() => Boolean(storedUser()?.role === "voter"));
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
   const navigate = useNavigate();
 
+  // Never keep voter secret codes or session identity in localStorage.
   useEffect(() => {
-    if (user?.role === "voter") {
-      localStorage.setItem("securevote_user", JSON.stringify(user));
-    } else if (!user) {
+    try {
       localStorage.removeItem("securevote_user");
-    } else if (user?.role === "admin") {
-      localStorage.removeItem("securevote_user");
+    } catch {
+      // Ignore storage access errors in restricted browsers.
     }
-  }, [user]);
+  }, []);
 
   useEffect(() => {
     let active = true;
     if (authReady) return undefined;
 
-    api
-      .get("/auth/admin/session", { skipAuthRedirect: true })
-      .then((data) => {
+    Promise.all([
+      api.get("/auth/admin/session", { skipAuthRedirect: true }).catch(() => null),
+      api.get("/auth/voter/session", { skipAuthRedirect: true }).catch(() => null),
+    ])
+      .then(([adminData, voterData]) => {
         if (!active) return;
-        if (data?.authenticated && data?.user?.role === "admin") {
-          setUser((current) => current || data.user);
+        const onVoterPath =
+          typeof window !== "undefined" &&
+          (window.location.pathname === "/voter" ||
+            window.location.pathname === "/login" ||
+            window.location.pathname === "/login/voter");
+        if (onVoterPath && voterData?.authenticated && voterData?.user?.role === "voter") {
+          setUser((current) => current || voterData.user);
+        } else if (adminData?.authenticated && adminData?.user?.role === "admin") {
+          setUser((current) => current || adminData.user);
+        } else if (voterData?.authenticated && voterData?.user?.role === "voter") {
+          setUser((current) => current || voterData.user);
         }
-      })
-      .catch(() => {
-        // Unable to verify session; leave user unauthenticated.
       })
       .finally(() => {
         if (active) setAuthReady(true);
@@ -87,11 +79,21 @@ const AppRoutes = () => {
     };
   }, [authReady]);
 
-  const handleVoterLogout = useCallback(() => {
-    setAuthToken(null);
-    setUser(null);
-    navigate("/login/voter");
-  }, [navigate]);
+  const handleVoterLogout = useCallback(
+    async ({ skipApi = false } = {}) => {
+      if (!skipApi) {
+        try {
+          await api.post("/auth/voter/logout", {}, { skipAuthRedirect: true });
+        } catch {
+          // Clear local state even if network logout fails or session already ended.
+        }
+      }
+      setAuthToken(null);
+      setUser(null);
+      navigate("/login/voter", { replace: true });
+    },
+    [navigate]
+  );
 
   const handleAdminLogout = useCallback(async () => {
     try {
@@ -105,11 +107,15 @@ const AppRoutes = () => {
   }, [navigate]);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
+    setUnauthorizedHandler((code) => {
       setAuthToken(null);
       setUser((current) => {
-        if (current?.role === "admin") {
+        if (current?.role === "admin" && code === "AUTH_REQUIRED") {
           navigate("/login/admin", { replace: true });
+          return null;
+        }
+        if (current?.role === "voter" && typeof code === "string" && code.startsWith("VOTER_")) {
+          navigate("/login/voter", { replace: true });
           return null;
         }
         return current;
@@ -157,8 +163,16 @@ const AppRoutes = () => {
     return element;
   };
 
-  const requireVoter = (element) =>
-    user?.role === "voter" ? element : <Navigate to="/login/voter" replace />;
+  const requireVoter = (element) => {
+    if (!authReady) return <SessionCheckScreen />;
+    return user?.role === "voter" ? element : <Navigate to="/login/voter" replace />;
+  };
+
+  const handleVoterLogin = useCallback((loggedInUser, sessionToken = null) => {
+    setAuthToken(sessionToken || null);
+    setUser(loggedInUser);
+    setAuthReady(true);
+  }, []);
 
   const handleAdminLogin = useCallback((loggedInUser) => {
     setUser(loggedInUser);
@@ -170,8 +184,30 @@ const AppRoutes = () => {
       <Routes>
         <Route path="/" element={<Navigate to="/login/voter" replace />} />
         {/* Voter login routes (separate from Admin) */}
-        <Route path="/login" element={<VoterLoginPage onLogin={setUser} />} />
-        <Route path="/login/voter" element={<VoterLoginPage onLogin={setUser} />} />
+        <Route
+          path="/login"
+          element={
+            !authReady ? (
+              <SessionCheckScreen />
+            ) : user?.role === "voter" ? (
+              <Navigate to="/voter" replace />
+            ) : (
+              <VoterLoginPage onLogin={handleVoterLogin} />
+            )
+          }
+        />
+        <Route
+          path="/login/voter"
+          element={
+            !authReady ? (
+              <SessionCheckScreen />
+            ) : user?.role === "voter" ? (
+              <Navigate to="/voter" replace />
+            ) : (
+              <VoterLoginPage onLogin={handleVoterLogin} />
+            )
+          }
+        />
         {/* Public one-time device enrollment route */}
         <Route path="/device-enroll" element={<DeviceEnrollPage />} />
         {/* Admin login route (separate from Voter) */}
@@ -190,7 +226,7 @@ const AppRoutes = () => {
         {/* Full-screen Broadcast Live Results (no sidebar/header clutter) */}
         <Route
           path="/admin/results/live"
-          element={requireAdminBare(<LiveBroadcastDashboard />, ["results:broadcast", "results:view"])}
+          element={requireAdminBare(<LiveBroadcastDashboard user={user} />, ["results:broadcast", "results:view"])}
         />
         {/* Admin console routes with granular dynamic permissions */}
         <Route
@@ -247,15 +283,7 @@ const AppRoutes = () => {
         <Route path="/voter" element={requireVoter(<VoterDashboard user={user} onLogout={handleVoterLogout} />)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <ToastContainer
-        position="top-right"
-        autoClose={2800}
-        newestOnTop
-        hideProgressBar
-        closeOnClick
-        pauseOnHover
-        limit={3}
-      />
+      <AppToastContainer />
     </>
   );
 };

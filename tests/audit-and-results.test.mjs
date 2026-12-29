@@ -22,12 +22,24 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const { port } = server.address();
 const baseUrl = `http://127.0.0.1:${port}`;
 
-const req = async (method, urlPath, { body, token, headers = {} } = {}) => {
+const extractCookies = (res) => {
+  const list = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+  if (list.length) return list.map((h) => h.split(";")[0]).join("; ");
+  const single = res.headers.get("set-cookie") || "";
+  return single
+    .split(/,\s*(?=[^;=\s]+=)/)
+    .map((h) => h.split(";")[0])
+    .filter((p) => p.includes("="))
+    .join("; ");
+};
+
+const req = async (method, urlPath, { body, token, cookie, headers = {} } = {}) => {
   const res = await fetch(`${baseUrl}${urlPath}`, {
     method,
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
       ...headers,
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -227,11 +239,14 @@ try {
     body: { secretCode: voters[0].secretCode },
   });
   assert.equal(voter0Login.status, 200);
+  const voter0Token = voter0Login.body.sessionToken;
+  const voter0Cookie = extractCookies(voter0Login);
 
   const submit0 = await req("POST", "/api/ballots/submit", {
+    token: voter0Token,
+    cookie: voter0Cookie,
     body: {
       voterId: voters[0].id,
-      secretCode: voters[0].secretCode,
       submissionId: "audit-on-sub-1",
       revokeAfterSubmit: true,
       votes: [
@@ -297,13 +312,17 @@ try {
     },
   });
   assert.equal(voter6Res.status, 201);
-  assert.equal((await req("POST", "/api/auth/voter", { body: { secretCode: voter6Res.body.secretCode } })).status, 200);
+  const voter6Login = await req("POST", "/api/auth/voter", {
+    body: { secretCode: voter6Res.body.secretCode },
+  });
+  assert.equal(voter6Login.status, 200);
   assert.equal(
     (
       await req("POST", "/api/ballots/submit", {
+        token: voter6Login.body.sessionToken,
+        cookie: extractCookies(voter6Login),
         body: {
           voterId: voter6Res.body.id,
-          secretCode: voter6Res.body.secretCode,
           submissionId: "audit-off-sub-1",
           revokeAfterSubmit: true,
           votes: [

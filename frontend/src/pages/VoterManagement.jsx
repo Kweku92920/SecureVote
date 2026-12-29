@@ -59,6 +59,7 @@ const VoterManagement = ({ user }) => {
   const [selectedVoters, setSelectedVoters] = useState([]);
   const [smsConfigured, setSmsConfigured] = useState(true);
   const [sendingSmsIds, setSendingSmsIds] = useState([]);
+  const [revokingSessionIds, setRevokingSessionIds] = useState([]);
   const [bulkSendingSms, setBulkSendingSms] = useState(false);
   const confirm = useConfirm();
 
@@ -126,6 +127,32 @@ const VoterManagement = ({ user }) => {
       toast.success("Access code regenerated.");
     } catch (error) {
       toast.error(error.message);
+    }
+  };
+
+  const handleRevokeSession = async (voter) => {
+    const confirmed = await confirm({
+      title: "End active voter session?",
+      message: `This will immediately sign out ${voter.name} from their current device so their voting code can be used again.`,
+      confirmText: "End session",
+      cancelText: "Keep active",
+    });
+    if (!confirmed) return;
+    try {
+      setRevokingSessionIds((prev) => [...prev, voter.id]);
+      await api.post(`/voters/${voter.id}/revoke-session`, {});
+      setVoters((prev) =>
+        prev.map((row) =>
+          row.id === voter.id
+            ? { ...row, hasActiveSession: false, activeSessionExpiresAt: null }
+            : row
+        )
+      );
+      toast.success(`Ended active session for ${voter.name}.`);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setRevokingSessionIds((prev) => prev.filter((id) => id !== voter.id));
     }
   };
 
@@ -633,9 +660,11 @@ const VoterManagement = ({ user }) => {
                     rowIndex={idx}
                     selected={selectedVoters.includes(voter.id)}
                     sendingSms={sendingSmsIds.includes(voter.id)}
+                    revokingSession={revokingSessionIds.includes(voter.id)}
                     onSelect={() => toggleVoterSelection(voter.id)}
                     onSendSms={canVerifySms ? () => handleSendSmsToVoter(voter) : undefined}
                     onEdit={canEdit || canApprove ? () => setEditingVoter(voter) : undefined}
+                    onRevokeSession={canApprove || canRegenerate ? () => handleRevokeSession(voter) : undefined}
                     onRegenerate={canRegenerate ? () => handleRegenerate(voter.id) : undefined}
                     onDelete={canDelete ? () => handleDelete(voter.id) : undefined}
                   />

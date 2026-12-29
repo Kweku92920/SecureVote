@@ -10,17 +10,19 @@ import {
   Users,
   Vote,
   TrendingUp,
-  Trophy,
   Tv,
   ShieldCheck,
   Copy,
   Check,
+  Lock,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import { api } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import useLivePolling from "../hooks/useLivePolling";
 import StatCard from "../components/StatCard";
+import ElectionCountdownCard from "../components/ElectionCountdownCard";
+import ConfidentialBroadcastView from "../components/broadcast/ConfidentialBroadcastView";
 import {
   AnimatedNumber,
   Badge,
@@ -169,9 +171,23 @@ export default function Results({ user }) {
     }
   };
 
-  const fetchPodium = useCallback(() => api.get("/results/podium"), []);
+  const fetchResultsBundle = useCallback(async () => {
+    const modeInfo = await api.get("/broadcast/mode");
+    const mode = modeInfo?.broadcastVisibilityMode === "confidential" ? "confidential" : "live_results";
+    if (mode === "confidential") {
+      const participation = await api.get("/broadcast/participation");
+      return { mode: "confidential", podium: [], participation };
+    }
+    const podium = await api.get("/results/podium");
+    if (Array.isArray(podium) && podium.some((r) => r.broadcastVisibilityMode === "confidential")) {
+      const participation = await api.get("/broadcast/participation");
+      return { mode: "confidential", podium: [], participation };
+    }
+    return { mode: "live_results", podium: Array.isArray(podium) ? podium : [], participation: null };
+  }, []);
+
   const {
-    data: podiumData,
+    data: resultsBundle,
     loading,
     isRefreshing,
     isReconnecting,
@@ -179,9 +195,14 @@ export default function Results({ user }) {
     toggleLive,
     lastUpdated,
     refresh,
-  } = useLivePolling(fetchPodium, { intervalMs: pollIntervalMs, enabled: true });
+  } = useLivePolling(fetchResultsBundle, { intervalMs: pollIntervalMs, enabled: true });
 
-  const podiumResults = useMemo(() => podiumData || [], [podiumData]);
+  const isConfidential = resultsBundle?.mode === "confidential";
+  const participation = resultsBundle?.participation || null;
+  const podiumResults = useMemo(
+    () => (isConfidential ? [] : resultsBundle?.podium || []),
+    [isConfidential, resultsBundle?.podium]
+  );
 
   const electionGroups = useMemo(() => {
     const groups = new Map();
@@ -227,6 +248,41 @@ export default function Results({ user }) {
     return { totalVotes, totalRegistered, votersVoted, overallTurnout };
   }, [filteredResults, selectedElectionTitle]);
 
+  const countdownTarget = useMemo(() => {
+    if (!filteredResults.length) return null;
+    const byElection = new Map();
+    for (const row of filteredResults) {
+      const key = row.electionId || row.electionTitle;
+      if (!byElection.has(key)) {
+        byElection.set(key, {
+          electionId: row.electionId,
+          electionTitle: row.electionTitle,
+          status: row.status,
+          endTime: row.electionEndTime || null,
+          serverTime: row.serverTime || null,
+        });
+      }
+    }
+    const list = Array.from(byElection.values());
+    if (list.length === 1) return list[0];
+
+    const activeWithEnd = list
+      .filter((e) => e.status === "active" && e.endTime)
+      .sort((a, b) => new Date(a.endTime).getTime() - new Date(b.endTime).getTime());
+    if (activeWithEnd.length > 0) return activeWithEnd[0];
+
+    const anyActive = list.find((e) => e.status === "active");
+    if (anyActive) return anyActive;
+
+    const anyPaused = list.find((e) => e.status === "paused");
+    if (anyPaused) return anyPaused;
+
+    const allEnded = list.every((e) => e.status === "ended");
+    if (allEnded) return { ...list[0], status: "ended", electionTitle: null };
+
+    return list[0];
+  }, [filteredResults]);
+
   const rankings = position?.rankings ?? [];
 
   const exportCsv = () => {
@@ -267,11 +323,19 @@ export default function Results({ user }) {
             lastUpdated={lastUpdated}
           />
         }
-        title={position ? position.title : "Live Election Tally"}
+        title={
+          isConfidential
+            ? participation?.election?.title || "Election Participation"
+            : position
+              ? position.title
+              : "Live Election Tally"
+        }
         description={
-          position
-            ? `${position.electionTitle} — real-time rankings and turnout momentum.`
-            : "Auto-updating vote counts, leader highlights, and turnout rings across every active race."
+          isConfidential
+            ? "Verified voter participation and ballot submission progress."
+            : position
+              ? `${position.electionTitle} — real-time rankings and turnout momentum.`
+              : "Auto-updating vote counts, leader highlights, and turnout rings across every active race."
         }
         actions={
           <div className="flex flex-wrap items-center gap-2 no-print">
@@ -285,15 +349,17 @@ export default function Results({ user }) {
                 Broadcast mode
               </Button>
             )}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={openVerificationReceipt}
-              disabled={loading}
-            >
-              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              Verify tally
-            </Button>
+            {!isConfidential && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={openVerificationReceipt}
+                disabled={loading}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                Verify tally
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="sm"
@@ -307,7 +373,7 @@ export default function Results({ user }) {
               />
               Refresh
             </Button>
-            {canExport && (
+            {canExport && !isConfidential && (
               <>
                 <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!filteredResults.length}>
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -325,42 +391,51 @@ export default function Results({ user }) {
 
       {/* Controls Bar */}
       <Card className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
-          <div className="w-full sm:w-64">
-            <Select
-              aria-label="Select election"
-              value={selectedElectionTitle}
-              onChange={(e) => {
-                setSelectedElectionTitle(e.target.value);
-                setSelectedPositionId("");
-              }}
-              className="h-9.5"
-            >
-              <option value="">All elections</option>
-              {electionGroups.map(([electionTitle]) => (
-                <option key={electionTitle} value={electionTitle}>
-                  {electionTitle}
-                </option>
-              ))}
-            </Select>
+        {isConfidential ? (
+          <div className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--sv-text-secondary)]">
+            <Lock className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
+            <span>
+              {participation?.election?.title || "Active election"} · Verified voter participation only
+            </span>
           </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
+            <div className="w-full sm:w-64">
+              <Select
+                aria-label="Select election"
+                value={selectedElectionTitle}
+                onChange={(e) => {
+                  setSelectedElectionTitle(e.target.value);
+                  setSelectedPositionId("");
+                }}
+                className="h-9.5"
+              >
+                <option value="">All elections</option>
+                {electionGroups.map(([electionTitle]) => (
+                  <option key={electionTitle} value={electionTitle}>
+                    {electionTitle}
+                  </option>
+                ))}
+              </Select>
+            </div>
 
-          <div className="w-full sm:w-72">
-            <Select
-              aria-label="Select position"
-              value={selectedPositionId}
-              onChange={(e) => setSelectedPositionId(e.target.value)}
-              className="h-9.5"
-            >
-              <option value="">All positions (overview)</option>
-              {filteredResults.map((row) => (
-                <option key={row.positionId} value={row.positionId}>
-                  {row.title} ({row.electionTitle})
-                </option>
-              ))}
-            </Select>
+            <div className="w-full sm:w-72">
+              <Select
+                aria-label="Select position"
+                value={selectedPositionId}
+                onChange={(e) => setSelectedPositionId(e.target.value)}
+                className="h-9.5"
+              >
+                <option value="">All positions (overview)</option>
+                {filteredResults.map((row) => (
+                  <option key={row.positionId} value={row.positionId}>
+                    {row.title} ({row.electionTitle})
+                  </option>
+                ))}
+              </Select>
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="flex items-center justify-between sm:justify-start gap-2">
           <span className="text-[12px] font-semibold text-[var(--sv-text-muted)] whitespace-nowrap">
@@ -390,6 +465,24 @@ export default function Results({ user }) {
           </div>
           <Skeleton className="h-72 w-full" />
         </div>
+      ) : isConfidential ? (
+        <div className="space-y-5">
+          {participation?.election && (
+            <div className="max-w-md">
+              <ElectionCountdownCard
+                endTime={participation.election.endTime || null}
+                status={participation.election.status || "draft"}
+                serverTime={participation.serverTime || null}
+                electionTitle={participation.election.title || null}
+                onExpired={refresh}
+              />
+            </div>
+          )}
+          <ConfidentialBroadcastView
+            participation={participation}
+            variant="console"
+          />
+        </div>
       ) : filteredResults.length === 0 ? (
         <EmptyState
           icon={BarChart3}
@@ -416,12 +509,12 @@ export default function Results({ user }) {
                 icon={Users}
                 hint={`${aggregateStats.votersVoted} voted`}
               />
-              <StatCard
-                label="Voter turnout"
-                value={<AnimatedNumber value={aggregateStats.overallTurnout} decimals={1} suffix="%" />}
-                tone="violet"
-                icon={Trophy}
-                hint={`${filteredResults.length} ${filteredResults.length === 1 ? "position" : "positions"} tracked`}
+              <ElectionCountdownCard
+                endTime={countdownTarget?.endTime || null}
+                status={countdownTarget?.status || "draft"}
+                serverTime={countdownTarget?.serverTime || null}
+                electionTitle={selectedElectionTitle ? null : countdownTarget?.electionTitle || null}
+                onExpired={refresh}
               />
             </div>
 

@@ -16,53 +16,58 @@ export const TurnoutTracker = ({
       label: "Eligible Voters",
       value: totalVoters,
       icon: UserCheck,
-      valueColor: "text-indigo-200",
-      labelColor: "text-indigo-100",
-      iconBox: "bg-indigo-500/25 border-indigo-400/50 text-indigo-200",
+      valueColor: "text-slate-900 dark:text-indigo-200",
+      labelColor: "text-slate-500 dark:text-indigo-200/75",
+      iconBox:
+        "bg-indigo-50 border-indigo-200 text-indigo-600 dark:bg-indigo-500/20 dark:border-indigo-400/40 dark:text-indigo-200",
     },
     {
-      label: "Votes Cast",
+      label: "Ballots Cast",
       value: votesCast,
       icon: Vote,
-      valueColor: "text-emerald-200",
-      labelColor: "text-emerald-100",
-      iconBox: "bg-emerald-500/25 border-emerald-400/50 text-emerald-200",
+      valueColor: "text-slate-900 dark:text-emerald-200",
+      labelColor: "text-slate-500 dark:text-emerald-200/75",
+      iconBox:
+        "bg-emerald-50 border-emerald-200 text-emerald-600 dark:bg-emerald-500/20 dark:border-emerald-400/40 dark:text-emerald-200",
     },
     {
       label: "Remaining",
       value: remainingVotes,
       icon: Hourglass,
-      valueColor: "text-amber-200",
-      labelColor: "text-amber-100",
-      iconBox: "bg-amber-500/25 border-amber-400/50 text-amber-200",
+      valueColor: "text-slate-900 dark:text-amber-200",
+      labelColor: "text-slate-500 dark:text-amber-200/75",
+      iconBox:
+        "bg-amber-50 border-amber-200 text-amber-600 dark:bg-amber-500/20 dark:border-amber-400/40 dark:text-amber-200",
     },
   ];
 
   return (
     <section
       aria-label="Live voter turnout tracker"
-      className="font-sans rounded-[22px] border border-white/20 bg-slate-950/90 backdrop-blur-xl px-4 sm:px-6 py-4 shadow-[0_-10px_40px_-14px_rgba(0,0,0,0.85)]"
+      className="font-sans rounded-[18px] border border-slate-200/90 dark:border-white/12 bg-white/90 dark:bg-[#0b1021]/90 backdrop-blur-xl px-3.5 sm:px-5 lg:px-6 py-3 shadow-[0_10px_30px_-16px_rgba(15,23,42,0.14)] dark:shadow-[0_-8px_34px_-14px_rgba(0,0,0,0.75)]"
     >
-      <div className="flex flex-col lg:flex-row lg:items-center gap-4 lg:gap-8">
-        {/* 3 High-Visibility Numeric Rollers */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 shrink-0">
+      <div className="flex flex-col lg:flex-row lg:items-center gap-3 sm:gap-4 lg:gap-7">
+        <div className="grid grid-cols-1 min-[400px]:grid-cols-3 gap-1.5 min-[400px]:gap-2.5 sm:gap-5 lg:gap-6 shrink-0">
           {metrics.map((m) => {
             const Icon = m.icon;
             return (
-              <div key={m.label} className="flex items-center gap-3 min-w-0">
+              <div
+                key={m.label}
+                className="flex items-center justify-between min-[400px]:justify-start gap-2 sm:gap-2.5 min-w-0"
+              >
                 <span
-                  className={`flex w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] border items-center justify-center shrink-0 ${m.iconBox}`}
+                  className={`hidden md:flex w-9 h-9 rounded-xl border items-center justify-center shrink-0 ${m.iconBox}`}
                 >
-                  <Icon className="w-5 h-5" aria-hidden="true" />
+                  <Icon className="w-4 h-4" aria-hidden="true" />
                 </span>
-                <div className="min-w-0">
+                <div className="w-full min-[400px]:w-auto flex items-baseline justify-between min-[400px]:block min-w-0 gap-2">
                   <p
-                    className={`text-[12px] sm:text-[13px] font-extrabold uppercase tracking-[0.07em] leading-tight whitespace-nowrap ${m.labelColor}`}
+                    className={`text-[10.5px] sm:text-[11px] font-bold uppercase tracking-[0.06em] sm:tracking-[0.08em] leading-tight whitespace-nowrap ${m.labelColor}`}
                   >
                     {m.label}
                   </p>
                   <p
-                    className={`text-[22px] sm:text-[26px] font-extrabold leading-tight tracking-[-0.02em] ${m.valueColor}`}
+                    className={`text-[16px] min-[400px]:text-[17px] sm:text-[21px] lg:text-[24px] font-bold leading-tight tracking-[-0.025em] tabular-nums ${m.valueColor}`}
                   >
                     <RollingNumber value={m.value} />
                   </p>
@@ -72,34 +77,24 @@ export const TurnoutTracker = ({
           })}
         </div>
 
-        {/* Turnout Animated Progress Bar */}
-        <div className="flex-1 min-w-0 space-y-2 lg:border-l lg:border-white/15 lg:pl-7">
+        <div className="flex-1 min-w-0 space-y-1.5 lg:border-l lg:border-slate-200 dark:lg:border-white/12 lg:pl-6">
           <div className="flex items-center justify-between gap-3">
-            <span className="inline-flex items-center gap-2.5 text-[12.5px] sm:text-[14px] font-extrabold uppercase tracking-[0.07em] text-cyan-100">
-              <span className="w-8 h-8 rounded-[10px] border border-cyan-400/50 bg-cyan-500/25 text-cyan-200 flex items-center justify-center shrink-0">
-                <Gauge className="w-4.5 h-4.5" aria-hidden="true" />
-              </span>
-              Live Voter Turnout
+            <span className="inline-flex items-center gap-1.5 sm:gap-2 text-[10.5px] sm:text-[12px] font-bold uppercase tracking-[0.08em] text-slate-600 dark:text-slate-200">
+              <Gauge className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-600 dark:text-cyan-400" aria-hidden="true" />
+              Voter Turnout
             </span>
-            <span className="text-[22px] sm:text-[28px] font-extrabold text-white leading-none tracking-[-0.02em]">
+            <span className="text-[18px] sm:text-[22px] lg:text-[24px] font-bold text-slate-950 dark:text-white leading-none tracking-[-0.025em] tabular-nums">
               <RollingNumber value={clamped} decimals={1} suffix="%" />
             </span>
           </div>
 
-          <div className="relative h-4 rounded-full bg-white/15 overflow-hidden p-[2px]">
+          <div className="relative h-2.5 rounded-full bg-slate-200/85 dark:bg-white/12 overflow-hidden">
             <motion.div
+              initial={false}
               animate={{ width: `${clamped}%` }}
-              transition={{ type: "spring", stiffness: 100, damping: 20 }}
-              className="relative h-full rounded-full bg-gradient-to-r from-cyan-400 via-indigo-500 to-emerald-400 overflow-hidden"
-            >
-              {/* Luminous broadcast sweep shimmer */}
-              <motion.div
-                aria-hidden="true"
-                animate={{ x: ["-100%", "200%"] }}
-                transition={{ duration: 2.2, repeat: Infinity, ease: "linear" }}
-                className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent"
-              />
-            </motion.div>
+              transition={{ type: "spring", stiffness: 110, damping: 22 }}
+              className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-sky-500 to-emerald-500 dark:from-cyan-400 dark:via-indigo-500 dark:to-emerald-400"
+            />
           </div>
         </div>
       </div>

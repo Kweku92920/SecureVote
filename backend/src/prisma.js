@@ -10,14 +10,15 @@ const COLLECTIONS = {
   admin: "Admin",
   role: "Role",
   adminSession: "AdminSession",
+  voterSession: "VoterSession",
   auditLog: "AuditLog",
   smsBroadcast: "SmsBroadcast",
   smsDeliveryLog: "SmsDeliveryLog",
   smsJob: "SmsJob",
-  electionReport: "ElectionReport",
-  submissionEvent: "SubmissionEvent",
   setting: "Setting",
   authorizedDevice: "AuthorizedDevice",
+  reconciliationReport: "ReconciliationReport",
+  submissionEvent: "SubmissionEvent",
 };
 
 const stripWrappingQuotes = (input) => {
@@ -234,6 +235,9 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.adminSession).createIndex({ tokenHash: 1 }, { unique: true }),
     db.collection(COLLECTIONS.adminSession).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     db.collection(COLLECTIONS.adminSession).createIndex({ adminId: 1 }),
+    db.collection(COLLECTIONS.voterSession).createIndex({ voterId: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.voterSession).createIndex({ tokenHash: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.voterSession).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ createdAt: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ seq: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ event: 1, createdAt: -1 }),
@@ -243,9 +247,6 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.smsDeliveryLog).createIndex({ phone: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.smsJob).createIndex({ jobKey: 1 }, { unique: true }),
     db.collection(COLLECTIONS.smsJob).createIndex({ status: 1, nextAttemptAt: 1 }),
-    db.collection(COLLECTIONS.electionReport).createIndex({ electionId: 1 }, { unique: true }),
-    db.collection(COLLECTIONS.electionReport).createIndex({ generatedAt: -1 }),
-    db.collection(COLLECTIONS.submissionEvent).createIndex({ electionId: 1, outcome: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.setting).createIndex({ singleton: 1 }, { unique: true }),
     db.collection(COLLECTIONS.authorizedDevice).createIndex(
       { tokenHash: 1 },
@@ -257,6 +258,8 @@ const ensureIndexes = async (db) => {
     ),
     db.collection(COLLECTIONS.authorizedDevice).createIndex({ usedEnrollmentCodeHash: 1 }),
     db.collection(COLLECTIONS.authorizedDevice).createIndex({ status: 1, createdAt: -1 }),
+    db.collection(COLLECTIONS.reconciliationReport).createIndex({ electionId: 1, generatedAt: -1 }),
+    db.collection(COLLECTIONS.submissionEvent).createIndex({ outcome: 1, createdAt: -1 }),
   ]);
   globalStore.indexesReady = true;
 };
@@ -445,6 +448,7 @@ const DEFAULT_SETTINGS = {
   voteConfirmation: true,
   ballotSessionMinutes: 15,
   deviceRestrictionEnabled: false,
+  broadcastVisibilityMode: "live_results",
   smsSenderId: "SecureVote",
   arkeselPhoneBook: "SecureVote Voters",
 };
@@ -618,6 +622,15 @@ const makeCrudClient = (session = null) => {
         );
         if (!result) throw createError("P2025", "Election not found", 404);
         return serializeDoc(result);
+      },
+      updateMany: async ({ where, data } = {}) => {
+        const col = await getCollection("election");
+        const result = await col.updateMany(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          opts
+        );
+        return { count: result.modifiedCount ?? 0 };
       },
       delete: async ({ where }) => {
         const col = await getCollection("election");
@@ -1054,6 +1067,49 @@ const makeCrudClient = (session = null) => {
       },
     },
 
+    voterSession: {
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("voterSession");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      findMany: async (args = {}) => runQueryList("voterSession", args),
+      create: async ({ data }) => {
+        const col = await getCollection("voterSession");
+        const now = new Date();
+        const doc = {
+          ...sanitizeDataForWrite(data),
+          lastActiveAt: data?.lastActiveAt instanceof Date ? data.lastActiveAt : now,
+          createdAt: now,
+        };
+        try {
+          const result = await col.insertOne(doc, opts);
+          return serializeDoc({ _id: result.insertedId, ...doc });
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("voterSession");
+        try {
+          const result = await col.findOneAndUpdate(
+            toMongoFilter(where),
+            { $set: sanitizeDataForWrite(data) },
+            { returnDocument: "after", ...opts }
+          );
+          if (!result) throw createError("P2025", "Voter session not found", 404);
+          return serializeDoc(result);
+        } catch (err) {
+          throw mapMongoError(err);
+        }
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("voterSession");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
     auditLog: {
       findMany: async (args = {}) => runQueryList("auditLog", args),
       findFirst: async (args = {}) => {
@@ -1332,64 +1388,6 @@ const makeCrudClient = (session = null) => {
       },
     },
 
-    electionReport: {
-      findMany: async (args = {}) => runQueryList("electionReport", args),
-      findUnique: async ({ where, select } = {}) => {
-        const col = await getCollection("electionReport");
-        const doc = await col.findOne(toMongoFilter(where), opts);
-        return serializeDoc(doc, select);
-      },
-      upsert: async ({ where, update = {}, create = {} }) => {
-        const col = await getCollection("electionReport");
-        const filter = toMongoFilter(where);
-        const now = new Date();
-        const safeUpdate = sanitizeDataForWrite(update);
-        const safeCreate = sanitizeDataForWrite(create);
-        const insertOnly = {};
-        for (const [k, v] of Object.entries(safeCreate)) {
-          if (!(k in safeUpdate)) insertOnly[k] = v;
-        }
-        const updateDoc = {
-          $set: { ...safeUpdate, updatedAt: now },
-          $setOnInsert: { ...insertOnly, createdAt: now },
-        };
-        const result = await col.findOneAndUpdate(filter, updateDoc, {
-          upsert: true,
-          returnDocument: "after",
-          ...opts,
-        });
-        const doc = result?.value !== undefined ? result.value : result;
-        return serializeDoc(doc);
-      },
-      deleteMany: async ({ where } = {}) => {
-        const col = await getCollection("electionReport");
-        const result = await col.deleteMany(toMongoFilter(where), opts);
-        return { count: result.deletedCount };
-      },
-    },
-
-    submissionEvent: {
-      findMany: async (args = {}) => runQueryList("submissionEvent", args),
-      count: async ({ where } = {}) => {
-        const col = await getCollection("submissionEvent");
-        return col.countDocuments(toMongoFilter(where), opts);
-      },
-      create: async ({ data }) => {
-        const col = await getCollection("submissionEvent");
-        const doc = {
-          ...sanitizeDataForWrite(data),
-          createdAt: data?.createdAt instanceof Date ? data.createdAt : new Date(),
-        };
-        const result = await col.insertOne(doc, opts);
-        return serializeDoc({ _id: result.insertedId, ...doc });
-      },
-      deleteMany: async ({ where } = {}) => {
-        const col = await getCollection("submissionEvent");
-        const result = await col.deleteMany(toMongoFilter(where), opts);
-        return { count: result.deletedCount };
-      },
-    },
-
     setting: {
       upsert: async ({ where, update, create }) => {
         const col = await getCollection("setting");
@@ -1510,6 +1508,73 @@ const makeCrudClient = (session = null) => {
       },
     },
 
+    reconciliationReport: {
+      findMany: async (args = {}) => runQueryList("reconciliationReport", args),
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("reconciliationReport");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      findFirst: async ({ where, orderBy, select } = {}) => {
+        const col = await getCollection("reconciliationReport");
+        const options = { ...opts };
+        const sort = toMongoSort(orderBy);
+        if (sort) options.sort = sort;
+        const doc = await col.findOne(toMongoFilter(where), options);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("reconciliationReport");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("reconciliationReport");
+        const now = new Date();
+        const doc = {
+          ...sanitizeDataForWrite(data),
+          generatedAt: data?.generatedAt instanceof Date ? data.generatedAt : now,
+          createdAt: now,
+        };
+        const result = await col.insertOne(doc, opts);
+        return serializeDoc({ _id: result.insertedId, ...doc });
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("reconciliationReport");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
+    submissionEvent: {
+      findMany: async (args = {}) => runQueryList("submissionEvent", args),
+      findFirst: async ({ where, orderBy, select } = {}) => {
+        const col = await getCollection("submissionEvent");
+        const options = { ...opts };
+        const sort = toMongoSort(orderBy);
+        if (sort) options.sort = sort;
+        const doc = await col.findOne(toMongoFilter(where), options);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("submissionEvent");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("submissionEvent");
+        const doc = {
+          ...sanitizeDataForWrite(data),
+          createdAt: data?.createdAt instanceof Date ? data.createdAt : new Date(),
+        };
+        const result = await col.insertOne(doc, opts);
+        return serializeDoc({ _id: result.insertedId, ...doc });
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("submissionEvent");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
     $transaction: async (input) => {
       if (Array.isArray(input)) {
         return Promise.all(input);
@@ -1574,8 +1639,8 @@ const MEMORY_UNIQUE_INDEXES = {
   admin: [["username"]],
   role: [["name"]],
   adminSession: [["tokenHash"]],
+  voterSession: [["voterId"], ["tokenHash"]],
   smsJob: [["jobKey"]],
-  electionReport: [["electionId"]],
   setting: [["singleton"]],
   authorizedDevice: [["tokenHash"], ["enrollmentCodeHash"]],
 };
@@ -1622,6 +1687,12 @@ const MEMORY_DEFAULT_FIELDS = {
     isLocked: false,
   }),
   adminSession: () => ({}),
+  voterSession: () => ({
+    deviceId: null,
+    deviceHint: "",
+    createdIp: "",
+    lastActiveAt: new Date(),
+  }),
   auditLog: () => ({}),
   smsBroadcast: () => ({}),
   smsDeliveryLog: () => ({}),
@@ -1635,8 +1706,6 @@ const MEMORY_DEFAULT_FIELDS = {
     lastError: null,
     completedAt: null,
   }),
-  electionReport: () => ({}),
-  submissionEvent: () => ({ outcome: "rejected" }),
   setting: () => ({ ...DEFAULT_SETTINGS }),
   authorizedDevice: () => ({
     notes: "",
@@ -1656,6 +1725,10 @@ const MEMORY_DEFAULT_FIELDS = {
     approvedBy: null,
     approvedAt: null,
     revokedAt: null,
+  }),
+  reconciliationReport: () => ({}),
+  submissionEvent: () => ({
+    electionIds: [],
   }),
 };
 
@@ -1863,7 +1936,7 @@ const makeMemoryCrud = (store, name) => {
       createOne(data, {
         enforceElectionFk: name === "position" || name === "candidate",
         stringifyElectionId: name === "position" || name === "candidate",
-        withUpdatedAt: !["vote", "adminSession", "auditLog", "smsBroadcast", "smsDeliveryLog"].includes(name),
+        withUpdatedAt: !["vote", "adminSession", "voterSession", "auditLog", "smsBroadcast", "smsDeliveryLog"].includes(name),
       }),
     createMany: async ({ data = [] } = {}) => {
       if (!Array.isArray(data) || data.length === 0) {
@@ -1948,6 +2021,7 @@ const makeMemoryCrud = (store, name) => {
       const [removed] = store[name].splice(idx, 1);
       if (name === "voter") {
         store.vote = store.vote.filter((v) => v.voterId !== removed.id);
+        store.voterSession = (store.voterSession || []).filter((s) => s.voterId !== removed.id);
       } else if (name === "election") {
         store.position = store.position.filter((p) => p.electionId !== removed.id);
         store.candidate = store.candidate.filter((c) => c.electionId !== removed.id);
@@ -1966,6 +2040,7 @@ const makeMemoryCrud = (store, name) => {
       if (targets.length && name === "voter") {
         const idSet = new Set(targets.map((t) => t.id));
         store.vote = store.vote.filter((v) => !idSet.has(v.voterId));
+        store.voterSession = (store.voterSession || []).filter((s) => !idSet.has(s.voterId));
       } else if (targets.length && name === "election") {
         const idSet = new Set(targets.map((t) => t.id));
         store.position = store.position.filter((p) => !idSet.has(p.electionId));

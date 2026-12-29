@@ -5,6 +5,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { cached } from "./cacheService.js";
 import { hydrateElectionsWithCandidates } from "./candidateService.js";
+import { isElectionPastEndTime, toTimestamp } from "./electionLifecycleService.js";
 
 const safeCodeEqual = (stored, provided) => {
   const a = typeof stored === "string" ? stored.trim().toUpperCase() : "";
@@ -19,8 +20,8 @@ const safeCodeEqual = (stored, provided) => {
 
 const ACTIVE_STATUS = "active";
 
-export const getActivePositions = async (prisma) =>
-  cached("positions:active", async () => {
+export const getActivePositions = async (prisma, { now = new Date() } = {}) => {
+  const cachedPositions = await cached("positions:active", async () => {
     const elections = await prisma.election.findMany({
       where: { status: ACTIVE_STATUS },
       orderBy: { createdAt: "asc" },
@@ -70,6 +71,7 @@ export const getActivePositions = async (prisma) =>
           description: pos.description || election.description,
           maxCandidates: pos.maxCandidates ?? null,
           status: election.status,
+          endTime: election.endTime ? new Date(election.endTime).toISOString() : null,
           candidates: groups.get(matchedTitle) || [],
         });
       }
@@ -85,6 +87,7 @@ export const getActivePositions = async (prisma) =>
           description: election.description,
           maxCandidates: null,
           status: election.status,
+          endTime: election.endTime ? new Date(election.endTime).toISOString() : null,
           candidates: groupCandidates,
         });
       }
@@ -92,6 +95,10 @@ export const getActivePositions = async (prisma) =>
       return orderedEntries;
     });
   });
+
+  const checkNow = now instanceof Date ? now : new Date(now);
+  return cachedPositions.filter((pos) => !isElectionPastEndTime({ endTime: pos.endTime }, checkNow));
+};
 
 const findCandidate = (position, candidateId) => {
   const candidates = Array.isArray(position.candidates) ? position.candidates : [];
@@ -173,14 +180,16 @@ const buildSmsSummary = (voter) =>
 
 export const checkBallotConfirmationStatus = async (
   prisma,
-  { voterId, submissionId = null, secretCode = null } = {}
+  { voterId, submissionId = null, secretCode = null, authenticatedVoterId = null } = {}
 ) => {
   const cleanVoterId = typeof voterId === "string" ? voterId.trim() : "";
   const cleanSubmissionId = sanitizeSubmissionId(submissionId);
   const cleanSecret =
     typeof secretCode === "string" ? secretCode.trim().toUpperCase() : "";
+  const sessionMatches =
+    Boolean(authenticatedVoterId) && String(authenticatedVoterId).trim() === cleanVoterId;
 
-  if (!cleanVoterId || (!cleanSubmissionId && !cleanSecret)) {
+  if (!cleanVoterId || (!sessionMatches && !cleanSubmissionId && !cleanSecret)) {
     return {
       confirmationStatus: "unknown",
       recorded: null,
@@ -218,7 +227,7 @@ export const checkBallotConfirmationStatus = async (
     voter.lastSubmissionId === cleanSubmissionId;
   const matchedSecret = Boolean(cleanSecret) && safeCodeEqual(voter.secretCode, cleanSecret);
 
-  if (!matchedSubmission && !matchedSecret) {
+  if (!sessionMatches && !matchedSubmission && !matchedSecret) {
     return {
       confirmationStatus: "unknown",
       recorded: null,
@@ -286,12 +295,14 @@ export const submitFullBallot = async (
     shouldAbort = null,
     revokeAccess,
     revokeAccessData = null,
+    revokeSessions = false,
     voterUpdateExtra = null,
   }
 ) => {
   const cleanSubmissionId = sanitizeSubmissionId(submissionId);
   const cleanSecret = typeof secretCode === "string" ? secretCode.trim() : "";
-  const activePositions = await getActivePositions(prisma);
+  const now = new Date();
+  const activePositions = await getActivePositions(prisma, { now });
   const electionIds = [...new Set(activePositions.map((p) => p.electionId))];
   const activeKeys = new Set(activePositions.map((p) => `${p.electionId}:${p.title}`));
 
@@ -387,9 +398,10 @@ export const submitFullBallot = async (
     return {
       ok: false,
       status: 400,
+      code: "ELECTION_ENDED",
       confirmationStatus: "failed_retryable",
-      canRetry: true,
-      message: "No active positions are open for voting.",
+      canRetry: false,
+      message: "Voting has ended or no active positions are currently open.",
     };
   }
 
@@ -400,6 +412,38 @@ export const submitFullBallot = async (
       confirmationStatus: "failed_retryable",
       canRetry: true,
     };
+  }
+
+  // Fresh backend DB verification of every targeted election's status and endTime before committing.
+  const targetElectionIds = [...new Set(validation.votes.map((v) => v.electionId))];
+  const freshElections = await prisma.election.findMany({
+    where: { id: { in: targetElectionIds } },
+  });
+  const freshById = new Map(freshElections.map((e) => [e.id, e]));
+  const commitCheckNow = new Date();
+  for (const eid of targetElectionIds) {
+    const el = freshById.get(eid);
+    if (!el || el.status !== ACTIVE_STATUS) {
+      return {
+        ok: false,
+        status: 400,
+        code: "ELECTION_ENDED",
+        confirmationStatus: "failed_retryable",
+        canRetry: false,
+        message: "Voting has ended for this election. No further votes can be accepted.",
+      };
+    }
+    const endMs = toTimestamp(el.endTime);
+    if (endMs !== null && commitCheckNow.getTime() >= endMs) {
+      return {
+        ok: false,
+        status: 400,
+        code: "ELECTION_ENDED",
+        confirmationStatus: "failed_retryable",
+        canRetry: false,
+        message: "This election has reached its scheduled end time. Voting is now closed.",
+      };
+    }
   }
 
   const votedAt = new Date();
@@ -445,6 +489,10 @@ export const submitFullBallot = async (
 
       if (!revokeAccessData && typeof revokeAccess === "function") {
         await revokeAccess(tx, voterId);
+      }
+
+      if ((revokeAccessData || revokeSessions) && typeof tx.voterSession?.deleteMany === "function") {
+        await tx.voterSession.deleteMany({ where: { voterId } });
       }
 
       return records;

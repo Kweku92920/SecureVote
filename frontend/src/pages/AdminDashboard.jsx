@@ -12,6 +12,7 @@ import {
   CalendarCheck,
   Tv,
   Megaphone,
+  Lock,
 } from "lucide-react";
 import StatCard from "../components/StatCard";
 import useLivePolling from "../hooks/useLivePolling";
@@ -43,11 +44,13 @@ const AdminDashboard = ({ user }) => {
   const canBroadcastResults = hasPermission(user, "results:broadcast");
 
   const fetchDashboardBundle = useCallback(async () => {
-    const [dashboard, podium] = await Promise.all([
+    const [dashboard, modeInfo] = await Promise.all([
       api.get("/dashboard"),
-      api.get("/results/podium"),
+      api.get("/broadcast/mode"),
     ]);
-    return { dashboard, podium };
+    const isConfidentialMode = modeInfo?.broadcastVisibilityMode === "confidential";
+    const podium = isConfidentialMode ? [] : await api.get("/results/podium");
+    return { dashboard, podium, mode: isConfidentialMode ? "confidential" : "live_results" };
   }, []);
 
   const {
@@ -61,6 +64,12 @@ const AdminDashboard = ({ user }) => {
 
   const dashboard = bundle?.dashboard;
   const podiumResults = useMemo(() => bundle?.podium || [], [bundle?.podium]);
+  const isConfidential = useMemo(
+    () =>
+      bundle?.mode === "confidential" ||
+      podiumResults.some((row) => row.broadcastVisibilityMode === "confidential"),
+    [bundle?.mode, podiumResults]
+  );
   const stats = dashboard?.stats || {};
   const activeElections = useMemo(
     () => (dashboard?.elections || []).filter((election) => election.status === "active"),
@@ -212,13 +221,19 @@ const AdminDashboard = ({ user }) => {
         <Card className="lg:col-span-8 overflow-hidden flex flex-col">
           <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-[16px] font-bold text-[var(--sv-text)]">Live tally preview</h2>
+              <h2 className="text-[16px] font-bold text-[var(--sv-text)]">
+                {isConfidential
+                  ? activeElections[0]?.title || "Election participation"
+                  : "Live tally preview"}
+              </h2>
               <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5">
-                Current front-runners across contested positions
+                {isConfidential
+                  ? "Verified voter participation counts"
+                  : "Current front-runners across contested positions"}
               </p>
             </div>
             <Button variant="secondary" size="sm" onClick={() => navigate("/admin/results")}>
-              Full live board
+              {isConfidential ? "View participation" : "Full live board"}
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </Button>
           </div>
@@ -228,6 +243,48 @@ const AdminDashboard = ({ user }) => {
               {[0, 1, 2].map((i) => (
                 <Skeleton key={i} className="h-16 w-full" />
               ))}
+            </div>
+          ) : isConfidential ? (
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="flex items-start gap-3 p-4 rounded-[14px] bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-400/25">
+                <Lock className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="text-[14px] font-bold text-[var(--sv-text)]">
+                    Candidate results are hidden
+                  </p>
+                  <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5">
+                    Only aggregate ballot counts and verified voter participation statuses are available across public-facing displays.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-4 rounded-[14px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
+                  <p className="text-[11.5px] font-bold uppercase tracking-[0.05em] text-[var(--sv-text-muted)]">
+                    Eligible Voters
+                  </p>
+                  <p className="text-[24px] font-extrabold text-[var(--sv-text)] tabular-nums mt-1">
+                    <AnimatedNumber value={stats.verifiedVoters ?? 0} />
+                  </p>
+                </div>
+                <div className="p-4 rounded-[14px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
+                  <p className="text-[11.5px] font-bold uppercase tracking-[0.05em] text-[var(--sv-text-muted)]">
+                    Ballots Cast
+                  </p>
+                  <p className="text-[24px] font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1">
+                    <AnimatedNumber value={stats.votersWhoVoted ?? 0} />
+                  </p>
+                </div>
+                <div className="p-4 rounded-[14px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
+                  <p className="text-[11.5px] font-bold uppercase tracking-[0.05em] text-[var(--sv-text-muted)]">
+                    Remaining Ballots
+                  </p>
+                  <p className="text-[24px] font-extrabold text-[var(--sv-text)] tabular-nums mt-1">
+                    <AnimatedNumber
+                      value={Math.max((stats.verifiedVoters ?? 0) - (stats.votersWhoVoted ?? 0), 0)}
+                    />
+                  </p>
+                </div>
+              </div>
             </div>
           ) : podiumResults.length === 0 ? (
             <div className="p-6">

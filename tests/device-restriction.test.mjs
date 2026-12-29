@@ -78,19 +78,40 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const { port } = server.address();
 const baseUrl = `http://127.0.0.1:${port}`;
 
-const extractCookiePair = (res, name = DEVICE_COOKIE_NAME) => {
+const extractAllCookies = (res) => {
   const list = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
-  for (const header of list) {
-    if (header.startsWith(`${name}=`)) {
-      return header.split(";")[0];
-    }
+  if (list.length) {
+    return list
+      .map((header) => header.split(";")[0])
+      .filter((pair) => pair.includes("="));
   }
   const single = res.headers.get("set-cookie");
-  if (single && single.includes(`${name}=`)) {
-    const match = single.match(new RegExp(`(?:^|,\\s*)(${name}=[^;]+)`));
-    if (match) return match[1];
+  if (!single) return [];
+  return single
+    .split(/,\s*(?=[^;=\s]+=)/)
+    .map((header) => header.split(";")[0])
+    .filter((pair) => pair.includes("="));
+};
+
+const mergeCookiePairs = (...sources) => {
+  const map = new Map();
+  for (const src of sources) {
+    if (!src) continue;
+    const parts = Array.isArray(src) ? src : String(src).split(";").map((s) => s.trim());
+    for (const part of parts) {
+      if (!part || !part.includes("=")) continue;
+      const eq = part.indexOf("=");
+      map.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
+    }
   }
-  return "";
+  return Array.from(map.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join("; ");
+};
+
+const extractCookiePair = (res, name = DEVICE_COOKIE_NAME) => {
+  const pairs = extractAllCookies(res);
+  return pairs.find((pair) => pair.startsWith(`${name}=`)) || "";
 };
 
 const req = async (method, urlPath, { body, headers = {}, token, cookie } = {}) => {
@@ -201,8 +222,19 @@ try {
   // Eligible voter can sign in and load ballot on any unregistered device when restriction is OFF
   r = await req("POST", "/api/auth/voter", { body: { secretCode: voter1.secretCode } });
   assert.equal(r.status, 200);
-  r = await req("GET", `/api/positions/active?voterId=${voter1.id}`);
+  const v1OffToken = r.json.sessionToken;
+  const v1OffCookie = mergeCookiePairs(extractAllCookies(r));
+  r = await req("GET", `/api/positions/active?voterId=${voter1.id}`, {
+    token: v1OffToken,
+    cookie: v1OffCookie,
+  });
   assert.equal(r.status, 200);
+  // Cleanly log out before testing Device Restriction ON with the same voter code
+  const v1OffLogout = await req("POST", "/api/auth/voter/logout", {
+    token: v1OffToken,
+    cookie: v1OffCookie,
+  });
+  assert.equal(v1OffLogout.status, 200);
 
   // Non-Super Admin (even with settings:manage!) CANNOT enable or disable deviceRestrictionEnabled
   const adminToggleDenied = await req("PUT", "/api/settings", {
@@ -311,15 +343,19 @@ try {
     body: { secretCode: voter1.secretCode },
   });
   assert.equal(r.status, 200);
+  const v1AlphaToken = r.json.sessionToken;
+  const v1AlphaCookie = mergeCookiePairs(boothAlphaCookie, extractAllCookies(r));
 
   // Same authorized device works across DIFFERENT networks (Wi-Fi -> mobile data IP changes)
   r = await req("GET", `/api/positions/active?voterId=${voter1.id}`, {
-    cookie: boothAlphaCookie,
+    token: v1AlphaToken,
+    cookie: v1AlphaCookie,
     headers: { "X-Forwarded-For": "198.51.100.44" },
   });
   assert.equal(r.status, 200);
   r = await req("GET", `/api/positions/active?voterId=${voter1.id}`, {
-    cookie: boothAlphaCookie,
+    token: v1AlphaToken,
+    cookie: v1AlphaCookie,
     headers: { "X-Forwarded-For": "203.0.113.88" },
   });
   assert.equal(r.status, 200);
@@ -391,22 +427,31 @@ try {
   assert.equal(s1.status, 200);
   assert.equal(s2.status, 200);
 
+  // Sign in voter 2 on Tablet Bravo
+  const v2BravoLogin = await req("POST", "/api/auth/voter", {
+    cookie: bravoCookie,
+    body: { secretCode: voter2.secretCode },
+  });
+  assert.equal(v2BravoLogin.status, 200);
+  const v2BravoToken = v2BravoLogin.json.sessionToken;
+  const v2BravoCookie = mergeCookiePairs(bravoCookie, extractAllCookies(v2BravoLogin));
+
   // Both devices submit ballots concurrently for different voters
   const [b1, b2] = await Promise.all([
     req("POST", "/api/ballots/submit", {
-      cookie: boothAlphaCookie,
+      token: v1AlphaToken,
+      cookie: v1AlphaCookie,
       body: {
         voterId: voter1.id,
-        secretCode: voter1.secretCode,
         submissionId: "multi-dev-1",
         votes: [{ positionId: `${election.id}:President`, candidateId: candidate.id }],
       },
     }),
     req("POST", "/api/ballots/submit", {
-      cookie: bravoCookie,
+      token: v2BravoToken,
+      cookie: v2BravoCookie,
       body: {
         voterId: voter2.id,
-        secretCode: voter2.secretCode,
         submissionId: "multi-dev-2",
         votes: [{ positionId: `${election.id}:President`, candidateId: candidate.id }],
       },

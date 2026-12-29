@@ -23,13 +23,12 @@ const ElectionCard = ({
   candidates,
   votes,
   status,
-  reconciliationStatus,
   colorIndex = 0,
   onDetails,
-  onViewReport,
   onStatusChange,
   onEdit,
   onDelete,
+  onViewReport,
 }) => {
   const action = statusActionMeta[status] || statusActionMeta.draft;
   const ActionIcon = action.icon;
@@ -44,14 +43,7 @@ const ElectionCard = ({
             <h3 className="text-[16px] font-bold text-[var(--sv-text)] leading-snug min-w-0">
               {title}
             </h3>
-            <div className="flex flex-col items-end gap-1.5 shrink-0">
-              <Badge tone={statusToTone(status)}>{statusLabel[status] || status}</Badge>
-              {reconciliationStatus && (
-                <Badge tone={reconciliationStatus === "reconciled" ? "success" : "danger"}>
-                  {reconciliationStatus === "reconciled" ? "Reconciled" : "Discrepancy"}
-                </Badge>
-              )}
-            </div>
+            <Badge tone={statusToTone(status)}>{statusLabel[status] || status}</Badge>
           </div>
 
           <p className="text-[12.5px] font-semibold text-[var(--sv-text-muted)] tabular-nums">
@@ -78,13 +70,13 @@ const ElectionCard = ({
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               {onDetails && (
                 <Button variant="secondary" size="sm" onClick={onDetails}>
                   Details
                 </Button>
               )}
-              {onViewReport && (
+              {onViewReport && status === "ended" && (
                 <Button variant="secondary" size="sm" onClick={onViewReport}>
                   <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
                   Report

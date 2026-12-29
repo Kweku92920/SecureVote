@@ -1,0 +1,443 @@
+import React, { useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import {
+  CheckCircle2,
+  Clock,
+  Search,
+  UserCheck,
+  Users,
+  Vote,
+  Hourglass,
+  X,
+} from "lucide-react";
+import RollingNumber from "./RollingNumber";
+
+const formatSubmittedAt = (isoString) => {
+  if (!isoString) return "—";
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return "—";
+  try {
+    return date.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return date.toLocaleTimeString();
+  }
+};
+
+const FILTER_OPTIONS = [
+  { key: "all", label: "All" },
+  { key: "voted", label: "Voted" },
+  { key: "not_voted", label: "Not Yet Voted" },
+];
+
+const ConfidentialBroadcastView = ({
+  participation,
+  variant = "broadcast",
+}) => {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const voters = useMemo(
+    () => (Array.isArray(participation?.voters) ? participation.voters : []),
+    [participation]
+  );
+
+  const eligibleVoters =
+    typeof participation?.eligibleVoters === "number"
+      ? participation.eligibleVoters
+      : voters.length;
+  const ballotsCast =
+    typeof participation?.ballotsCast === "number"
+      ? participation.ballotsCast
+      : voters.filter((v) => v.hasVoted).length;
+  const remainingBallots =
+    typeof participation?.remainingBallots === "number"
+      ? participation.remainingBallots
+      : Math.max(eligibleVoters - ballotsCast, 0);
+  const turnoutPct =
+    eligibleVoters > 0
+      ? Number(((ballotsCast / eligibleVoters) * 100).toFixed(1))
+      : 0;
+
+  const filteredVoters = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return voters.filter((voter) => {
+      if (statusFilter === "voted" && !voter.hasVoted) return false;
+      if (statusFilter === "not_voted" && voter.hasVoted) return false;
+      if (!query) return true;
+      return String(voter.name || "").toLowerCase().includes(query);
+    });
+  }, [voters, searchQuery, statusFilter]);
+
+  const filterCounts = useMemo(
+    () => ({
+      all: eligibleVoters,
+      voted: ballotsCast,
+      not_voted: remainingBallots,
+    }),
+    [eligibleVoters, ballotsCast, remainingBallots]
+  );
+
+  const isBroadcast = variant === "broadcast";
+
+  const surfaceClass = isBroadcast
+    ? "bg-white/85 dark:bg-[#0d1328]/80 border border-slate-200/90 dark:border-white/12 shadow-[0_14px_38px_-22px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_46px_-22px_rgba(0,0,0,0.75)] backdrop-blur-xl"
+    : "bg-[var(--sv-surface)] border border-[var(--sv-border)] shadow-[var(--sv-shadow-sm)]";
+
+  const kpiItems = [
+    {
+      key: "eligible",
+      label: "Eligible Voters",
+      value: eligibleVoters,
+      sublabel: "Verified on roll",
+      icon: Users,
+      accentBar: "from-indigo-500 to-violet-500",
+      iconClass:
+        "bg-indigo-50 text-indigo-600 border-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-400/25",
+      valueClass: "text-slate-950 dark:text-white",
+    },
+    {
+      key: "cast",
+      label: "Ballots Cast",
+      value: ballotsCast,
+      sublabel: `${turnoutPct.toFixed(1)}% participation`,
+      icon: UserCheck,
+      accentBar: "from-emerald-500 to-teal-500",
+      iconClass:
+        "bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-400/25",
+      valueClass: "text-emerald-700 dark:text-emerald-300",
+    },
+    {
+      key: "remaining",
+      label: "Remaining Ballots",
+      value: remainingBallots,
+      sublabel: "Yet to submit",
+      icon: Hourglass,
+      accentBar: "from-amber-400 to-orange-500",
+      iconClass:
+        "bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-400/25",
+      valueClass: "text-slate-950 dark:text-white",
+    },
+  ];
+
+  return (
+    <div className="w-full space-y-4 sm:space-y-5 font-sans">
+      {/* KPI Strip: ONLY Eligible Voters, Ballots Cast, Remaining Ballots */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        {kpiItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <div
+              key={item.key}
+              className={`relative overflow-hidden rounded-[20px] ${surfaceClass}`}
+            >
+              <div
+                aria-hidden="true"
+                className={`h-1 w-full bg-gradient-to-r ${item.accentBar}`}
+              />
+              <div className="p-4 sm:p-5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[12px] sm:text-[12.5px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
+                    {item.label}
+                  </p>
+                  <p
+                    className={`mt-1 text-[30px] sm:text-[36px] lg:text-[42px] font-bold leading-none tracking-[-0.03em] tabular-nums ${item.valueClass}`}
+                  >
+                    <RollingNumber value={item.value} />
+                  </p>
+                  <p className="mt-1.5 text-[12px] sm:text-[12.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                    {item.sublabel}
+                  </p>
+                </div>
+                <span
+                  className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl border flex items-center justify-center shrink-0 ${item.iconClass}`}
+                >
+                  <Icon className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Circular Participation Progress */}
+      <div className={`rounded-[20px] px-5 sm:px-6 py-4 sm:py-5 flex flex-col sm:flex-row items-center justify-between gap-4 sm:gap-6 ${surfaceClass}`}>
+        <div className="text-center sm:text-left space-y-1 min-w-0">
+          <p className="text-[12px] sm:text-[13px] font-bold uppercase tracking-[0.14em] text-indigo-600 dark:text-indigo-400">
+            PROGRESS
+          </p>
+          <p className="text-[18px] sm:text-[22px] font-bold text-slate-950 dark:text-white tracking-[-0.02em] tabular-nums">
+            <RollingNumber value={ballotsCast} />{" "}
+            <span className="text-slate-400 dark:text-slate-500 font-semibold">/</span>{" "}
+            <RollingNumber value={eligibleVoters} />{" "}
+            <span className="text-[13.5px] sm:text-[14.5px] font-semibold text-slate-500 dark:text-slate-400">
+              ballots submitted
+            </span>
+          </p>
+          <p className="text-[12.5px] sm:text-[13px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+            <RollingNumber value={remainingBallots} /> remaining
+          </p>
+        </div>
+
+        <div className="relative w-28 h-28 sm:w-32 sm:h-32 shrink-0 flex items-center justify-center">
+          <svg
+            viewBox="0 0 120 120"
+            className="w-full h-full -rotate-90"
+            role="img"
+            aria-label={`Progress ${turnoutPct.toFixed(1)} percent`}
+          >
+            <defs>
+              <linearGradient id="sv-confidential-progress-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#6366f1" />
+                <stop offset="50%" stopColor="#14b8a6" />
+                <stop offset="100%" stopColor="#10b981" />
+              </linearGradient>
+            </defs>
+            <circle
+              cx="60"
+              cy="60"
+              r="50"
+              fill="none"
+              strokeWidth="10"
+              className="stroke-slate-200/85 dark:stroke-white/10"
+            />
+            <motion.circle
+              cx="60"
+              cy="60"
+              r="50"
+              fill="none"
+              stroke="url(#sv-confidential-progress-grad)"
+              strokeWidth="10"
+              strokeLinecap="round"
+              strokeDasharray={2 * Math.PI * 50}
+              initial={false}
+              animate={{
+                strokeDashoffset:
+                  2 * Math.PI * 50 * (1 - Math.min(Math.max(turnoutPct, 0), 100) / 100),
+              }}
+              transition={{ duration: 0.7, ease: "easeOut" }}
+            />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+            <span className="text-[20px] sm:text-[22px] font-bold leading-none text-slate-950 dark:text-white tracking-[-0.02em] tabular-nums">
+              {turnoutPct.toFixed(1)}%
+            </span>
+            <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+              PROGRESS
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Live Verified Voters Participation Table */}
+      <section className={`rounded-[22px] overflow-hidden ${surfaceClass}`}>
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-200/80 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Vote className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+              <h2 className="text-[16px] sm:text-[17px] font-bold text-slate-950 dark:text-white tracking-[-0.015em]">
+                Verified Voter Participation
+              </h2>
+            </div>
+            <p className="text-[12px] sm:text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              {eligibleVoters} verified · {ballotsCast} voted · {remainingBallots} not yet voted
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full lg:w-auto">
+            {/* Search input */}
+            <div className="relative w-full sm:w-56">
+              <Search
+                className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search verified voter..."
+                aria-label="Search verified voters"
+                className="w-full h-9 pl-8 pr-8 rounded-xl text-[13px] font-medium bg-slate-100/85 dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/12 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/35"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Interactive status filter segmented control */}
+            <div
+              role="tablist"
+              aria-label="Filter voters by status"
+              className="inline-flex items-center p-1 rounded-xl bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/10 w-full sm:w-auto"
+            >
+              {FILTER_OPTIONS.map((opt) => {
+                const active = statusFilter === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setStatusFilter(opt.key)}
+                    className={`flex-1 sm:flex-initial px-2.5 sm:px-3 py-1 rounded-lg text-[12px] font-semibold transition-all duration-150 whitespace-nowrap tabular-nums ${
+                      active
+                        ? "bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-sm"
+                        : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    {opt.label}{" "}
+                    <span className="opacity-70">{filterCounts[opt.key]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {filteredVoters.length === 0 ? (
+          <div className="px-6 py-12 text-center">
+            <Users className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-600 mb-2.5" aria-hidden="true" />
+            <p className="text-[14px] font-semibold text-slate-700 dark:text-slate-200">
+              {voters.length === 0
+                ? "No verified voters registered yet"
+                : "No voters match your current filter"}
+            </p>
+            <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-1">
+              {voters.length === 0
+                ? "Verified voters will appear here automatically as soon as they are added and approved."
+                : "Try clearing the search box or switching to All voters."}
+            </p>
+          </div>
+        ) : (
+          <div className={isBroadcast ? "max-h-[42vh] sm:max-h-[46vh] overflow-y-auto" : "max-h-[520px] overflow-y-auto"}>
+            {/* Desktop / Tablet Table */}
+            <div className="hidden sm:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-[#0f1630]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-white/10">
+                  <tr className="text-[11.5px] font-bold uppercase tracking-[0.07em] text-slate-500 dark:text-slate-400">
+                    <th className="py-3 pl-6 pr-4">Voter Name</th>
+                    <th className="py-3 px-4">Voting Status</th>
+                    <th className="py-3 pl-4 pr-6 text-right">Submitted At</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                  {filteredVoters.map((voter) => {
+                    const initial = String(voter.name || "?").trim().charAt(0).toUpperCase();
+                    return (
+                      <motion.tr
+                        key={voter.id}
+                        layout="position"
+                        initial={false}
+                        animate={{
+                          backgroundColor: "transparent",
+                        }}
+                        className={`transition-colors duration-200 ${
+                          voter.hasVoted
+                            ? "hover:bg-emerald-50/50 dark:hover:bg-emerald-500/[0.06]"
+                            : "hover:bg-slate-50/70 dark:hover:bg-white/[0.03]"
+                        }`}
+                      >
+                        <td className="py-3 pl-6 pr-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              aria-hidden="true"
+                              className={`w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-bold shrink-0 ${
+                                voter.hasVoted
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                  : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300"
+                              }`}
+                            >
+                              {initial}
+                            </span>
+                            <span className="text-[14px] font-semibold text-slate-900 dark:text-white truncate">
+                              {voter.name}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          {voter.hasVoted ? (
+                            <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-emerald-700 dark:text-emerald-400">
+                              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              Voted
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-slate-500 dark:text-slate-400">
+                              <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              Not Yet Voted
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 pl-4 pr-6 text-right text-[13px] font-medium text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
+                          {voter.hasVoted ? formatSubmittedAt(voter.votedAt) : "—"}
+                        </td>
+                      </motion.tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card List (< 640px) — zero horizontal scrolling */}
+            <ul className="sm:hidden divide-y divide-slate-100 dark:divide-white/[0.07]">
+              {filteredVoters.map((voter) => {
+                const initial = String(voter.name || "?").trim().charAt(0).toUpperCase();
+                return (
+                  <li
+                    key={voter.id}
+                    className="px-4 py-3 flex items-start justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        className={`w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-bold shrink-0 ${
+                          voter.hasVoted
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                            : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300"
+                        }`}
+                      >
+                        {initial}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-semibold text-slate-900 dark:text-white truncate">
+                          {voter.name}
+                        </p>
+                        <p className="text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                          {voter.hasVoted ? formatSubmittedAt(voter.votedAt) : "Awaiting submission"}
+                        </p>
+                      </div>
+                    </div>
+                    {voter.hasVoted ? (
+                      <span className="inline-flex items-center gap-1 text-[12px] font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0 pt-0.5">
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Voted
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 pt-0.5">
+                        <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                        Not Yet Voted
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};
+
+export default ConfidentialBroadcastView;
