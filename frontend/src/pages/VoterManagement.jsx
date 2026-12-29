@@ -54,13 +54,11 @@ const VoterManagement = ({ user }) => {
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isDeletingAll, setIsDeletingAll] = useState(false);
   const [isImportCsvOpen, setIsImportCsvOpen] = useState(false);
-  const [activeImportJob, setActiveImportJob] = useState(null);
   const [voters, setVoters] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedVoters, setSelectedVoters] = useState([]);
   const [smsConfigured, setSmsConfigured] = useState(true);
   const [sendingSmsIds, setSendingSmsIds] = useState([]);
-  const [revokingSessionIds, setRevokingSessionIds] = useState([]);
   const [bulkSendingSms, setBulkSendingSms] = useState(false);
   const confirm = useConfirm();
 
@@ -84,52 +82,7 @@ const VoterManagement = ({ user }) => {
 
   useEffect(() => {
     loadVoters();
-    if (canImport) {
-      api
-        .get("/voters/import/jobs")
-        .then((jobs) => {
-          const running = Array.isArray(jobs)
-            ? jobs.find((j) => ["queued", "processing", "recovering"].includes(j.status))
-            : null;
-          if (running) setActiveImportJob(running);
-        })
-        .catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Poll active background import while modal is closed so the banner stays live
-  useEffect(() => {
-    if (
-      !activeImportJob?.id ||
-      isImportCsvOpen ||
-      !["queued", "processing", "recovering"].includes(activeImportJob.status)
-    ) {
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = window.setInterval(async () => {
-      try {
-        const fresh = await api.get(`/voters/import/jobs/${activeImportJob.id}`);
-        if (cancelled) return;
-        setActiveImportJob(fresh);
-        if (fresh.status === "completed") {
-          toast.success(
-            `Import complete: ${fresh.successfulRows.toLocaleString()} added${
-              fresh.duplicateRows ? `, ${fresh.duplicateRows.toLocaleString()} duplicates` : ""
-            }${fresh.failedRows ? `, ${fresh.failedRows.toLocaleString()} failed` : ""}.`
-          );
-          loadVoters();
-        }
-      } catch {
-        // transient poll error ignored
-      }
-    }, 1000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activeImportJob?.id, activeImportJob?.status, isImportCsvOpen]);
 
   const handleAddVoter = async (newVoter) => {
     try {
@@ -153,16 +106,17 @@ const VoterManagement = ({ user }) => {
     }
   };
 
-  const handleImportComplete = async (completedJob) => {
-    setActiveImportJob(completedJob);
-    toast.success(
-      `Import complete: ${Number(completedJob.successfulRows ?? 0).toLocaleString()} added${
-        completedJob.updatedRows ? `, ${Number(completedJob.updatedRows).toLocaleString()} updated` : ""
-      }${completedJob.duplicateRows ? `, ${Number(completedJob.duplicateRows).toLocaleString()} duplicates` : ""}${
-        completedJob.failedRows ? `, ${Number(completedJob.failedRows).toLocaleString()} failed` : ""
-      }.`
-    );
-    await loadVoters();
+  const handleBulkImport = async (importedVoters) => {
+    try {
+      const created = await api.post("/voters/import", { voters: importedVoters });
+      setVoters((prev) => [
+        ...created,
+        ...prev.filter((oldVoter) => !created.some((newVoter) => newVoter.id === oldVoter.id)),
+      ]);
+      toast.success(`${created.length} voter records imported.`);
+    } catch (error) {
+      toast.error(error.message);
+    }
   };
 
   const handleRegenerate = async (voterId) => {
@@ -172,32 +126,6 @@ const VoterManagement = ({ user }) => {
       toast.success("Access code regenerated.");
     } catch (error) {
       toast.error(error.message);
-    }
-  };
-
-  const handleRevokeSession = async (voter) => {
-    const confirmed = await confirm({
-      title: "End active voter session?",
-      message: `This will immediately sign out ${voter.name} from their current device so their voting code can be used again.`,
-      confirmText: "End session",
-      cancelText: "Keep active",
-    });
-    if (!confirmed) return;
-    try {
-      setRevokingSessionIds((prev) => [...prev, voter.id]);
-      await api.post(`/voters/${voter.id}/revoke-session`, {});
-      setVoters((prev) =>
-        prev.map((row) =>
-          row.id === voter.id
-            ? { ...row, hasActiveSession: false, activeSessionExpiresAt: null }
-            : row
-        )
-      );
-      toast.success(`Ended active session for ${voter.name}.`);
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      setRevokingSessionIds((prev) => prev.filter((id) => id !== voter.id));
     }
   };
 
@@ -705,11 +633,9 @@ const VoterManagement = ({ user }) => {
                     rowIndex={idx}
                     selected={selectedVoters.includes(voter.id)}
                     sendingSms={sendingSmsIds.includes(voter.id)}
-                    revokingSession={revokingSessionIds.includes(voter.id)}
                     onSelect={() => toggleVoterSelection(voter.id)}
                     onSendSms={canVerifySms ? () => handleSendSmsToVoter(voter) : undefined}
                     onEdit={canEdit || canApprove ? () => setEditingVoter(voter) : undefined}
-                    onRevokeSession={canApprove || canRegenerate ? () => handleRevokeSession(voter) : undefined}
                     onRegenerate={canRegenerate ? () => handleRegenerate(voter.id) : undefined}
                     onDelete={canDelete ? () => handleDelete(voter.id) : undefined}
                   />
@@ -815,43 +741,10 @@ const VoterManagement = ({ user }) => {
           </div>
         </form>
       </Modal>
-      {activeImportJob &&
-        ["queued", "processing", "recovering"].includes(activeImportJob.status) &&
-        !isImportCsvOpen && (
-          <div className="fixed bottom-4 right-4 z-40 max-w-sm w-[calc(100vw-2rem)] rounded-[14px] border border-[var(--sv-accent-border)] bg-[var(--sv-surface)] shadow-lg p-3.5 space-y-2 text-left">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[13px] font-bold text-[var(--sv-text)] truncate">
-                Importing {activeImportJob.fileName}
-              </p>
-              <Button variant="secondary" size="sm" onClick={() => setIsImportCsvOpen(true)}>
-                View progress
-              </Button>
-            </div>
-            <div className="w-full h-1.5 rounded-full bg-[var(--sv-border)] overflow-hidden">
-              <div
-                className="h-full bg-indigo-600 transition-all duration-300"
-                style={{ width: `${Math.min(100, Number(activeImportJob.progressPct) || 0)}%` }}
-              />
-            </div>
-            <p className="text-[11.5px] text-[var(--sv-text-muted)] tabular-nums">
-              {Number(activeImportJob.processedRows ?? 0).toLocaleString()} /{" "}
-              {Number(activeImportJob.totalRows ?? 0).toLocaleString()} ·{" "}
-              {Number(activeImportJob.rowsPerSec ?? 0).toLocaleString()} rows/sec
-            </p>
-          </div>
-        )}
-
       <ImportCsvModal
         isOpen={isImportCsvOpen}
         onClose={() => setIsImportCsvOpen(false)}
-        initialJob={
-          activeImportJob &&
-          ["queued", "processing", "recovering"].includes(activeImportJob.status)
-            ? activeImportJob
-            : null
-        }
-        onJobChange={setActiveImportJob}
-        onImportComplete={handleImportComplete}
+        onImport={handleBulkImport}
       />
     </div>
   );

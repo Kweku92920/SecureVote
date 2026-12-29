@@ -16,27 +16,10 @@ model Voter {
   hasVoted       Boolean  @default(false)
   accessRevoked  Boolean  @default(false)
   votes          Vote[]
-  voterSession   VoterSession?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   @@index([status])
-}
-
-model VoterSession {
-  id                String   @id @default(auto()) @map("_id") @db.ObjectId
-  voterId           String   @unique @db.ObjectId
-  voter             Voter    @relation(fields: [voterId], references: [id], onDelete: Cascade)
-  tokenHash         String   @unique
-  deviceBindingHash String
-  deviceId          String?
-  deviceHint        String   @default("")
-  createdIp         String   @default("")
-  lastActiveAt      DateTime @default(now())
-  expiresAt         DateTime
-  createdAt         DateTime @default(now())
-
-  @@index([expiresAt])
 }
 
 model Election {

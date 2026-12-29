@@ -23,7 +23,6 @@ import {
   ROLE_COLORS,
   getRoleTone,
   hasPermission,
-  isSuperAdminOnlyPermission,
 } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
 import {
@@ -118,9 +117,7 @@ const RoleFormModal = ({
   const [description, setDescription] = useState(initialRole?.description || "");
   const [color, setColor] = useState(initialRole?.color || "indigo");
   const [selectedPermissions, setSelectedPermissions] = useState(() =>
-    mode === "duplicate" && initialRole
-      ? (initialRole.permissions || []).filter((key) => !isSuperAdminOnlyPermission(key))
-      : []
+    mode === "duplicate" && initialRole ? [...(initialRole.permissions || [])] : []
   );
   const [permSearch, setPermSearch] = useState("");
   const [permFilter, setPermFilter] = useState("all");
@@ -129,25 +126,12 @@ const RoleFormModal = ({
 
   const selectedSet = useMemo(() => new Set(selectedPermissions), [selectedPermissions]);
 
-  const isReservedKey = useCallback(
-    (key) => {
-      if (isSuperAdminOnlyPermission(key)) return true;
-      for (const mod of modules) {
-        const match = mod.permissions.find((p) => p.key === key);
-        if (match) return Boolean(match.superAdminOnly);
-      }
-      return false;
-    },
-    [modules]
-  );
-
   const canToggleKey = useCallback(
     (key) => {
-      if (isReservedKey(key)) return false;
       if (actorIsSuper) return true;
       return actorPermSet.has(key);
     },
-    [actorIsSuper, actorPermSet, isReservedKey]
+    [actorIsSuper, actorPermSet]
   );
 
   const handleTogglePermission = (key) => {
@@ -457,12 +441,6 @@ const RoleFormModal = ({
                                   <span className="text-[11px] font-medium text-[var(--sv-text-muted)]">
                                     {perm.action}
                                   </span>
-                                  {(perm.superAdminOnly || isSuperAdminOnlyPermission(perm.key)) && (
-                                    <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-500/15 border border-violet-200 dark:border-violet-500/30 px-1.5 py-0.5 rounded-md">
-                                      <Lock className="w-2.5 h-2.5" aria-hidden="true" />
-                                      Super Admin only
-                                    </span>
-                                  )}
                                 </div>
                                 <p className="text-[12px] text-[var(--sv-text-muted)] mt-0.5">
                                   {perm.description}
@@ -525,10 +503,6 @@ const UserPermissionsModal = ({
 
   const canModifyPermission = (permKey) => {
     if (!canGrantOverrides || targetLocked) return false;
-    const isReserved =
-      isSuperAdminOnlyPermission(permKey) ||
-      modules.some((m) => m.permissions.some((p) => p.key === permKey && p.superAdminOnly));
-    if (isReserved) return false;
     if (actorIsSuper) return true;
     return actorPermSet.has(permKey);
   };
@@ -770,12 +744,6 @@ const UserPermissionsModal = ({
                                 <span className="text-[11px] font-medium text-[var(--sv-text-muted)]">
                                   {perm.action}
                                 </span>
-                                {(perm.superAdminOnly || isSuperAdminOnlyPermission(perm.key)) && (
-                                  <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-500/15 border border-violet-200 dark:border-violet-500/30 px-1.5 py-0.5 rounded-md">
-                                    <Lock className="w-2.5 h-2.5" aria-hidden="true" />
-                                    Super Admin only
-                                  </span>
-                                )}
                                 {state === "allow" && (
                                   <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
                                     + Granted
@@ -868,10 +836,6 @@ const RoleAccessModal = ({
 
   const canTogglePermissionKey = (key) => {
     if (!canEdit) return false;
-    const isReserved =
-      isSuperAdminOnlyPermission(key) ||
-      modules.some((m) => m.permissions.some((p) => p.key === key && p.superAdminOnly));
-    if (isReserved) return false;
     if (actorIsSuper) return true;
     const originallyGranted = (role.permissions || []).includes(key);
     return originallyGranted || actorPermSet.has(key);
@@ -1104,12 +1068,6 @@ const RoleAccessModal = ({
                               <span className="text-[11px] font-medium text-[var(--sv-text-muted)]">
                                 {perm.action}
                               </span>
-                              {(perm.superAdminOnly || isSuperAdminOnlyPermission(perm.key)) && (
-                                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-500/15 border border-violet-200 dark:border-violet-500/30 px-1.5 py-0.5 rounded-md">
-                                  <Lock className="w-2.5 h-2.5" aria-hidden="true" />
-                                  Super Admin only
-                                </span>
-                              )}
                             </div>
                             <p className="text-[12px] text-[var(--sv-text-muted)] mt-0.5">
                               {perm.description}

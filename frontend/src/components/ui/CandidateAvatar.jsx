@@ -10,19 +10,11 @@ const initialsFor = (name = "") => {
 
 const sizeMap = {
   sm: "w-9 h-9 text-[12px] rounded-[10px]",
-  md: "w-12 h-12 text-[14px] rounded-[12px]",
-  lg: "w-16 h-16 text-[18px] rounded-[14px]",
-  xl: "w-20 h-20 sm:w-22 sm:h-22 text-[22px] rounded-[16px]",
+  md: "w-12 h-12 text-[14px] rounded-[14px]",
+  lg: "w-16 h-16 text-[18px] rounded-[16px]",
 };
 
-export const CandidateAvatar = ({
-  src,
-  name,
-  size = "md",
-  colorIndex = 0,
-  variant = "accent",
-  className = "",
-}) => {
+export const CandidateAvatar = ({ src, name, size = "md", colorIndex = 0, className = "" }) => {
   const [failed, setFailed] = useState(false);
   const showImage = Boolean(src) && !failed;
   const dims = sizeMap[size] || sizeMap.md;
@@ -35,20 +27,15 @@ export const CandidateAvatar = ({
         alt={name ? `${name} portrait` : "Candidate portrait"}
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
-        className={`${dims} object-cover object-top border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] shrink-0 ${className}`}
+        className={`${dims} object-cover ring-2 ring-white dark:ring-slate-900 shadow-sm bg-[var(--sv-surface-subtle)] shrink-0 ${className}`}
       />
     );
   }
 
-  const fallbackClasses =
-    variant === "neutral"
-      ? "bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700"
-      : `bg-gradient-to-br ${palette.avatar} text-white`;
-
   return (
     <div
       aria-label={name || "Candidate"}
-      className={`${dims} ${fallbackClasses} font-bold tracking-tight flex items-center justify-center shrink-0 select-none ${className}`}
+      className={`${dims} bg-gradient-to-br ${palette.avatar} text-white font-extrabold flex items-center justify-center shrink-0 select-none shadow-sm ${className}`}
     >
       {initialsFor(name)}
     </div>

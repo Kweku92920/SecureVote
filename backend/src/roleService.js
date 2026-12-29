@@ -40,11 +40,7 @@ export const ensureSystemRoles = async (prisma) => {
   } else {
     // Always guarantee Super Admin retains the full permission catalog as the sole system role.
     const current = sanitizePermissionList(superAdmin.permissions);
-    const currentSet = new Set(current);
-    const hasAllKeys =
-      current.length === ALL_PERMISSION_KEYS.length &&
-      ALL_PERMISSION_KEYS.every((key) => currentSet.has(key));
-    if (!hasAllKeys || !superAdmin.isLocked || !superAdmin.isSystem) {
+    if (current.length !== ALL_PERMISSION_KEYS.length || !superAdmin.isLocked || !superAdmin.isSystem) {
       await prisma.role.update({
         where: { id: superAdmin.id },
         data: {
@@ -105,7 +101,7 @@ export const listRoles = async (prisma) => {
       isLocked: isSuper,
       permissions: isSuper
         ? [...ALL_PERMISSION_KEYS]
-        : sanitizePermissionList(role.permissions, { allowSuperAdminOnly: false }),
+        : sanitizePermissionList(role.permissions),
     };
   });
   // Keep Super Admin at the top, followed by custom roles sorted alphabetically.
@@ -138,13 +134,13 @@ export const getAdminEffectiveAccess = async (prisma, dbAdmin, providedRolesMap 
   const isSuperAdmin = roleName === ROLES.SUPER_ADMIN;
   const rolePermissions = isSuperAdmin
     ? [...ALL_PERMISSION_KEYS]
-    : sanitizePermissionList(roleDoc?.permissions || [], { allowSuperAdminOnly: false });
+    : sanitizePermissionList(roleDoc?.permissions || []);
   const customPermissions = isSuperAdmin
     ? []
-    : sanitizePermissionList(dbAdmin?.customPermissions || [], { allowSuperAdminOnly: false });
+    : sanitizePermissionList(dbAdmin?.customPermissions || []);
   const revokedPermissions = isSuperAdmin
     ? []
-    : sanitizePermissionList(dbAdmin?.revokedPermissions || [], { allowSuperAdminOnly: false });
+    : sanitizePermissionList(dbAdmin?.revokedPermissions || []);
   const permissions = computeEffectivePermissions({
     roleName,
     rolePermissions,

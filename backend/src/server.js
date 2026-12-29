@@ -9,19 +9,8 @@ import express from "express";
 import morgan from "morgan";
 import { prisma, isDatabaseConfigured, diagnoseDatabaseUri } from "./prisma.js";
 import { checkBallotConfirmationStatus, submitFullBallot, getActivePositions } from "./ballotService.js";
-import { buildPodiumResults, buildConfidentialPodiumResults } from "./podiumService.js";
+import { buildPodiumResults } from "./podiumService.js";
 import { asyncHandler, generateVoterCode, normalizeStatus, toElectionSummary } from "./utils.js";
-import {
-  closeExpiredElections,
-  hasEndTimeChanged,
-  isElectionPastEndTime,
-  isEndTimeExtension,
-  parseElectionDate,
-  resolveStatusForUpdatedEndTime,
-  startElectionClosureWorker,
-  stopElectionClosureWorker,
-} from "./electionLifecycleService.js";
-import { generateAndSaveReconciliationReport } from "./reconciliationService.js";
 import {
   SESSION_COOKIE_NAME,
   buildClearSessionCookie,
@@ -39,9 +28,7 @@ import {
   PERMISSION_MODULES,
   ROLES,
   ROLE_COLORS,
-  SUPER_ADMIN_ONLY_PERMISSIONS,
   findInvalidPermissions,
-  findSuperAdminOnlyPermissions,
   hasPermission,
   sanitizePermissionList,
 } from "./permissions.js";
@@ -71,20 +58,15 @@ import {
   getSmsQueueStats,
 } from "./smsQueueService.js";
 import {
-  processNextQueuedVoterImport,
-  recoverInterruptedVoterImports,
-  runInlineVoterImport,
-  serializeImportJob,
-  startVoterImportWorker,
-  stopVoterImportWorker,
-  triggerVoterImportWorker,
-} from "./voterImportService.js";
-import {
   GENESIS_HASH,
   chainAuditBatch,
   verifyAuditChain,
   buildResultsVerificationReceipt,
 } from "./transparencyService.js";
+import {
+  generateElectionReconciliationReport,
+  recordRejectedSubmission,
+} from "./reconciliationService.js";
 import {
   normalizeMaxCandidates,
   normalizePosition,
@@ -126,17 +108,6 @@ import {
   sanitizeDeviceRecord,
   sanitizeUserAgentHint,
 } from "./deviceService.js";
-import {
-  SESSION_ACTIVE_CONFLICT_MESSAGE,
-  acquireVoterSession,
-  clearVoterSessionCookies,
-  logoutVoterSession,
-  revokeAllSessionsForVoter,
-  revokeAllSessionsForVoters,
-  sanitizeVoterForClient,
-  setVoterSessionCookies,
-  validateActiveVoterSession,
-} from "./voterSessionService.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -201,21 +172,16 @@ app.use((req, res, next) => {
     return next();
   });
 });
-const jsonDefaultParser = express.json({
-  limit: "2mb",
-  verify: (req, _res, buf) => {
-    if (req.path.startsWith("/api/webhooks/")) {
-      req.rawBody = buf.toString("utf8");
-    }
-  },
-});
-const jsonImportParser = express.json({ limit: "12mb" });
-app.use((req, res, next) => {
-  if (req.path.startsWith("/api/voters/import")) {
-    return jsonImportParser(req, res, next);
-  }
-  return jsonDefaultParser(req, res, next);
-});
+app.use(
+  express.json({
+    limit: "2mb",
+    verify: (req, _res, buf) => {
+      if (req.path.startsWith("/api/webhooks/")) {
+        req.rawBody = buf.toString("utf8");
+      }
+    },
+  })
+);
 if (process.env.NODE_ENV !== "production") {
   app.use(morgan("dev"));
 }
@@ -226,14 +192,11 @@ const buildRevokeVoterData = () => ({
   secretCode: `REVOKED-${Date.now()}-${generateVoterCode().replace(/^VOT-/, "")}`,
 });
 
-const revokeVoterSecret = async (voterId, client = prisma) => {
-  const updated = await client.voter.update({
+const revokeVoterSecret = async (voterId, client = prisma) =>
+  client.voter.update({
     where: { id: voterId },
     data: buildRevokeVoterData(),
   });
-  await revokeAllSessionsForVoter(client, voterId);
-  return updated;
-};
 
 const SETTINGS_CACHE_TTL_SECONDS = Math.max(10, Number(process.env.SETTINGS_CACHE_TTL_SECONDS) || 60);
 
@@ -412,18 +375,12 @@ const logAudit = async (event, details, meta = null) => {
   return true;
 };
 
-const BROADCAST_VISIBILITY_MODES = new Set(["live_results", "confidential"]);
-const normalizeBroadcastVisibilityMode = (value) =>
-  String(value || "").trim() === "confidential" ? "confidential" : "live_results";
-
 const serializeSettingsResponse = async (settings) => {
   const activeDeviceCount = await countActiveAuthorizedDevices(prisma);
   const { ipRestriction: _ignoredIpFlag, allowedIps: _ignoredAllowedIps, deviceRestriction: _ignoredDeviceFlag, ...cleanSettings } = settings || {};
   const deviceRestrictionEnabled = Boolean(cleanSettings.deviceRestrictionEnabled);
-  const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(cleanSettings.broadcastVisibilityMode);
   return {
     ...cleanSettings,
-    broadcastVisibilityMode,
     deviceRestrictionEnabled,
     deviceAccessEnforced: deviceRestrictionEnabled,
     activeDeviceCount,
@@ -744,16 +701,6 @@ const sanitizeSettingsInput = (body = {}) => {
   if (typeof body.deviceRestrictionEnabled === "boolean") {
     allowed.deviceRestrictionEnabled = body.deviceRestrictionEnabled;
   }
-  if (body.broadcastVisibilityMode !== undefined) {
-    const mode = typeof body.broadcastVisibilityMode === "string" ? body.broadcastVisibilityMode.trim() : "";
-    if (!BROADCAST_VISIBILITY_MODES.has(mode)) {
-      return {
-        ok: false,
-        message: "broadcastVisibilityMode must be either 'live_results' or 'confidential'.",
-      };
-    }
-    allowed.broadcastVisibilityMode = mode;
-  }
   if (body.ballotSessionMinutes !== undefined) {
     const mins = Number(body.ballotSessionMinutes);
     if (Number.isFinite(mins) && mins >= 1 && mins <= 240) {
@@ -1064,46 +1011,8 @@ app.get("/api/voter-access/status", requireAuthorizedDevice, asyncHandler(async 
   });
 }));
 
-const requireVoterSession = asyncHandler(async (req, res, next) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  const result = await validateActiveVoterSession(prisma, req);
-  if (!result.ok) {
-    return res.status(result.status).json({
-      code: result.code,
-      message: result.message,
-    });
-  }
-  req.voterSession = result.session;
-  req.voter = result.voter;
-  return next();
-});
-
-const sanitizeBallotSubmissionId = (raw) => {
-  const value = typeof raw === "string" ? raw.trim() : "";
-  if (!value) return null;
-  return value.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || null;
-};
-
-const isPostCommitSubmissionMatch = async (voterId, submissionId) => {
-  const cleanVoterId = typeof voterId === "string" ? voterId.trim() : "";
-  const cleanSubmissionId = sanitizeBallotSubmissionId(submissionId);
-  if (!cleanVoterId || !cleanSubmissionId) return null;
-  const voter = await prisma.voter.findUnique({ where: { id: cleanVoterId } });
-  if (!voter || !voter.lastSubmissionId || voter.lastSubmissionId !== cleanSubmissionId) {
-    return null;
-  }
-  return voter;
-};
-
 app.post("/api/auth/voter", requireAuthorizedDevice, asyncHandler(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  if (typeof req.body?.secretCode !== "string") {
-    return res.status(401).json({ message: "Secret code was not found." });
-  }
-  const secretCode = req.body.secretCode.trim().toUpperCase();
-  if (!secretCode) {
-    return res.status(401).json({ message: "Secret code was not found." });
-  }
+  const secretCode = String(req.body.secretCode || "").trim().toUpperCase();
   const voter = await prisma.voter.findUnique({ where: { secretCode } });
 
   if (!voter) return res.status(401).json({ message: "Secret code was not found." });
@@ -1113,118 +1022,35 @@ app.post("/api/auth/voter", requireAuthorizedDevice, asyncHandler(async (req, re
   if (voter.status !== "Verified") return res.status(403).json({ message: "This voter is not verified yet." });
 
   const ballotSessionMinutes = await getBallotSessionMinutes();
-  const clientIp = getAuditClientIp(req);
-  const acquired = await acquireVoterSession(prisma, {
-    voterId: voter.id,
-    ballotSessionMinutes,
-    clientIp,
-    userAgent: req.headers["user-agent"],
-    deviceId: req.authorizedDevice?.id || null,
-  });
-
-  if (!acquired.ok) {
-    await logAudit(
-      "Security: Duplicate voter login blocked",
-      `Blocked concurrent sign-in attempt for voter ${voter.id} (${voter.name}) — code already active on another device`,
-      {
-        ipAddress: clientIp,
-        endpoint: "POST /api/auth/voter",
-        method: "POST",
-        reason: "session_active_other_device",
-      }
-    );
-    return res.status(acquired.status).json({
-      code: acquired.code,
-      message: SESSION_ACTIVE_CONFLICT_MESSAGE,
-    });
-  }
-
-  const sessionExpiresAt = acquired.expiresAt.toISOString();
-  setVoterSessionCookies(res, req, acquired);
+  const sessionExpiresAt = new Date(Date.now() + ballotSessionMinutes * 60 * 1000).toISOString();
 
   await logAudit("Voter login", `${voter.name} accessed voter dashboard`);
   res.json({
-    user: sanitizeVoterForClient(voter, { sessionExpiresAt, ballotSessionMinutes }),
-    sessionToken: acquired.sessionToken,
+    user: {
+      role: "voter",
+      ...voter,
+      sessionExpiresAt,
+      ballotSessionMinutes,
+    },
   });
 }));
 
-app.get("/api/auth/voter/session", requireAuthorizedDevice, asyncHandler(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  const result = await validateActiveVoterSession(prisma, req);
-  if (!result.ok) {
-    return res.json({
-      authenticated: false,
-      code: result.code,
-    });
-  }
-  const ballotSessionMinutes = await getBallotSessionMinutes();
-  const sessionExpiresAt = new Date(result.session.expiresAt).toISOString();
-  res.json({
-    authenticated: true,
-    sessionExpiresAt,
-    user: sanitizeVoterForClient(result.voter, { sessionExpiresAt, ballotSessionMinutes }),
-  });
-}));
+/** Called after voting session ends; requires the same secret code used to sign in. */
+app.post("/api/auth/revoke-access", requireAuthorizedDevice, asyncHandler(async (req, res) => {
+  const voterId = String(req.body.voterId || "");
+  const secretCode = String(req.body.secretCode || "").trim().toUpperCase();
+  if (!voterId || !secretCode) return res.status(400).json({ message: "Invalid request." });
 
-app.get("/api/auth/voter/me", requireAuthorizedDevice, requireVoterSession, asyncHandler(async (req, res) => {
-  const ballotSessionMinutes = await getBallotSessionMinutes();
-  const sessionExpiresAt = new Date(req.voterSession.expiresAt).toISOString();
-  res.json({
-    user: sanitizeVoterForClient(req.voter, { sessionExpiresAt, ballotSessionMinutes }),
-  });
-}));
-
-app.post("/api/auth/voter/logout", requireAuthorizedDevice, asyncHandler(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  const outcome = await logoutVoterSession(prisma, req);
-  if (outcome.mismatch) {
-    await logAudit(
-      "Security: Unauthorized voter logout attempt",
-      "Blocked logout attempt with mismatched device binding token",
-      {
-        ipAddress: getAuditClientIp(req),
-        endpoint: "POST /api/auth/voter/logout",
-        method: "POST",
-        reason: "device_binding_mismatch",
-      }
-    );
-    return res.status(403).json({
-      code: "VOTER_DEVICE_MISMATCH",
-      message: SESSION_ACTIVE_CONFLICT_MESSAGE,
-    });
+  const voter = await prisma.voter.findUnique({ where: { id: voterId } });
+  if (!voter || voter.secretCode !== secretCode) {
+    return res.status(403).json({ message: "Unable to expire this session." });
   }
 
-  clearVoterSessionCookies(res, req);
-  if (outcome.deleted && outcome.voterId) {
-    await logAudit("Voter logout", `Voter ${outcome.voterId} ended active session`);
-  }
-  res.json({ ok: true });
-}));
-
-/** Called after voting session ends; requires an active bound voter session. */
-app.post("/api/auth/revoke-access", requireAuthorizedDevice, requireVoterSession, asyncHandler(async (req, res) => {
-  const requestedVoterId = typeof req.body?.voterId === "string" ? req.body.voterId.trim() : "";
-  if (requestedVoterId && requestedVoterId !== req.voterSession.voterId) {
-    return res.status(403).json({
-      code: "VOTER_SESSION_MISMATCH",
-      message: "You can only expire your own voting session.",
-    });
-  }
-
-  if (req.body?.secretCode !== undefined && req.body?.secretCode !== null && req.body?.secretCode !== "") {
-    if (typeof req.body.secretCode !== "string" || !safeSecretEqual(req.voter.secretCode, req.body.secretCode)) {
-      return res.status(403).json({ message: "Unable to expire this session." });
-    }
-  }
-
-  const voterId = req.voter.id;
   await revokeVoterSecret(voterId);
-  clearVoterSessionCookies(res, req);
-  await logAudit("Revoked voter access", `${req.voter.name} secret code retired after voting`);
+  await logAudit("Revoked voter access", `${voter.name} secret code retired after voting`);
 
   const { smsSenderId } = await getSmsSettings();
-  const smsVerification = req.voter.hasVoted
+  const smsVerification = voter.hasVoted
     ? await dispatchVoterVerificationSms(prisma, voterId, {
         trigger: "sign_off",
         markSignedOff: true,
@@ -1316,29 +1142,7 @@ app.all("/api/webhooks/arkesel", asyncHandler(async (req, res) => {
   res.status(200).json({ ok: true, status: normalizedStatus, verified: Boolean(verification.verified) });
 }));
 
-const handleAutoClosedElections = async (closedElections = []) => {
-  if (!closedElections.length) return;
-  await Promise.all([
-    cacheDelByPrefix("positions:"),
-    cacheDelByPrefix("elections:"),
-    cacheDelByPrefix("results:"),
-  ]);
-  for (const election of closedElections) {
-    const endLabel = election.endTime ? new Date(election.endTime).toISOString() : "scheduled time";
-    await logAudit("Auto-closed election", `${election.title} automatically ended at ${endLabel}`);
-    try {
-      await generateAndSaveReconciliationReport(prisma, election.id, { trigger: "auto_close" });
-    } catch (err) {
-      console.error("Failed to generate reconciliation report on auto-close:", err?.message || err);
-    }
-  }
-};
-
-const enforceElectionClosures = async (now = new Date()) =>
-  closeExpiredElections(prisma, { now, onElectionsClosed: handleAutoClosedElections });
-
 app.get("/api/dashboard", requirePermission("dashboard:view"), asyncHandler(async (_req, res) => {
-  await enforceElectionClosures();
   const [rawElections, allVoters, voteVoterRows, alerts, positionsCount] = await Promise.all([
     prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
@@ -1386,7 +1190,6 @@ app.get(
     res.json({
       modules: PERMISSION_MODULES,
       allPermissions: ALL_PERMISSION_KEYS,
-      superAdminOnlyPermissions: SUPER_ADMIN_ONLY_PERMISSIONS,
       colors: ROLE_COLORS,
     });
   })
@@ -1432,13 +1235,7 @@ app.post(
     if (invalid.length > 0) {
       return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
     }
-    const reserved = findSuperAdminOnlyPermissions(rawPermissions);
-    if (reserved.length > 0) {
-      return res.status(403).json({
-        message: `These permission(s) are reserved exclusively for Super Admin: ${reserved.join(", ")}.`,
-      });
-    }
-    const permissions = sanitizePermissionList(rawPermissions, { allowSuperAdminOnly: false });
+    const permissions = sanitizePermissionList(rawPermissions);
 
     // Non-Super Admins cannot create a role with permissions they do not hold themselves.
     if (!req.adminUser.isSuperAdmin) {
@@ -1520,13 +1317,7 @@ app.patch(
       if (invalid.length > 0) {
         return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
       }
-      const reserved = findSuperAdminOnlyPermissions(req.body.permissions);
-      if (reserved.length > 0) {
-        return res.status(403).json({
-          message: `These permission(s) are reserved exclusively for Super Admin: ${reserved.join(", ")}.`,
-        });
-      }
-      permissions = sanitizePermissionList(req.body.permissions, { allowSuperAdminOnly: false });
+      permissions = sanitizePermissionList(req.body.permissions);
       if (!req.adminUser.isSuperAdmin) {
         const actorSet = new Set(req.adminUser.permissions || []);
         const existingSet = new Set(sanitizePermissionList(existing.permissions));
@@ -1662,21 +1453,8 @@ app.post(
       return res.status(400).json({ message: `Unknown permission(s): ${invalidAny.slice(0, 5).join(", ")}` });
     }
 
-    if (role !== ROLES.SUPER_ADMIN) {
-      const reservedCustom = findSuperAdminOnlyPermissions(req.body?.customPermissions);
-      if (reservedCustom.length > 0) {
-        return res.status(403).json({
-          message: `These permission(s) are reserved exclusively for Super Admin: ${reservedCustom.join(", ")}.`,
-        });
-      }
-    }
-
-    let customPermissions = sanitizePermissionList(req.body?.customPermissions, {
-      allowSuperAdminOnly: false,
-    });
-    const revokedPermissions = sanitizePermissionList(req.body?.revokedPermissions, {
-      allowSuperAdminOnly: false,
-    });
+    let customPermissions = sanitizePermissionList(req.body?.customPermissions);
+    const revokedPermissions = sanitizePermissionList(req.body?.revokedPermissions);
     const revokeSet = new Set(revokedPermissions);
     customPermissions = customPermissions.filter((p) => !revokeSet.has(p));
 
@@ -1778,26 +1556,14 @@ app.patch(
       if (invalid.length > 0) {
         return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
       }
-      if (nextRole !== ROLES.SUPER_ADMIN) {
-        const reserved = findSuperAdminOnlyPermissions(req.body.customPermissions);
-        if (reserved.length > 0) {
-          return res.status(403).json({
-            message: `These permission(s) are reserved exclusively for Super Admin: ${reserved.join(", ")}.`,
-          });
-        }
-      }
-      customPermissions = sanitizePermissionList(req.body.customPermissions, {
-        allowSuperAdminOnly: false,
-      });
+      customPermissions = sanitizePermissionList(req.body.customPermissions);
     }
     if (req.body?.revokedPermissions !== undefined) {
       const invalid = findInvalidPermissions(req.body.revokedPermissions);
       if (invalid.length > 0) {
         return res.status(400).json({ message: `Unknown permission(s): ${invalid.slice(0, 5).join(", ")}` });
       }
-      revokedPermissions = sanitizePermissionList(req.body.revokedPermissions, {
-        allowSuperAdminOnly: false,
-      });
+      revokedPermissions = sanitizePermissionList(req.body.revokedPermissions);
     }
 
     // Ensure custom grants and revokes are mutually exclusive.
@@ -1932,17 +1698,27 @@ app.delete(
 );
 
 app.get("/api/elections", requirePermission("elections:view", "positions:view", "candidates:view", "results:view"), asyncHandler(async (_req, res) => {
-  const now = new Date();
-  await enforceElectionClosures(now);
-  const rawElections = await prisma.election.findMany({ orderBy: { createdAt: "desc" } });
+  const [rawElections, reportRows] = await Promise.all([
+    prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
+    prisma.electionReport
+        ? prisma.electionReport.findMany({
+            select: { electionId: true, reconciliationStatus: true, generatedAt: true },
+          })
+        : Promise.resolve([]),
+  ]);
+  const reportByElection = new Map(reportRows.map((r) => [r.electionId, r]));
   const elections = await hydrateElectionsWithCandidates(prisma, rawElections);
   const counts = await getElectionVoteCounts();
-  const serverTime = now.toISOString();
   res.json(
-    elections.map((election) => ({
-      ...toElectionSummary(election, counts.get(election.id) || 0),
-      serverTime,
-    }))
+    elections.map((election) => {
+      const reportMeta = reportByElection.get(election.id);
+      return {
+        ...toElectionSummary(election, counts.get(election.id) || 0),
+        hasReport: Boolean(reportMeta),
+        reconciliationStatus: reportMeta?.reconciliationStatus || null,
+        reportGeneratedAt: reportMeta?.generatedAt || null,
+      };
+    })
   );
 }));
 
@@ -1950,20 +1726,12 @@ app.post("/api/elections", requirePermission("elections:create"), asyncHandler(a
   const { title, description, startTime, endTime, maxVotes } = req.body;
   if (typeof title !== "string" || !title.trim()) return res.status(400).json({ message: "Election title is required." });
 
-  const parsedStart = parseElectionDate(startTime, { fieldName: "start date and time" });
-  if (!parsedStart.ok) return res.status(parsedStart.status).json({ message: parsedStart.message });
-  const parsedEnd = parseElectionDate(endTime, { fieldName: "end date and time" });
-  if (!parsedEnd.ok) return res.status(parsedEnd.status).json({ message: parsedEnd.message });
-  if (parsedStart.date && parsedEnd.date && parsedEnd.date.getTime() <= parsedStart.date.getTime()) {
-    return res.status(400).json({ message: "Election end date and time must be after the start date and time." });
-  }
-
   const election = await prisma.election.create({
     data: {
       title: title.trim(),
       description: typeof description === "string" && description.trim() ? description.trim() : "No description provided.",
-      startTime: parsedStart.provided ? parsedStart.date : null,
-      endTime: parsedEnd.provided ? parsedEnd.date : null,
+      startTime: startTime ? new Date(startTime) : null,
+      endTime: endTime ? new Date(endTime) : null,
       maxVotes: Math.max(Number(maxVotes) || 1, 1),
       allowWriteIn: false,
       status: "draft",
@@ -1971,9 +1739,8 @@ app.post("/api/elections", requirePermission("elections:create"), asyncHandler(a
     },
   });
   await cacheDelByPrefix("elections:");
-  await cacheDelByPrefix("results:");
   await logAudit("Created election", `election - ${election.title}`);
-  res.status(201).json({ ...toElectionSummary(election, 0), serverTime: new Date().toISOString() });
+  res.status(201).json(toElectionSummary(election, 0));
 }));
 
 app.patch("/api/elections/:id/candidates", requirePermission("candidates:edit"), asyncHandler(async (req, res) => {
@@ -2270,7 +2037,7 @@ app.get("/api/audit-logs", requirePermission("audit:view"), asyncHandler(async (
   res.json({ items, page, limit, total, totalPages: Math.ceil(total / limit) });
 }));
 
-app.get("/api/audit-logs/verify", requirePermission("audit:verify", "audit:view"), asyncHandler(async (_req, res) => {
+app.get("/api/audit-logs/verify", requirePermission("audit:view"), asyncHandler(async (_req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   await flushAuditLogs();
   const report = await verifyAuditChain(prisma);
@@ -2375,101 +2142,106 @@ app.delete("/api/candidates/:id", requirePermission("candidates:delete"), asyncH
 }));
 
 app.patch("/api/elections/:id/status", requirePermission("elections:manage"), asyncHandler(async (req, res) => {
-  const now = new Date();
-  await enforceElectionClosures(now);
-  const existing = await prisma.election.findUnique({ where: { id: req.params.id } });
-  if (!existing) return res.status(404).json({ message: "Election not found." });
-
   const status = normalizeStatus(req.body.status);
   const allowed = ["active", "paused", "ended", "draft"];
   if (!allowed.includes(status)) return res.status(400).json({ message: "Invalid election status." });
 
-  const isSuperAdmin = Boolean(req.adminUser?.isSuperAdmin && req.adminUser?.roleType === ROLES.SUPER_ADMIN);
-  if (status === "active" && isElectionPastEndTime(existing, now)) {
-    if (!isSuperAdmin) {
-      await logAudit(
-        "Security: Unauthorized election reopen attempt",
-        `Blocked non-Super Admin "${req.adminUser.username}" from reopening ended election "${existing.title}"`,
-        {
-          ipAddress: getAuditClientIp(req),
-          endpoint: `PATCH /api/elections/${req.params.id}/status`,
-          method: "PATCH",
-          reason: "super_admin_required",
-        }
-      );
-      return res.status(403).json({
-        code: "SUPER_ADMIN_REQUIRED",
-        message: "Only the Super Admin can extend an ended election's end date and time.",
-      });
-    }
-    return res.status(400).json({
-      code: "ELECTION_PAST_END_TIME",
-      message: "This election has passed its end date and time. Edit the end date and time to extend and resume voting.",
-    });
-  }
-
-  const statusUpdateData =
-    status === "ended"
-      ? { status, endedAt: now, endReason: "manual" }
-      : { status, endedAt: null, endReason: null };
-
-  const election = await prisma.election.update({ where: { id: req.params.id }, data: statusUpdateData });
-  await Promise.all([
-    cacheDelByPrefix("positions:"),
-    cacheDelByPrefix("elections:"),
-    cacheDelByPrefix("results:"),
-  ]);
+  const election = await prisma.election.update({ where: { id: req.params.id }, data: { status } });
+  await cacheDelByPrefix("positions:");
+  await cacheDelByPrefix("elections:");
   await logAudit("Updated election", `${election.title} changed to ${status}`);
+
+  let generatedReport = null;
   if (status === "ended") {
     try {
-      await generateAndSaveReconciliationReport(prisma, election.id, {
-        generatedBy: req.adminUser,
-        trigger: "manual_close",
+      generatedReport = await generateElectionReconciliationReport(prisma, election.id, {
+        trigger: "auto_on_end",
+        generatedBy: req.adminUser?.username || "system",
+        flushAuditLogs,
       });
+      await logAudit(
+        "Security: Generated election reconciliation report",
+        `${election.title} — status: ${generatedReport.reconciliationStatus}`,
+        { mandatory: true }
+      );
+      await flushAuditLogs();
     } catch (err) {
-      console.error("Failed to generate reconciliation report on manual close:", err?.message || err);
+      console.error("[report:auto_on_end]", err?.message || err);
     }
   }
+
   const voteCount = await countDistinctElectionVoters(election.id);
-  res.json({ ...toElectionSummary(election, voteCount), serverTime: now.toISOString() });
-}));
-
-app.get("/api/elections/:id/reconciliation-report", requireSuperAdmin, asyncHandler(async (req, res) => {
-  await enforceElectionClosures();
-  const election = await prisma.election.findUnique({ where: { id: req.params.id } });
-  if (!election) return res.status(404).json({ message: "Election not found." });
-
-  const report = await prisma.reconciliationReport.findFirst({
-    where: { electionId: election.id },
-    orderBy: { generatedAt: "desc" },
-  });
-  if (!report) {
-    return res.status(404).json({ message: "No reconciliation report has been generated for this election yet." });
+  const summary = toElectionSummary(election, voteCount);
+  if (generatedReport) {
+    res.json({
+      ...summary,
+      hasReport: true,
+      reconciliationStatus: generatedReport.reconciliationStatus,
+      reportGeneratedAt: generatedReport.generatedAt,
+      report: generatedReport,
+    });
+    return;
   }
-  res.setHeader("Cache-Control", "no-store, private");
-  res.json(report);
-}));
-
-app.post("/api/elections/:id/reconciliation-report", requireSuperAdmin, asyncHandler(async (req, res) => {
-  await enforceElectionClosures();
-  const election = await prisma.election.findUnique({ where: { id: req.params.id } });
-  if (!election) return res.status(404).json({ message: "Election not found." });
-
-  const report = await generateAndSaveReconciliationReport(prisma, election.id, {
-    generatedBy: req.adminUser,
-    trigger: "manual_regeneration",
+  const existingReport = prisma.electionReport
+    ? await prisma.electionReport.findUnique({ where: { electionId: election.id } })
+    : null;
+  res.json({
+    ...summary,
+    hasReport: Boolean(existingReport),
+    reconciliationStatus: existingReport?.reconciliationStatus || null,
+    reportGeneratedAt: existingReport?.generatedAt || null,
   });
-  await logAudit(
-    "Generated reconciliation report",
-    `Super Admin ${req.adminUser.username} generated reconciliation report (${report.reconciliationStatus}) for "${election.title}"`
-  );
-  res.setHeader("Cache-Control", "no-store, private");
-  res.status(201).json(report);
 }));
+
+app.get(
+  "/api/elections/:id/report",
+  requirePermission("elections:view", "results:view", "results:export", "audit:view"),
+  asyncHandler(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, private");
+    const saved = prisma.electionReport
+      ? await prisma.electionReport.findUnique({ where: { electionId: req.params.id } })
+      : null;
+    if (saved?.report) {
+      const { tallyFingerprint: _tf, auditChainVerification: _ac, ...cleanReport } = saved.report;
+      return res.json(cleanReport);
+    }
+    const election = await prisma.election.findUnique({ where: { id: req.params.id } });
+    if (!election) return res.status(404).json({ message: "Election not found." });
+    if (election.status === "ended") {
+      const report = await generateElectionReconciliationReport(prisma, election.id, {
+        trigger: "on_demand",
+        generatedBy: req.adminUser?.username || "system",
+        flushAuditLogs,
+      });
+      return res.json(report);
+    }
+    return res.status(404).json({
+      message: "Reconciliation report is generated automatically when the election ends.",
+    });
+  })
+);
+
+app.post(
+  "/api/elections/:id/report",
+  requirePermission("elections:manage", "results:export", "audit:view"),
+  asyncHandler(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, private");
+    const report = await generateElectionReconciliationReport(prisma, req.params.id, {
+      trigger: "manual_regenerate",
+      generatedBy: req.adminUser?.username || "system",
+      flushAuditLogs,
+    });
+    await logAudit(
+      "Security: Regenerated election reconciliation report",
+      `${report.electionTitle} — status: ${report.reconciliationStatus} by ${req.adminUser.username}`,
+      { mandatory: true }
+    );
+    await flushAuditLogs();
+    res.json(report);
+  })
+);
 
 app.patch("/api/elections/:id", requirePermission("elections:edit"), asyncHandler(async (req, res) => {
-  const now = new Date();
-  await enforceElectionClosures(now);
   const existing = await prisma.election.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ message: "Election not found." });
 
@@ -2479,107 +2251,34 @@ app.patch("/api/elections/:id", requirePermission("elections:edit"), asyncHandle
   const description = typeof req.body?.description === "string"
     ? (req.body.description.trim() || "No description provided.")
     : existing.description;
-
-  const parsedStart = parseElectionDate(req.body?.startTime, { fieldName: "start date and time" });
-  if (!parsedStart.ok) return res.status(parsedStart.status).json({ message: parsedStart.message });
-  const parsedEnd = parseElectionDate(req.body?.endTime, { fieldName: "end date and time" });
-  if (!parsedEnd.ok) return res.status(parsedEnd.status).json({ message: parsedEnd.message });
-
-  const startTime = parsedStart.provided ? parsedStart.date : existing.startTime;
-  const endTime = parsedEnd.provided ? parsedEnd.date : existing.endTime;
-
-  if (startTime && endTime && new Date(endTime).getTime() <= new Date(startTime).getTime()) {
-    return res.status(400).json({ message: "Election end date and time must be after the start date and time." });
-  }
-
-  const endTimeChanged = parsedEnd.provided && hasEndTimeChanged(existing.endTime, endTime);
-  const extending = endTimeChanged && isEndTimeExtension(existing.endTime, endTime);
-  const editingEndedDeadline = endTimeChanged && (existing.status === "ended" || isElectionPastEndTime(existing, now));
-  const isSuperAdmin = Boolean(req.adminUser?.isSuperAdmin && req.adminUser?.roleType === ROLES.SUPER_ADMIN);
-
-  if ((extending || editingEndedDeadline) && !isSuperAdmin) {
-    await logAudit(
-      "Security: Unauthorized election extension attempt",
-      `Blocked non-Super Admin "${req.adminUser.username}" (${req.adminUser.roleType}) from extending election "${existing.title}"`,
-      {
-        ipAddress: getAuditClientIp(req),
-        endpoint: `PATCH /api/elections/${req.params.id}`,
-        method: "PATCH",
-        reason: "super_admin_required",
-      }
-    );
-    return res.status(403).json({
-      code: "SUPER_ADMIN_REQUIRED",
-      message: "Only the Super Admin can extend an election's end date and time.",
-    });
-  }
-
-  const nextStatus = endTimeChanged
-    ? resolveStatusForUpdatedEndTime({ existing, nextEndTime: endTime, now })
-    : existing.status;
-
-  const statusChanged = nextStatus !== existing.status;
-  const reopened = existing.status === "ended" && nextStatus === "active";
-  const autoClosed = existing.status !== "ended" && nextStatus === "ended";
-
+  const startTime = req.body?.startTime !== undefined
+    ? (req.body.startTime ? new Date(req.body.startTime) : null)
+    : existing.startTime;
+  const endTime = req.body?.endTime !== undefined
+    ? (req.body.endTime ? new Date(req.body.endTime) : null)
+    : existing.endTime;
   const maxVotes = req.body?.maxVotes !== undefined
     ? Math.max(Number(req.body.maxVotes) || 1, 1)
     : existing.maxVotes;
-
-  const updateData = {
-    title,
-    description,
-    startTime,
-    endTime,
-    maxVotes,
-    allowWriteIn: false,
-    ...(statusChanged ? { status: nextStatus } : {}),
-    ...(autoClosed ? { endedAt: now, endReason: "scheduled_end" } : {}),
-    ...(reopened ? { endedAt: null, endReason: null } : {}),
-  };
-
   const updated = await prisma.election.update({
     where: { id: req.params.id },
-    data: updateData,
+    data: { title, description, startTime, endTime, maxVotes, allowWriteIn: false },
   });
-  await Promise.all([
-    invalidateCandidateCaches(),
-    cacheDelByPrefix("results:"),
-  ]);
+  await invalidateCandidateCaches();
   const hydrated = (await hydrateElectionsWithCandidates(prisma, [updated]))[0];
-  const auditEvent = reopened
-    ? "Extended and reopened election"
-    : extending
-      ? "Extended election"
-      : autoClosed
-        ? "Ended election"
-        : "Updated election";
-  const auditDetail = endTimeChanged
-    ? `${updated.title} end time updated to ${endTime ? new Date(endTime).toISOString() : "none"} by ${req.adminUser.username}`
-    : `election - ${updated.title}`;
-  await logAudit(auditEvent, auditDetail);
-  if (autoClosed) {
-    try {
-      await generateAndSaveReconciliationReport(prisma, updated.id, {
-        generatedBy: req.adminUser,
-        trigger: "scheduled_end_update",
-      });
-    } catch (err) {
-      console.error("Failed to generate reconciliation report on end-time closure:", err?.message || err);
-    }
-  }
+  await logAudit("Updated election", `election - ${updated.title}`);
   const voteCount = await countDistinctElectionVoters(updated.id);
-  res.json({
-    ...toElectionSummary(hydrated, voteCount),
-    serverTime: now.toISOString(),
-    extended: extending,
-    reopened,
-    autoClosed,
-  });
+  res.json(toElectionSummary(hydrated, voteCount));
 }));
 
 app.delete("/api/elections/:id", requirePermission("elections:delete"), asyncHandler(async (req, res) => {
   await prisma.election.delete({ where: { id: req.params.id } });
+  if (prisma.electionReport) {
+    await prisma.electionReport.deleteMany({ where: { electionId: req.params.id } });
+  }
+  if (prisma.submissionEvent) {
+    await prisma.submissionEvent.deleteMany({ where: { electionId: req.params.id } });
+  }
   await invalidateCandidateCaches();
   await logAudit("Deleted election", `election ${req.params.id} by ${req.adminUser.username}`);
   res.status(204).end();
@@ -2694,34 +2393,21 @@ app.post("/api/voters/send-verification-sms", requirePermission("voters:verify_s
 
 app.get("/api/voters", requirePermission("voters:view", "cards:view"), asyncHandler(async (req, res) => {
   const participation = typeof req.query.participation === "string" ? req.query.participation.trim().toLowerCase() : "all";
-  const [voters, voteVoterRows, activeSessions] = await Promise.all([
+  const [voters, voteVoterRows] = await Promise.all([
     prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.vote.findMany({ select: { voterId: true } }),
-    prisma.voterSession.findMany({
-      where: { expiresAt: { gt: new Date() } },
-      select: { voterId: true, expiresAt: true },
-    }),
   ]);
   const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
-  const sessionByVoterId = new Map();
-  for (const s of activeSessions) {
-    if (s.voterId) sessionByVoterId.set(s.voterId, s.expiresAt);
-  }
-  const enriched = voters.map((v) => {
-    const activeExpiresAt = sessionByVoterId.get(v.id) || null;
-    return {
-      ...v,
-      hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
-      hasActiveSession: Boolean(activeExpiresAt),
-      activeSessionExpiresAt: activeExpiresAt ? new Date(activeExpiresAt).toISOString() : null,
-      smsStatus: v.smsStatus || "not_sent",
-      smsVerificationCode: v.smsVerificationCode || null,
-      smsSentAt: v.smsSentAt || null,
-      smsError: v.smsError || null,
-      votedAt: v.votedAt || null,
-      signedOffAt: v.signedOffAt || null,
-    };
-  });
+  const enriched = voters.map((v) => ({
+    ...v,
+    hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
+    smsStatus: v.smsStatus || "not_sent",
+    smsVerificationCode: v.smsVerificationCode || null,
+    smsSentAt: v.smsSentAt || null,
+    smsError: v.smsError || null,
+    votedAt: v.votedAt || null,
+    signedOffAt: v.signedOffAt || null,
+  }));
 
   if (participation === "voted") {
     return res.json(enriched.filter((v) => v.hasVoted));
@@ -3088,287 +2774,40 @@ app.post("/api/voters", requirePermission("voters:create"), asyncHandler(async (
   res.status(201).json(voter);
 }));
 
-const sanitizeCsvCell = (value) => {
-  let text = String(value ?? "");
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
-  if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
-  return text;
-};
-
 app.post("/api/voters/import", requirePermission("voters:import"), asyncHandler(async (req, res) => {
-  const voters = Array.isArray(req.body?.voters) ? req.body.voters : [];
-  if (!voters.length) {
-    return res.status(400).json({ message: "No voter records provided." });
-  }
-  const defaultStatus =
-    String(req.body?.defaultStatus || "Verified").trim().toLowerCase() === "pending"
-      ? "Pending"
-      : "Verified";
-  const duplicateStrategy =
-    String(req.body?.duplicateStrategy || "update").trim().toLowerCase() === "skip"
-      ? "skip"
-      : "update";
+  const voters = Array.isArray(req.body.voters) ? req.body.voters : [];
+  const valid = voters
+    .map((v) => ({
+      name: String(v.name || "").trim(),
+      phone: String(v.phone || "").trim(),
+      status: String(v.status || "Pending").trim().toLowerCase() === "verified" ? "Verified" : "Pending",
+    }))
+    .filter((v) => v.name && v.phone);
 
-  // Large or explicitly async requests enqueue into the persistent background worker.
-  if (req.query.async === "1" || voters.length > 1_000) {
-    const job = await prisma.voterImportJob.create({
-      data: {
-        fileName: String(req.body?.fileName || "voters_import.csv").slice(0, 140),
-        status: "queued",
-        defaultStatus,
-        duplicateStrategy,
-        createdBy: req.adminUser?.username || "admin",
-        totalRows: voters.length,
-        uploadedRows: voters.length,
-      },
-    });
-    const chunkSize = 2_000;
-    for (let offset = 0, idx = 0; offset < voters.length; offset += chunkSize, idx += 1) {
-      const slice = voters.slice(offset, offset + chunkSize).map((v, i) => ({
-        rowNumber: Number(v?.rowNumber) || offset + i + 1,
-        name: String(v?.name ?? "").trim(),
-        phone: String(v?.phone ?? "").trim(),
-        status: v?.status ?? "",
-      }));
-      await prisma.voterImportChunk.upsert({
-        where: { jobId: job.id, chunkIndex: idx },
-        update: { rows: slice, status: "pending" },
-        create: { jobId: job.id, chunkIndex: idx, rows: slice, status: "pending" },
-      });
-    }
-    await logAudit(
-      "Queued voter import",
-      `${voters.length} voter records queued by ${req.adminUser.username} (${duplicateStrategy} duplicates)`
+  const results = [];
+  const chunkSize = 40;
+  for (let offset = 0; offset < valid.length; offset += chunkSize) {
+    const slice = valid.slice(offset, offset + chunkSize);
+    const batch = await prisma.$transaction(
+      slice.map((v) =>
+        prisma.voter.upsert({
+          where: { phone: v.phone },
+          update: { name: v.name, status: v.status },
+          create: {
+            name: v.name,
+            phone: v.phone,
+            status: v.status,
+            secretCode: generateVoterCode(),
+            accessRevoked: false,
+          },
+        })
+      )
     );
-    triggerVoterImportWorker();
-    return res.status(202).json({ mode: "background", job: serializeImportJob(job) });
+    results.push(...batch);
   }
 
-  // Fast bulk inline path (no per-row transactions, no SMS dispatch).
-  const { records, stats } = await runInlineVoterImport(prisma, voters, {
-    defaultStatus,
-    duplicateStrategy,
-  });
-  await logAudit(
-    "Imported voters",
-    `${stats.successfulRows} inserted, ${stats.updatedRows} updated, ${stats.duplicateRows} duplicates, ${stats.failedRows} failed (${stats.durationMs}ms)`
-  );
-  res.status(201).json(records);
-}));
-
-app.post("/api/voters/import/jobs", requirePermission("voters:import"), asyncHandler(async (req, res) => {
-  const fileName = String(req.body?.fileName || "voters_import.csv").trim().slice(0, 140) || "voters_import.csv";
-  const totalRows = Math.max(0, Math.floor(Number(req.body?.totalRows) || 0));
-  if (totalRows <= 0) {
-    return res.status(400).json({ message: "Total row count must be greater than zero." });
-  }
-  if (totalRows > 250_000) {
-    return res.status(400).json({ message: "Maximum 250,000 voter rows per import job." });
-  }
-  const defaultStatus =
-    String(req.body?.defaultStatus || "Verified").trim().toLowerCase() === "pending"
-      ? "Pending"
-      : "Verified";
-  const duplicateStrategy =
-    String(req.body?.duplicateStrategy || "skip").trim().toLowerCase() === "update"
-      ? "update"
-      : "skip";
-
-  const job = await prisma.voterImportJob.create({
-    data: {
-      fileName,
-      status: "uploading",
-      defaultStatus,
-      duplicateStrategy,
-      createdBy: req.adminUser?.username || "admin",
-      totalRows,
-      uploadedRows: 0,
-    },
-  });
-  res.status(201).json(serializeImportJob(job));
-}));
-
-app.post("/api/voters/import/jobs/:id/chunks", requirePermission("voters:import"), asyncHandler(async (req, res) => {
-  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
-  if (!job) return res.status(404).json({ message: "Import job not found." });
-  if (job.status !== "uploading") {
-    return res.status(409).json({ message: "Cannot upload chunks after import has started." });
-  }
-
-  const chunkIndex = Math.floor(Number(req.body?.chunkIndex));
-  if (!Number.isFinite(chunkIndex) || chunkIndex < 0) {
-    return res.status(400).json({ message: "Valid chunkIndex is required." });
-  }
-  const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
-  if (!rawRows.length) {
-    return res.status(400).json({ message: "Chunk rows array must not be empty." });
-  }
-  if (rawRows.length > 5_000) {
-    return res.status(400).json({ message: "Maximum 5,000 rows per upload chunk." });
-  }
-
-  const sanitizedRows = rawRows.map((row, idx) => ({
-    rowNumber: Number(row?.rowNumber) || chunkIndex * 2_000 + idx + 1,
-    name: typeof row?.name === "string" ? row.name : String(row?.name ?? ""),
-    phone: typeof row?.phone === "string" ? row.phone : String(row?.phone ?? ""),
-    status: typeof row?.status === "string" ? row.status : String(row?.status ?? ""),
-  }));
-
-  const existingChunk = await prisma.voterImportChunk.findUnique({
-    where: { jobId: job.id, chunkIndex },
-  });
-  await prisma.voterImportChunk.upsert({
-    where: { jobId: job.id, chunkIndex },
-    update: { rows: sanitizedRows, status: "pending", lastError: null },
-    create: { jobId: job.id, chunkIndex, rows: sanitizedRows, status: "pending" },
-  });
-
-  const prevLen = Array.isArray(existingChunk?.rows) ? existingChunk.rows.length : 0;
-  const uploadedRows = Math.max(0, (Number(job.uploadedRows) || 0) - prevLen + sanitizedRows.length);
-  const updatedJob = await prisma.voterImportJob.update({
-    where: { id: job.id },
-    data: {
-      uploadedRows,
-      totalRows: Math.max(Number(job.totalRows) || 0, uploadedRows),
-    },
-  });
-
-  res.status(200).json({
-    ok: true,
-    chunkIndex,
-    rowsAccepted: sanitizedRows.length,
-    uploadedRows: updatedJob.uploadedRows,
-  });
-}));
-
-app.post("/api/voters/import/jobs/:id/start", requirePermission("voters:import"), asyncHandler(async (req, res) => {
-  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
-  if (!job) return res.status(404).json({ message: "Import job not found." });
-  if (["queued", "processing", "recovering"].includes(job.status)) {
-    triggerVoterImportWorker();
-    return res.status(202).json(serializeImportJob(job));
-  }
-  if (job.status === "completed") {
-    return res.status(200).json(serializeImportJob(job));
-  }
-  if (job.status !== "uploading") {
-    return res.status(409).json({ message: `Import job cannot be started from status "${job.status}".` });
-  }
-
-  const chunkCount = await prisma.voterImportChunk.count({ where: { jobId: job.id } });
-  if (!chunkCount) {
-    return res.status(400).json({ message: "No voter data chunks were uploaded for this job." });
-  }
-
-  const queued = await prisma.voterImportJob.update({
-    where: { id: job.id },
-    data: {
-      status: "queued",
-      cancelRequested: false,
-      totalRows: Math.max(Number(job.uploadedRows) || 0, 1),
-      lastError: null,
-    },
-  });
-
-  await logAudit(
-    "Queued voter import",
-    `${queued.fileName} (${queued.uploadedRows} rows, ${queued.duplicateStrategy} duplicates) queued by ${req.adminUser.username}`
-  );
-  triggerVoterImportWorker();
-  res.status(202).json(serializeImportJob(queued));
-}));
-
-app.get("/api/voters/import/jobs", requirePermission("voters:import", "voters:view"), asyncHandler(async (_req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  const jobs = await prisma.voterImportJob.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 15,
-  });
-  res.json(jobs.map(serializeImportJob));
-}));
-
-app.get("/api/voters/import/jobs/:id", requirePermission("voters:import", "voters:view"), asyncHandler(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
-  if (!job) return res.status(404).json({ message: "Import job not found." });
-  res.json(serializeImportJob(job));
-}));
-
-app.get("/api/voters/import/jobs/:id/errors.csv", requirePermission("voters:import", "voters:view"), asyncHandler(async (req, res) => {
-  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
-  if (!job) return res.status(404).json({ message: "Import job not found." });
-  const errors = Array.isArray(job.errors) ? job.errors : [];
-  const lines = ["row_number,name,phone_masked,reason"];
-  for (const err of errors) {
-    lines.push(
-      [err.rowNumber ?? "", err.name ?? "", err.phone ?? "", err.reason ?? ""]
-        .map(sanitizeCsvCell)
-        .join(",")
-    );
-  }
-  res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="voter-import-errors-${job.id.slice(-6)}.csv"`);
-  res.send(lines.join("\n"));
-}));
-
-app.post("/api/voters/import/jobs/:id/retry", requirePermission("voters:import"), asyncHandler(async (req, res) => {
-  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
-  if (!job) return res.status(404).json({ message: "Import job not found." });
-  if (["queued", "processing"].includes(job.status)) {
-    return res.status(202).json(serializeImportJob(job));
-  }
-  const pendingChunks = await prisma.voterImportChunk.count({
-    where: { jobId: job.id, status: { in: ["pending", "processing", "failed"] } },
-  });
-  if (!pendingChunks) {
-    return res.status(409).json({ message: "No pending or failed chunks remain to retry." });
-  }
-  await prisma.voterImportChunk.updateMany({
-    where: { jobId: job.id, status: { in: ["processing", "failed"] } },
-    data: { status: "pending", attempts: 0, lastError: null },
-  });
-  const resumed = await prisma.voterImportJob.update({
-    where: { id: job.id },
-    data: { status: "recovering", cancelRequested: false, lastError: null },
-  });
-  await logAudit(
-    "Retried voter import",
-    `${resumed.fileName} resumed by ${req.adminUser.username}`
-  );
-  triggerVoterImportWorker();
-  res.status(202).json(serializeImportJob(resumed));
-}));
-
-app.post("/api/voters/import/jobs/:id/cancel", requirePermission("voters:import"), asyncHandler(async (req, res) => {
-  const job = await prisma.voterImportJob.findUnique({ where: { id: req.params.id } });
-  if (!job) return res.status(404).json({ message: "Import job not found." });
-  if (["completed", "cancelled", "failed"].includes(job.status)) {
-    return res.status(200).json(serializeImportJob(job));
-  }
-  if (job.status === "uploading") {
-    await prisma.voterImportChunk.deleteMany({ where: { jobId: job.id } }).catch(() => {});
-    const cancelled = await prisma.voterImportJob.update({
-      where: { id: job.id },
-      data: { status: "cancelled", cancelRequested: true, completedAt: new Date() },
-    });
-    return res.json(serializeImportJob(cancelled));
-  }
-  const updated = await prisma.voterImportJob.update({
-    where: { id: job.id },
-    data: { cancelRequested: true },
-  });
-  res.json(serializeImportJob(updated));
-}));
-
-app.post("/api/voters/:id/revoke-session", requirePermission("voters:approve", "voters:regenerate"), asyncHandler(async (req, res) => {
-  const voter = await prisma.voter.findUnique({ where: { id: req.params.id } });
-  if (!voter) return res.status(404).json({ message: "Voter not found." });
-  const result = await revokeAllSessionsForVoter(prisma, req.params.id);
-  await logAudit(
-    "Admin revoked voter session",
-    `Ended active session (${result.count}) for ${voter.name} by ${req.adminUser.username}`
-  );
-  res.json({ ok: true, revoked: result.count });
+  await logAudit("Imported voters", `${results.length} voter records imported`);
+  res.status(201).json(results);
 }));
 
 app.patch("/api/voters/:id/regenerate", requirePermission("voters:regenerate"), asyncHandler(async (req, res) => {
@@ -3376,9 +2815,8 @@ app.patch("/api/voters/:id/regenerate", requirePermission("voters:regenerate"), 
     where: { id: req.params.id },
     data: { secretCode: generateVoterCode(), accessRevoked: false },
   });
-  await revokeAllSessionsForVoter(prisma, req.params.id);
   await logAudit("Regenerated voter code", `${voter.name} received a new secret code`);
-  res.json({ ...voter, hasActiveSession: false, activeSessionExpiresAt: null });
+  res.json(voter);
 }));
 
 app.patch("/api/voters/:id", requirePermission("voters:edit", "voters:approve"), asyncHandler(async (req, res) => {
@@ -3420,15 +2858,8 @@ app.patch("/api/voters/:id", requirePermission("voters:edit", "voters:approve"),
     where: { id: req.params.id },
     data: { name, phone, status },
   });
-  if (status !== "Verified") {
-    await revokeAllSessionsForVoter(prisma, req.params.id);
-  }
   await logAudit("Updated voter", `${updated.name} record updated`);
-  res.json(
-    status !== "Verified"
-      ? { ...updated, hasActiveSession: false, activeSessionExpiresAt: null }
-      : updated
-  );
+  res.json(updated);
 }));
 
 app.post("/api/voters/bulk-update", requirePermission("voters:approve"), asyncHandler(async (req, res) => {
@@ -3440,9 +2871,6 @@ app.post("/api/voters/bulk-update", requirePermission("voters:approve"), asyncHa
   }
 
   const result = await prisma.voter.updateMany({ where: { id: { in: ids } }, data: { status } });
-  if (status !== "Verified") {
-    await revokeAllSessionsForVoters(prisma, ids);
-  }
   await logAudit("Updated voters", `${result.count} voter records set to ${status}`);
   res.json({ updated: result.count, status });
 }));
@@ -3460,7 +2888,6 @@ app.post("/api/voters/bulk-delete", requirePermission("voters:delete"), asyncHan
   if (!ids.length) return res.status(400).json({ message: "Select at least one voter to delete." });
 
   const result = await prisma.voter.deleteMany({ where: { id: { in: ids } } });
-  await revokeAllSessionsForVoters(prisma, ids);
   await logAudit("Deleted voters", `${result.count} voter records deleted by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
@@ -3471,60 +2898,17 @@ app.post("/api/voters/delete-all", requirePermission("voters:delete"), asyncHand
   }
 
   const result = await prisma.voter.deleteMany({ where: {} });
-  await prisma.voterSession.deleteMany({ where: {} }).catch(() => {});
   await logAudit("Deleted all voters", `${result.count} voter records deleted by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
 
 app.delete("/api/voters/:id", requirePermission("voters:delete"), asyncHandler(async (req, res) => {
   await prisma.voter.delete({ where: { id: req.params.id } });
-  await revokeAllSessionsForVoter(prisma, req.params.id);
   await logAudit("Deleted voter", `voter ${req.params.id} by ${req.adminUser.username}`);
   res.status(204).end();
 }));
 
 app.get("/api/results", requirePermission("results:view", "results:export"), asyncHandler(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  await enforceElectionClosures();
-  const settings = await getSystemSettings();
-  const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
-  const isConfidential = broadcastVisibilityMode === "confidential";
-
-  if (isConfidential) {
-    const [rawElections, allVoters] = await Promise.all([
-      prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
-      prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
-    ]);
-    const totalRegisteredVoters = allVoters.length;
-    const verifiedVoters = allVoters.filter((v) => v.status === "Verified");
-    const totalVoters = verifiedVoters.length;
-    const votersVoted = verifiedVoters.filter((v) => Boolean(v.hasVoted)).length;
-    const denominator = totalVoters || totalRegisteredVoters;
-    const turnoutPct = denominator ? Number(((votersVoted / denominator) * 100).toFixed(1)) : 0;
-
-    return res.json(
-      rawElections.map((election) => ({
-        id: election.id,
-        title: election.title,
-        description: election.description,
-        status: election.status,
-        startTime: election.startTime || null,
-        endTime: election.endTime || null,
-        endedAt: election.endedAt || null,
-        createdAt: election.createdAt || null,
-        broadcastVisibilityMode: "confidential",
-        totalRegisteredVoters,
-        totalVoters,
-        votersVoted,
-        electionBallotsCast: votersVoted,
-        positionVotesCast: 0,
-        votesCast: votersVoted,
-        turnoutPct,
-        candidates: [],
-      }))
-    );
-  }
-
   const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
 
   const [rawElections, allVoters, voteGroups, allVoteVoterRows, voterElectionRows] = await Promise.all([
@@ -3587,7 +2971,6 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
 
     return {
       ...election,
-      broadcastVisibilityMode: "live_results",
       totalRegisteredVoters,
       totalVoters,
       votersVoted,
@@ -3603,16 +2986,8 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
   res.json(results);
 }));
 
-app.get("/api/results/verify", requirePermission("results:verify", "results:view", "results:export"), asyncHandler(async (_req, res) => {
+app.get("/api/results/verify", requirePermission("results:view", "results:export"), asyncHandler(async (_req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
-  await enforceElectionClosures();
-  const settings = await getSystemSettings();
-  if (normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode) === "confidential") {
-    return res.status(403).json({
-      code: "CONFIDENTIAL_MODE_ACTIVE",
-      message: "Verification tally receipts are hidden while Confidential Voting Mode is active.",
-    });
-  }
   const [rawElections, voteGroups] = await Promise.all([
     prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.vote.groupBy({
@@ -3639,19 +3014,10 @@ app.get("/api/results/verify", requirePermission("results:verify", "results:view
   res.json(buildResultsVerificationReceipt(enriched));
 }));
 
-app.get("/api/positions/active", requireAuthorizedDevice, requireVoterSession, asyncHandler(async (req, res) => {
-  const now = new Date();
-  await enforceElectionClosures(now);
-  const requestedVoterId = typeof req.query.voterId === "string" ? req.query.voterId.trim() : "";
-  if (requestedVoterId && requestedVoterId !== req.voterSession.voterId) {
-    return res.status(403).json({
-      code: "VOTER_SESSION_MISMATCH",
-      message: "Active session does not match the requested voter.",
-    });
-  }
-  const voterId = req.voterSession.voterId;
-  const positions = await getActivePositions(prisma, { now });
-  const existingVotes = positions.length
+app.get("/api/positions/active", requireAuthorizedDevice, asyncHandler(async (req, res) => {
+  const positions = await getActivePositions(prisma);
+  const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
+  const existingVotes = voterId
     ? await prisma.vote.findMany({
         where: { voterId, electionId: { in: [...new Set(positions.map((position) => position.electionId))] } },
         select: { electionId: true, position: true },
@@ -3665,8 +3031,6 @@ app.get("/api/positions/active", requireAuthorizedDevice, requireVoterSession, a
       title: position.title,
       description: position.description,
       status: position.status,
-      endTime: position.endTime || null,
-      serverTime: now.toISOString(),
       hasVoted: votedKeys.has(`${position.electionId}:${position.title}`),
       candidates: Array.isArray(position.candidates) ? position.candidates : [],
     }))
@@ -3674,214 +3038,12 @@ app.get("/api/positions/active", requireAuthorizedDevice, requireVoterSession, a
 }));
 
 app.get("/api/results/podium", requirePermission("results:view", "results:broadcast", "dashboard:view"), asyncHandler(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  await enforceElectionClosures();
-  const settings = await getSystemSettings();
-  const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
   const positionId = typeof req.query.positionId === "string" ? req.query.positionId : null;
-  if (broadcastVisibilityMode === "confidential") {
-    const redacted = await buildConfidentialPodiumResults(prisma, { positionId });
-    return res.json(redacted);
-  }
   const podium = await buildPodiumResults(prisma, { positionId });
-  res.json(
-    podium.map((row) => ({
-      ...row,
-      broadcastVisibilityMode: "live_results",
-    }))
-  );
+  res.json(podium);
 }));
 
-app.get(
-  "/api/broadcast/mode",
-  requirePermission("results:view", "results:broadcast", "dashboard:view", "settings:view"),
-  asyncHandler(async (_req, res) => {
-    res.setHeader("Cache-Control", "no-store, private");
-    const settings = await getSystemSettings();
-    const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
-    res.json({
-      broadcastVisibilityMode,
-      isConfidential: broadcastVisibilityMode === "confidential",
-      serverTime: new Date().toISOString(),
-    });
-  })
-);
-
-app.put(
-  "/api/broadcast/mode",
-  asyncHandler(async (req, res) => {
-    res.setHeader("Cache-Control", "no-store, private");
-    const { admin, csrfFailed } = await resolveAdminSession(req);
-    if (csrfFailed) {
-      return res.status(403).json({
-        message: "Request origin could not be verified. Please refresh and try again.",
-        code: "CSRF_REJECTED",
-      });
-    }
-    if (!admin) {
-      return res.status(401).json({
-        message: "Your administrator session has expired. Please sign in again.",
-        code: "AUTH_REQUIRED",
-      });
-    }
-    if (!admin.isSuperAdmin || admin.roleType !== ROLES.SUPER_ADMIN) {
-      await logAudit(
-        "Security: Unauthorized broadcast mode change attempt",
-        `Blocked non-Super Admin "${admin.username}" (${admin.roleType}) from changing Broadcast Visibility Mode`,
-        {
-          ipAddress: getAuditClientIp(req),
-          endpoint: "PUT /api/broadcast/mode",
-          method: "PUT",
-          reason: "super_admin_required",
-          mandatory: true,
-        }
-      );
-      return res.status(403).json({
-        message: "Access denied. Only the Super Admin can change the Broadcast Visibility Mode.",
-        code: "SUPER_ADMIN_REQUIRED",
-      });
-    }
-
-    const rawMode =
-      typeof req.body?.broadcastVisibilityMode === "string"
-        ? req.body.broadcastVisibilityMode.trim()
-        : typeof req.body?.mode === "string"
-          ? req.body.mode.trim()
-          : "";
-    if (!BROADCAST_VISIBILITY_MODES.has(rawMode)) {
-      return res.status(400).json({
-        message: "Mode must be either 'live_results' or 'confidential'.",
-      });
-    }
-
-    const previousSettings = await getSystemSettings();
-    const prevMode = normalizeBroadcastVisibilityMode(previousSettings?.broadcastVisibilityMode);
-    await prisma.setting.upsert({
-      where: { singleton: "system" },
-      update: { broadcastVisibilityMode: rawMode },
-      create: { broadcastVisibilityMode: rawMode },
-    });
-    await Promise.all([invalidateSettingsCache(), cacheDelByPrefix("results:")]);
-
-    if (prevMode !== rawMode) {
-      await logAudit(
-        rawMode === "confidential"
-          ? "Security: Confidential voting broadcast enabled"
-          : "Security: Live election results broadcast enabled",
-        `Super Admin ${admin.username} switched broadcast visibility mode from "${prevMode}" to "${rawMode}"`,
-        {
-          ipAddress: getAuditClientIp(req),
-          endpoint: "PUT /api/broadcast/mode",
-          method: "PUT",
-          reason: rawMode === "confidential" ? "broadcast_confidential_enabled" : "broadcast_live_results_enabled",
-          mandatory: true,
-        }
-      );
-    }
-
-    res.json({
-      broadcastVisibilityMode: rawMode,
-      isConfidential: rawMode === "confidential",
-      serverTime: new Date().toISOString(),
-    });
-  })
-);
-
-app.get(
-  "/api/broadcast/participation",
-  requirePermission("results:participation", "results:view", "results:broadcast", "dashboard:view"),
-  asyncHandler(async (_req, res) => {
-    res.setHeader("Cache-Control", "no-store, private");
-    const now = new Date();
-    await enforceElectionClosures(now);
-
-    // Strictly query verified voters' participation status and timestamp ONLY.
-    // Never touch vote selections, candidates, positions, emails, phones, or secret codes.
-    const [settings, verifiedVoters, elections] = await Promise.all([
-      getSystemSettings(),
-      prisma.voter.findMany({
-        where: { status: "Verified" },
-        select: { id: true, name: true, hasVoted: true, votedAt: true },
-      }),
-      prisma.election.findMany({
-        select: {
-          id: true,
-          title: true,
-          status: true,
-          startTime: true,
-          endTime: true,
-          endedAt: true,
-          createdAt: true,
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
-
-    const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
-
-    const voters = verifiedVoters
-      .map((voter) => {
-        const hasVoted = Boolean(voter.hasVoted);
-        return {
-          id: voter.id,
-          name: voter.name,
-          hasVoted,
-          statusLabel: hasVoted ? "Voted" : "Not Yet Voted",
-          votedAt: hasVoted && voter.votedAt ? new Date(voter.votedAt).toISOString() : null,
-        };
-      })
-      .sort((a, b) => {
-        if (a.hasVoted !== b.hasVoted) return a.hasVoted ? -1 : 1;
-        if (a.hasVoted && b.hasVoted) {
-          const ta = a.votedAt ? new Date(a.votedAt).getTime() : 0;
-          const tb = b.votedAt ? new Date(b.votedAt).getTime() : 0;
-          if (tb !== ta) return tb - ta;
-        }
-        return String(a.name || "").localeCompare(String(b.name || ""));
-      });
-
-    const eligibleVoters = voters.length;
-    const ballotsCast = voters.filter((v) => v.hasVoted).length;
-    const remainingBallots = Math.max(eligibleVoters - ballotsCast, 0);
-    const turnoutPct = eligibleVoters > 0 ? Number(((ballotsCast / eligibleVoters) * 100).toFixed(1)) : 0;
-
-    // Pick primary election schedule for the broadcast countdown / ELECTION ENDED state
-    const activeWithEnd = elections
-      .filter((e) => e.status === "active" && e.endTime)
-      .sort((a, b) => new Date(a.endTime).getTime() - new Date(b.endTime).getTime());
-    const primaryElection =
-      activeWithEnd[0] ||
-      elections.find((e) => e.status === "active") ||
-      elections.find((e) => e.status === "paused") ||
-      elections.find((e) => e.status === "ended") ||
-      elections[0] ||
-      null;
-
-    res.json({
-      broadcastVisibilityMode,
-      isConfidential: broadcastVisibilityMode === "confidential",
-      serverTime: now.toISOString(),
-      eligibleVoters,
-      ballotsCast,
-      remainingBallots,
-      turnoutPct,
-      election: primaryElection
-        ? {
-            id: primaryElection.id,
-            title: primaryElection.title,
-            status: primaryElection.status,
-            startTime: primaryElection.startTime ? new Date(primaryElection.startTime).toISOString() : null,
-            endTime: primaryElection.endTime ? new Date(primaryElection.endTime).toISOString() : null,
-            endedAt: primaryElection.endedAt ? new Date(primaryElection.endedAt).toISOString() : null,
-          }
-        : null,
-      voters,
-    });
-  })
-);
-
 app.post("/api/ballots/confirm", requireAuthorizedDevice, asyncHandler(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
   const voterId = typeof req.body?.voterId === "string" ? req.body.voterId.trim() : "";
   const submissionId = typeof req.body?.submissionId === "string" ? req.body.submissionId.trim() : null;
   const secretCode = typeof req.body?.secretCode === "string" ? req.body.secretCode.trim() : null;
@@ -3890,43 +3052,16 @@ app.post("/api/ballots/confirm", requireAuthorizedDevice, asyncHandler(async (re
     return res.status(400).json({ message: "voterId is required." });
   }
 
-  const sessionCheck = await validateActiveVoterSession(prisma, req);
-  if (sessionCheck.ok) {
-    if (sessionCheck.voter.id !== voterId) {
-      return res.status(403).json({
-        code: "VOTER_SESSION_MISMATCH",
-        message: "Active session does not match this ballot.",
-      });
-    }
-    const status = await checkBallotConfirmationStatus(prisma, {
-      voterId,
-      submissionId,
-      secretCode,
-      authenticatedVoterId: sessionCheck.voter.id,
-    });
-    return res.json(status);
-  }
-
-  // Allow read-only post-commit confirmation ONLY when the exact idempotent submissionId matches.
-  const committedVoter = await isPostCommitSubmissionMatch(voterId, submissionId);
-  if (committedVoter && committedVoter.hasVoted) {
-    const status = await checkBallotConfirmationStatus(prisma, {
-      voterId,
-      submissionId,
-      secretCode: null,
-    });
-    return res.json(status);
-  }
-
-  return res.status(sessionCheck.status).json({
-    code: sessionCheck.code,
-    message: sessionCheck.message,
+  const status = await checkBallotConfirmationStatus(prisma, {
+    voterId,
+    submissionId,
+    secretCode,
   });
+
+  res.json(status);
 }));
 
 app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, private");
-  await enforceElectionClosures();
   const { voterId, votes, submissionId = null, secretCode = null, revokeAfterSubmit = true } = req.body || {};
   if (typeof voterId !== "string" || !voterId.trim()) {
     return res.status(400).json({
@@ -3937,45 +3072,6 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
   }
   const cleanVoterId = voterId.trim();
   const cleanSecretCode = typeof secretCode === "string" ? secretCode.trim() : "";
-
-  const sessionCheck = await validateActiveVoterSession(prisma, req);
-  if (sessionCheck.ok) {
-    if (sessionCheck.voter.id !== cleanVoterId) {
-      return res.status(403).json({
-        code: "VOTER_SESSION_MISMATCH",
-        message: "Active session does not match this ballot.",
-        confirmationStatus: "failed_retryable",
-        canRetry: false,
-      });
-    }
-  } else {
-    // Allow strictly read-only idempotent replay ONLY if this exact submissionId already committed.
-    const committedVoter = await isPostCommitSubmissionMatch(cleanVoterId, submissionId);
-    if (committedVoter && committedVoter.hasVoted) {
-      const status = await checkBallotConfirmationStatus(prisma, {
-        voterId: cleanVoterId,
-        submissionId,
-        secretCode: null,
-      });
-      if (status.confirmationStatus === "recorded" || status.confirmationStatus === "already_submitted") {
-        clearVoterSessionCookies(res, req);
-        return res.status(200).json({
-          ok: true,
-          confirmationStatus: "recorded",
-          alreadyRecorded: true,
-          recordedAt: status.recordedAt || committedVoter.votedAt || new Date().toISOString(),
-          positionsSubmitted: status.positionsSubmitted,
-          smsVerification: status.smsVerification || null,
-        });
-      }
-    }
-    return res.status(sessionCheck.status).json({
-      code: sessionCheck.code,
-      message: sessionCheck.message,
-      confirmationStatus: "failed_retryable",
-      canRetry: false,
-    });
-  }
 
   let clientAborted = false;
   const onResponseClose = () => {
@@ -3993,10 +3089,9 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
       votes,
       submissionId,
       secretCode: cleanSecretCode || null,
-      requireSecretCode: false,
+      requireSecretCode: true,
       shouldAbort: () => clientAborted,
       revokeAccessData: revokeAfterSubmit ? buildRevokeVoterData() : null,
-      revokeSessions: Boolean(revokeAfterSubmit),
       voterUpdateExtra: {
         smsVerificationCode: smsCode,
         smsStatus: initialSmsStatus,
@@ -4004,6 +3099,16 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
     });
 
     if (!result.ok) {
+      const activeElections = await prisma.election.findMany({
+        where: { status: "active" },
+        select: { id: true },
+      });
+      await recordRejectedSubmission(prisma, {
+        electionIds: activeElections.map((e) => e.id),
+        statusCode: result.aborted ? 499 : result.status,
+        reason: result.message || "Ballot submission rejected",
+        endpoint: "/api/ballots/submit",
+      });
       if (result.aborted) {
         return res.writableEnded
           ? undefined
@@ -4014,7 +3119,6 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
             });
       }
       return res.status(result.status).json({
-        ...(result.code ? { code: result.code } : {}),
         message: result.message,
         confirmationStatus: result.confirmationStatus || "failed_retryable",
         canRetry: Boolean(result.canRetry),
@@ -4022,10 +3126,6 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
         positionsSubmitted: result.positionsSubmitted ?? null,
         smsVerification: result.smsVerification || null,
       });
-    }
-
-    if (revokeAfterSubmit) {
-      clearVoterSessionCookies(res, req);
     }
 
     // Idempotent retry: first submission already committed — do not duplicate audit logs or SMS.
@@ -4074,7 +3174,7 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
   }
 }));
 
-app.post("/api/votes", requireAuthorizedDevice, requireVoterSession, asyncHandler(async (req, res) => {
+app.post("/api/votes", requireAuthorizedDevice, asyncHandler(async (req, res) => {
   const { voterId, electionId, candidateId, secretCode } = req.body || {};
   if (typeof voterId !== "string" || !voterId.trim() || typeof electionId !== "string" || !electionId.trim() || typeof candidateId !== "string" || !candidateId.trim()) {
     return res.status(400).json({ message: "voterId, electionId, and candidateId are required.", confirmationStatus: "failed_retryable", canRetry: false });
@@ -4084,48 +3184,73 @@ app.post("/api/votes", requireAuthorizedDevice, requireVoterSession, asyncHandle
   const cleanCandidateId = candidateId.trim();
   const cleanSecret = typeof secretCode === "string" ? secretCode.trim() : "";
 
-  if (cleanVoterId !== req.voterSession.voterId) {
-    return res.status(403).json({
-      code: "VOTER_SESSION_MISMATCH",
-      message: "Active session does not match this voter.",
-      confirmationStatus: "failed_retryable",
-      canRetry: false,
+  const [voter, election] = await Promise.all([
+    prisma.voter.findUnique({ where: { id: cleanVoterId } }),
+    prisma.election.findUnique({ where: { id: cleanElectionId } }),
+  ]);
+
+  if (!voter || voter.status !== "Verified") {
+    await recordRejectedSubmission(prisma, {
+      electionIds: [cleanElectionId],
+      statusCode: 403,
+      reason: "Only verified voters can vote.",
+      endpoint: "/api/votes",
     });
+    return res.status(403).json({ message: "Only verified voters can vote.", confirmationStatus: "failed_retryable", canRetry: false });
   }
-
-  const now = new Date();
-  await enforceElectionClosures(now);
-  const voter = req.voter;
-  const election = await prisma.election.findUnique({ where: { id: cleanElectionId } });
-
-  if (!voter || voter.status !== "Verified") return res.status(403).json({ message: "Only verified voters can vote.", confirmationStatus: "failed_retryable", canRetry: false });
-  if (cleanSecret && !safeSecretEqual(voter.secretCode, cleanSecret)) {
+  if (!cleanSecret || !safeSecretEqual(voter.secretCode, cleanSecret)) {
+    const reason = cleanSecret ? "Invalid voting credentials for this ballot." : "Voting credentials are required to vote.";
+    await recordRejectedSubmission(prisma, {
+      electionIds: [cleanElectionId],
+      statusCode: 403,
+      reason,
+      endpoint: "/api/votes",
+    });
     return res.status(403).json({
-      message: "Invalid voting credentials for this ballot.",
+      message: reason,
       confirmationStatus: "failed_retryable",
       canRetry: false,
     });
   }
   if (voter.accessRevoked) {
     if (voter.hasVoted) {
+      await recordRejectedSubmission(prisma, {
+        electionIds: [cleanElectionId],
+        statusCode: 409,
+        reason: "Your ballot has already been submitted and recorded.",
+        endpoint: "/api/votes",
+      });
       return res.status(409).json({ message: "Your ballot has already been submitted and recorded.", confirmationStatus: "already_submitted", canRetry: false });
     }
+    await recordRejectedSubmission(prisma, {
+      electionIds: [cleanElectionId],
+      statusCode: 403,
+      reason: "This access code is no longer valid.",
+      endpoint: "/api/votes",
+    });
     return res.status(403).json({ message: "This access code is no longer valid.", confirmationStatus: "failed_retryable", canRetry: false });
   }
-  if (!election || election.status !== "active" || isElectionPastEndTime(election, now)) {
-    return res.status(400).json({
-      code: "ELECTION_ENDED",
-      message: isElectionPastEndTime(election, now)
-        ? "This election has reached its scheduled end time. Voting is now closed."
-        : "This election is not active.",
-      confirmationStatus: "failed_retryable",
-      canRetry: false,
+  if (!election || election.status !== "active") {
+    await recordRejectedSubmission(prisma, {
+      electionIds: [cleanElectionId],
+      statusCode: 400,
+      reason: "This election is not active.",
+      endpoint: "/api/votes",
     });
+    return res.status(400).json({ message: "This election is not active.", confirmationStatus: "failed_retryable", canRetry: false });
   }
 
   const [hydratedElection] = await hydrateElectionsWithCandidates(prisma, [election]);
   const candidate = (Array.isArray(hydratedElection.candidates) ? hydratedElection.candidates : []).find((item) => item.id === cleanCandidateId);
-  if (!candidate) return res.status(400).json({ message: "Selected candidate was not found.", confirmationStatus: "failed_retryable", canRetry: true });
+  if (!candidate) {
+    await recordRejectedSubmission(prisma, {
+      electionIds: [cleanElectionId],
+      statusCode: 400,
+      reason: "Selected candidate was not found.",
+      endpoint: "/api/votes",
+    });
+    return res.status(400).json({ message: "Selected candidate was not found.", confirmationStatus: "failed_retryable", canRetry: true });
+  }
 
   const smsConfig = getSmsConfigStatus();
   const smsCode = voter.smsVerificationCode || generateVerificationCode();
@@ -4160,6 +3285,12 @@ app.post("/api/votes", requireAuthorizedDevice, requireVoterSession, asyncHandle
     });
   } catch (error) {
     if (error.code === "P2002") {
+      await recordRejectedSubmission(prisma, {
+        electionIds: [cleanElectionId],
+        statusCode: 409,
+        reason: "You have already voted in this election.",
+        endpoint: "/api/votes",
+      });
       return res.status(409).json({
         message: "You have already voted in this election.",
         confirmationStatus: "already_submitted",
@@ -4210,14 +3341,11 @@ app.get("/api/settings", requirePermission("settings:view", "settings:manage"), 
 
 app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(async (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
-  const isSuperAdminActor = Boolean(
-    req.adminUser.isSuperAdmin && req.adminUser.roleType === ROLES.SUPER_ADMIN
-  );
   const touchingDeviceRestriction = Object.prototype.hasOwnProperty.call(
     req.body || {},
     "deviceRestrictionEnabled"
   );
-  if (touchingDeviceRestriction && !isSuperAdminActor) {
+  if (touchingDeviceRestriction && (!req.adminUser.isSuperAdmin || req.adminUser.roleType !== ROLES.SUPER_ADMIN)) {
     await logAudit(
       "Security: Unauthorized device management attempt",
       `Blocked non-Super Admin "${req.adminUser.username}" (${req.adminUser.roleType}) from toggling Registered Device Restriction`,
@@ -4234,28 +3362,6 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
     });
   }
 
-  const touchingBroadcastMode = Object.prototype.hasOwnProperty.call(
-    req.body || {},
-    "broadcastVisibilityMode"
-  );
-  if (touchingBroadcastMode && !isSuperAdminActor) {
-    await logAudit(
-      "Security: Unauthorized broadcast mode change attempt",
-      `Blocked non-Super Admin "${req.adminUser.username}" (${req.adminUser.roleType}) from changing Broadcast Visibility Mode`,
-      {
-        ipAddress: getAuditClientIp(req),
-        endpoint: "PUT /api/settings",
-        method: "PUT",
-        reason: "super_admin_required",
-        mandatory: true,
-      }
-    );
-    return res.status(403).json({
-      message: "Access denied. Only the Super Admin can change the Broadcast Visibility Mode.",
-      code: "SUPER_ADMIN_REQUIRED",
-    });
-  }
-
   const sanitized = sanitizeSettingsInput(req.body);
   if (!sanitized.ok) {
     return res.status(400).json({ message: sanitized.message || "Invalid settings payload." });
@@ -4268,13 +3374,6 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
     create: safeUpdate,
   });
   await invalidateSettingsCache();
-  const prevBroadcastMode = normalizeBroadcastVisibilityMode(previousSettings?.broadcastVisibilityMode);
-  const nextBroadcastMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
-  const broadcastModeChanged =
-    safeUpdate.broadcastVisibilityMode !== undefined && prevBroadcastMode !== nextBroadcastMode;
-  if (broadcastModeChanged) {
-    await cacheDelByPrefix("results:");
-  }
   const payload = await serializeSettingsResponse(settings);
 
   const prevEnabled = Boolean(previousSettings?.deviceRestrictionEnabled);
@@ -4296,24 +3395,6 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
       }
     );
   }
-  if (broadcastModeChanged) {
-    await logAudit(
-      nextBroadcastMode === "confidential"
-        ? "Security: Confidential voting broadcast enabled"
-        : "Security: Live election results broadcast enabled",
-      `Super Admin ${req.adminUser.username} switched broadcast visibility mode from "${prevBroadcastMode}" to "${nextBroadcastMode}"`,
-      {
-        ipAddress: getAuditClientIp(req),
-        endpoint: "PUT /api/settings",
-        method: "PUT",
-        reason:
-          nextBroadcastMode === "confidential"
-            ? "broadcast_confidential_enabled"
-            : "broadcast_live_results_enabled",
-        mandatory: true,
-      }
-    );
-  }
   if (auditToggled) {
     await logAudit(
       nextAuditLogging ? "Security: Audit logging enabled" : "Security: Audit logging disabled",
@@ -4327,7 +3408,7 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
       }
     );
   }
-  if (!deviceToggled && !auditToggled && !broadcastModeChanged) {
+  if (!deviceToggled && !auditToggled) {
     await logAudit("Updated settings", `System preferences changed by ${req.adminUser.username}`);
   }
   res.json(payload);
@@ -4680,7 +3761,8 @@ app.post("/api/settings/reset-elections", requirePermission("danger:reset"), asy
   await prisma.candidate.deleteMany();
   await prisma.position.deleteMany();
   await prisma.election.deleteMany();
-  await prisma.voterSession.deleteMany().catch(() => {});
+  if (prisma.electionReport) await prisma.electionReport.deleteMany();
+  if (prisma.submissionEvent) await prisma.submissionEvent.deleteMany();
   await prisma.voter.updateMany({
     data: {
       hasVoted: false,
@@ -4707,10 +3789,6 @@ app.post("/api/settings/purge-logs", requirePermission("danger:purge", "audit:pu
   await logAudit("Purged audit logs", `${result.count} audit logs older than 90 days purged by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
-
-app.use("/api", (_req, res) => {
-  res.status(404).json({ message: "API endpoint not found." });
-});
 
 if (fs.existsSync(frontendDist)) {
   app.use(express.static(frontendDist));
@@ -4765,40 +3843,12 @@ const runSmsJobHandler = async (job) => {
 
 // Vercel imports the Express app as a serverless function. Keep the listener
 // for local development, but do not open a second listener in that runtime.
-export {
-  app,
-  flushAuditLogs,
-  resetAuditChainCache,
-  isMandatoryAuditEvent,
-  getSmsQueueStats,
-  enforceElectionClosures,
-  processNextQueuedVoterImport,
-  recoverInterruptedVoterImports,
-};
+export { app, flushAuditLogs, resetAuditChainCache, isMandatoryAuditEvent, getSmsQueueStats };
 
 if (process.env.VERCEL !== "1") {
   startSmsQueueWorker(prisma, runSmsJobHandler, { intervalMs: 1500, concurrency: 3 });
-  startVoterImportWorker(prisma, {
-    intervalMs: 2000,
-    onComplete: async (job) => {
-      await logAudit(
-        job.status === "completed"
-          ? "Completed voter import"
-          : job.status === "cancelled"
-            ? "Cancelled voter import"
-            : "Failed voter import",
-        `${job.fileName}: ${job.successfulRows} inserted, ${job.updatedRows} updated, ${job.duplicateRows} duplicates, ${job.failedRows} failed (${job.durationMs}ms)`
-      );
-      await flushAuditLogs();
-    },
-  });
-  startElectionClosureWorker(prisma, { intervalMs: 5000, onElectionsClosed: handleAutoClosedElections });
   const shutdownFlush = () => {
-    stopElectionClosureWorker();
-    Promise.all([
-      stopVoterImportWorker({ timeoutMs: 4000 }),
-      drainSmsQueue({ timeoutMs: 4000 }),
-    ])
+    drainSmsQueue({ timeoutMs: 4000 })
       .then(() => flushAuditLogs())
       .finally(() => process.exit(0));
   };

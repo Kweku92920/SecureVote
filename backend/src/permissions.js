@@ -18,27 +18,22 @@ export const PERMISSION_MODULES = [
   {
     id: "results",
     label: "Live Results & Broadcast",
-    description: "Real-time vote tallies, podium broadcast view, confidential participation, and integrity receipts.",
+    description: "Real-time vote tallies, podium broadcast view, and report exports.",
     permissions: [
       { key: "results:view", action: "View", label: "View live results", description: "Inspect candidate rankings, tallies, and turnout metrics." },
       { key: "results:broadcast", action: "Manage", label: "Open broadcast mode", description: "Launch the full-screen live podium broadcast display." },
-      { key: "results:participation", action: "View", label: "View participation table", description: "View the live verified voters table (Voted / Not Yet Voted) without voting choices." },
-      { key: "results:verify", action: "View", label: "Verify tally receipt", description: "Inspect cryptographic SHA-256 verification receipts on live results." },
       { key: "results:export", action: "Export", label: "Export & print results", description: "Download CSV summaries and print results reports." },
-      { key: "results:broadcast_mode", action: "Manage", label: "Switch broadcast visibility mode", description: "Toggle between Live Results and Confidential Voting Mode inside Broadcast Mode.", superAdminOnly: true },
     ],
   },
   {
     id: "elections",
     label: "Elections",
-    description: "Create, schedule, open/pause/end, extend, reconcile, and remove elections.",
+    description: "Create, schedule, open/pause/end, and remove elections.",
     permissions: [
       { key: "elections:view", action: "View", label: "View elections", description: "Browse all draft, active, paused, and ended elections." },
       { key: "elections:create", action: "Create", label: "Create elections", description: "Add new elections and configure schedules." },
-      { key: "elections:edit", action: "Edit", label: "Edit elections", description: "Modify election titles, descriptions, start times, and rules." },
+      { key: "elections:edit", action: "Edit", label: "Edit elections", description: "Modify election titles, descriptions, dates, and rules." },
       { key: "elections:manage", action: "Approve", label: "Control election status", description: "Start, pause, resume, or end elections." },
-      { key: "elections:extend", action: "Approve", label: "Extend & reopen elections", description: "Extend an election's end date/time or reopen an ended election.", superAdminOnly: true },
-      { key: "elections:reconciliation", action: "Export", label: "Reconciliation reports", description: "View, regenerate, and print official post-election reconciliation reports.", superAdminOnly: true },
       { key: "elections:delete", action: "Delete", label: "Delete elections", description: "Permanently remove elections and linked records." },
     ],
   },
@@ -104,20 +99,10 @@ export const PERMISSION_MODULES = [
   {
     id: "audit",
     label: "Audit Logs",
-    description: "Activity history, sign-in logs, tamper-evidence checks, and retention cleanup.",
+    description: "Activity history, sign-in logs, and retention cleanup.",
     permissions: [
       { key: "audit:view", action: "View", label: "View audit trail", description: "Inspect administrative activity and login records." },
-      { key: "audit:verify", action: "View", label: "Verify audit chain", description: "Run cryptographic hash-chain integrity verification on audit logs." },
       { key: "audit:purge", action: "Delete", label: "Purge old audit logs", description: "Delete audit entries older than 90 days." },
-    ],
-  },
-  {
-    id: "devices",
-    label: "Authorized Devices",
-    description: "Device restriction policies, polling terminal enrollment, and access approvals.",
-    permissions: [
-      { key: "devices:view", action: "View", label: "View authorized devices", description: "Inspect registered devices, enrollment status, and last-seen activity.", superAdminOnly: true },
-      { key: "devices:manage", action: "Manage", label: "Register & control devices", description: "Toggle device restriction, register, approve, revoke, reissue codes, or delete devices.", superAdminOnly: true },
     ],
   },
   {
@@ -159,27 +144,7 @@ export const ALL_PERMISSION_KEYS = PERMISSION_MODULES.flatMap((mod) =>
   mod.permissions.map((perm) => perm.key)
 );
 
-export const SUPER_ADMIN_ONLY_PERMISSIONS = PERMISSION_MODULES.flatMap((mod) =>
-  mod.permissions.filter((perm) => perm.superAdminOnly).map((perm) => perm.key)
-);
-
 const ALL_PERMISSION_SET = new Set(ALL_PERMISSION_KEYS);
-const SUPER_ADMIN_ONLY_SET = new Set(SUPER_ADMIN_ONLY_PERMISSIONS);
-
-export const isSuperAdminOnlyPermission = (permission) =>
-  SUPER_ADMIN_ONLY_SET.has(String(permission || "").trim());
-
-export const findSuperAdminOnlyPermissions = (input) => {
-  if (!Array.isArray(input)) return [];
-  const restricted = [];
-  for (const item of input) {
-    const key = String(item || "").trim();
-    if (SUPER_ADMIN_ONLY_SET.has(key) && !restricted.includes(key)) {
-      restricted.push(key);
-    }
-  }
-  return restricted;
-};
 
 export const ROLE_PERMISSIONS = {
   [ROLES.SUPER_ADMIN]: [...ALL_PERMISSION_KEYS],
@@ -187,8 +152,6 @@ export const ROLE_PERMISSIONS = {
     "dashboard:view",
     "results:view",
     "results:broadcast",
-    "results:participation",
-    "results:verify",
     "results:export",
     "elections:view",
     "elections:create",
@@ -214,14 +177,13 @@ export const ROLE_PERMISSIONS = {
   [ROLES.VIEWER]: [
     "results:view",
     "results:broadcast",
-    "results:participation",
   ],
 };
 
 export const SYSTEM_ROLE_DEFINITIONS = [
   {
     name: ROLES.SUPER_ADMIN,
-    description: "Unrestricted access across every module, user account, role, device, reconciliation report, and system setting.",
+    description: "Unrestricted access across every module, user account, role, and system setting.",
     color: "violet",
     isSystem: true,
     isLocked: true,
@@ -237,7 +199,7 @@ export const SYSTEM_ROLE_DEFINITIONS = [
   },
   {
     name: ROLES.VIEWER,
-    description: "Read-only observer access to live election tallies, participation table, and broadcast mode.",
+    description: "Read-only observer access to live election tallies and broadcast mode.",
     color: "emerald",
     isSystem: false,
     isLocked: false,
@@ -247,14 +209,12 @@ export const SYSTEM_ROLE_DEFINITIONS = [
 
 export const VALID_ROLES = Object.values(ROLES);
 
-export const sanitizePermissionList = (input, { allowSuperAdminOnly = true } = {}) => {
+export const sanitizePermissionList = (input) => {
   if (!Array.isArray(input)) return [];
   const unique = new Set();
   for (const item of input) {
     const key = String(item || "").trim();
-    if (!ALL_PERMISSION_SET.has(key)) continue;
-    if (!allowSuperAdminOnly && SUPER_ADMIN_ONLY_SET.has(key)) continue;
-    unique.add(key);
+    if (ALL_PERMISSION_SET.has(key)) unique.add(key);
   }
   return Array.from(unique);
 };
@@ -283,11 +243,11 @@ export const computeEffectivePermissions = ({
   if (roleName === ROLES.SUPER_ADMIN) {
     return [...ALL_PERMISSION_KEYS];
   }
-  const effective = new Set(sanitizePermissionList(rolePermissions, { allowSuperAdminOnly: false }));
-  for (const key of sanitizePermissionList(customPermissions, { allowSuperAdminOnly: false })) {
+  const effective = new Set(sanitizePermissionList(rolePermissions));
+  for (const key of sanitizePermissionList(customPermissions)) {
     effective.add(key);
   }
-  for (const key of sanitizePermissionList(revokedPermissions, { allowSuperAdminOnly: false })) {
+  for (const key of sanitizePermissionList(revokedPermissions)) {
     effective.delete(key);
   }
   return Array.from(effective);
@@ -298,10 +258,7 @@ export const hasPermission = (roleOrPermissions, permission) => {
     return roleOrPermissions.includes(permission);
   }
   if (roleOrPermissions && typeof roleOrPermissions === "object") {
-    if (roleOrPermissions.isSuperAdmin || roleOrPermissions.roleType === ROLES.SUPER_ADMIN) {
-      return true;
-    }
-    if (SUPER_ADMIN_ONLY_SET.has(permission)) return false;
+    if (roleOrPermissions.roleType === ROLES.SUPER_ADMIN) return true;
     if (Array.isArray(roleOrPermissions.permissions)) {
       return roleOrPermissions.permissions.includes(permission);
     }
@@ -310,7 +267,6 @@ export const hasPermission = (roleOrPermissions, permission) => {
   }
   const normalized = normalizeRole(roleOrPermissions);
   if (normalized === ROLES.SUPER_ADMIN) return true;
-  if (SUPER_ADMIN_ONLY_SET.has(permission)) return false;
   const perms = ROLE_PERMISSIONS[normalized] || [];
   return perms.includes(permission);
 };

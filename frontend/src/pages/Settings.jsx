@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { toast } from "react-toastify";
-import { ArrowRight, Pencil, Plus, ShieldCheck, Trash2, Tv } from "lucide-react";
+import { ArrowRight, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { getRoleHomePath, getRoleTone, hasAnyPermission, hasPermission } from "../lib/permissions";
@@ -58,7 +58,6 @@ const SettingsContent = ({ user, onRefreshUser }) => {
   const [devices, setDevices] = useState([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [savingDeviceSettings, setSavingDeviceSettings] = useState(false);
-  const [broadcastVisibilityMode, setBroadcastVisibilityMode] = useState("live_results");
   const confirm = useConfirm();
   const { setTheme } = useTheme();
 
@@ -107,9 +106,6 @@ const SettingsContent = ({ user, onRefreshUser }) => {
         activeDeviceCount: Number(settings.activeDeviceCount || 0),
         deviceAccessWarning: settings.deviceAccessWarning || null,
       });
-      setBroadcastVisibilityMode(
-        settings.broadcastVisibilityMode === "confidential" ? "confidential" : "live_results"
-      );
     },
     [setTheme]
   );
@@ -470,36 +466,6 @@ const SettingsContent = ({ user, onRefreshUser }) => {
           onToggle={() => canManageSettings && handleToggle("voteConfirmation")}
         />
       </Card>
-      )}
-
-      {/* Broadcast Visibility Mode (managed inside Broadcast Mode only) */}
-      {canViewSettings && (
-        <Card className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-[15px] font-semibold text-[var(--sv-text)]">
-                Broadcast Visibility Mode
-              </h2>
-              <Badge tone={broadcastVisibilityMode === "confidential" ? "accent" : "success"}>
-                {broadcastVisibilityMode === "confidential" ? "Confidential" : "Live Results"}
-              </Badge>
-            </div>
-            <p className="text-[13px] text-[var(--sv-text-muted)] mt-1 leading-relaxed">
-              Switching between Confidential and Live Results can only be done inside Broadcast Mode by the Super Admin.
-            </p>
-          </div>
-          {isSuperAdmin && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => navigate("/admin/results/live")}
-              className="self-start sm:self-center shrink-0"
-            >
-              <Tv className="w-3.5 h-3.5" aria-hidden="true" />
-              Open broadcast mode
-            </Button>
-          )}
-        </Card>
       )}
 
       {/* Registered Device Restriction (Optional, Super Admin only) */}
