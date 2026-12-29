@@ -737,11 +737,12 @@
 @media print {
   @page {
     size: A4;
-    margin: 12mm;
+    margin: 11mm;
   }
   html, body {
     background: #ffffff !important;
     color: #0f172a !important;
+    color-scheme: light !important;
     overflow: visible !important;
     height: auto !important;
   }
@@ -766,8 +767,9 @@
     padding: 0 !important;
     background: #ffffff !important;
     color: #0f172a !important;
+    color-scheme: light !important;
     font-variant-numeric: tabular-nums;
-    font-size: 11px;
+    font-size: 10.5px;
     line-height: 1.45;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
@@ -780,105 +782,197 @@
   .sv-print-header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
-    border-bottom: 2px solid #0f172a;
-    padding-bottom: 12px;
-    margin-bottom: 14px;
-    gap: 16px;
+    align-items: center;
+    background: linear-gradient(135deg, #4F46E5 0%, #6366F1 52%, #7C3AED 100%) !important;
+    color: #FFFFFF !important;
+    border-radius: 10px 10px 0 0;
+    padding: 14px 16px;
+    gap: 14px;
+  }
+  .sv-print-header-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .sv-print-logo-tile {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: #FFFFFF !important;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .sv-print-logo-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transform: scale(1.24);
   }
   .sv-print-brand {
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
-    color: #4f46e5;
-    margin: 0 0 4px;
+    color: #E0E7FF !important;
+    margin: 0 0 2px;
   }
   .sv-print-title {
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 800;
-    margin: 0 0 4px;
+    margin: 0 0 2px;
     letter-spacing: -0.02em;
-    color: #0f172a;
+    color: #FFFFFF !important;
   }
   .sv-print-subtitle {
-    color: #475569;
+    color: #EEF2FF !important;
     font-size: 11px;
+    font-weight: 500;
     margin: 0;
   }
   .sv-print-status {
-    padding: 6px 12px;
-    border-radius: 6px;
-    font-size: 10.5px;
+    padding: 6px 11px;
+    border-radius: 7px;
+    font-size: 9.5px;
     font-weight: 800;
     letter-spacing: 0.05em;
     white-space: nowrap;
     border: 1px solid;
+    flex-shrink: 0;
   }
   .sv-print-meta-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px 16px;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    padding: 10px 12px;
-    margin-bottom: 16px;
-    font-size: 10.5px;
+    background: #F8F9FF !important;
+    border: 1px solid #E3E8F8;
+    border-top: none;
+    border-radius: 0 0 10px 10px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    font-size: 10px;
   }
   .sv-print-meta-label {
-    color: #64748b;
-    font-weight: 600;
+    color: #647194 !important;
+    font-weight: 700;
+    text-transform: uppercase;
+    font-size: 8.5px;
+    letter-spacing: 0.04em;
     margin: 0;
   }
   .sv-print-meta-value {
-    color: #0f172a;
+    color: #0F172A !important;
     font-weight: 700;
     margin: 1px 0 0;
     word-break: break-word;
   }
+  .sv-print-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace !important;
+    font-size: 9.5px;
+  }
+  .sv-print-status-banner {
+    border: 1.5px solid;
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    font-size: 10px;
+    line-height: 1.4;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
   .sv-print-heading {
-    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
     font-weight: 800;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: #1e293b;
-    margin: 16px 0 8px;
+    letter-spacing: 0.045em;
+    color: #3B268F !important;
+    margin: 14px 0 8px;
     padding-bottom: 4px;
-    border-bottom: 1px solid #cbd5e1;
+    border-bottom: 1.5px solid #CDD5F0;
     break-after: avoid;
     page-break-after: avoid;
+  }
+  .sv-print-step {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: linear-gradient(135deg, #4F46E5 0%, #7C3AED 100%) !important;
+    color: #FFFFFF !important;
+    font-size: 9.5px;
+    font-weight: 800;
+    flex-shrink: 0;
   }
   .sv-print-stats-grid,
   .sv-print-anomaly-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-    margin-bottom: 12px;
+    gap: 7px;
+    margin-bottom: 10px;
   }
   .sv-print-stat-box {
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    padding: 8px 10px;
-    background: #ffffff;
+    border: 1.5px solid #CDD5F0;
+    border-radius: 8px;
+    padding: 7px 9px;
+    background: #FFFFFF;
     break-inside: avoid;
     page-break-inside: avoid;
   }
   .sv-print-stat-label {
-    font-size: 9.5px;
-    color: #475569;
-    font-weight: 600;
-    margin: 0 0 3px;
+    font-size: 8.5px;
+    color: #434F6E;
+    font-weight: 700;
+    margin: 0 0 2px;
   }
   .sv-print-stat-value {
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 800;
-    color: #0f172a;
+    color: #0F172A;
     margin: 0;
+    line-height: 1.1;
     font-variant-numeric: tabular-nums;
   }
+  .sv-print-turnout-card {
+    background: #F2F9FF !important;
+    border: 1px solid #A5D7F8;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .sv-print-turnout-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 9.5px;
+    margin-bottom: 5px;
+    gap: 8px;
+  }
+  .sv-print-bar-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 9999px;
+    overflow: hidden;
+  }
+  .sv-print-bar-fill {
+    height: 100%;
+    border-radius: 9999px;
+  }
   .sv-print-pos-block {
-    margin-bottom: 12px;
+    margin-bottom: 10px;
+    border: 1.5px solid #CDD5F0;
+    border-radius: 8px;
+    overflow: hidden;
     break-inside: avoid;
     page-break-inside: avoid;
   }
@@ -886,31 +980,48 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: #e2e8f0;
     padding: 6px 10px;
-    border-radius: 4px 4px 0 0;
-    border: 1px solid #cbd5e1;
-    border-bottom: none;
-    font-size: 10.5px;
+    border-bottom: 1px solid #CDD5F0;
+    font-size: 10px;
     gap: 10px;
   }
   .sv-print-table {
     width: 100%;
     border-collapse: collapse;
-    margin-bottom: 8px;
-    font-size: 10.5px;
+    margin-bottom: 0;
+    font-size: 10px;
   }
   .sv-print-table th,
   .sv-print-table td {
-    border: 1px solid #cbd5e1;
-    padding: 6px 8px;
+    border: 1px solid #E3E8F8;
+    padding: 5px 7px;
     text-align: left;
-    vertical-align: top;
+    vertical-align: middle;
+  }
+  .sv-print-pos-block .sv-print-table th:first-child,
+  .sv-print-pos-block .sv-print-table td:first-child {
+    border-left: none;
+  }
+  .sv-print-pos-block .sv-print-table th:last-child,
+  .sv-print-pos-block .sv-print-table td:last-child {
+    border-right: none;
+  }
+  .sv-print-pos-block .sv-print-table tfoot td {
+    border-bottom: none;
   }
   .sv-print-table th {
-    background: #f1f5f9;
+    background: #EEF1FD !important;
     font-weight: 700;
-    color: #334155;
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #434F6E !important;
+  }
+  .sv-print-total-row td {
+    background: #F8F9FF !important;
+    font-weight: 800;
+    font-size: 9.5px;
+    border-top: 1.5px solid #CDD5F0;
   }
   .sv-print-num {
     text-align: right !important;
@@ -918,29 +1029,54 @@
     white-space: nowrap;
   }
   .sv-print-muted {
-    color: #64748b;
+    color: #647194;
     font-style: italic;
+  }
+  .sv-print-checks-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .sv-print-check-box {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid #E3E8F8;
+    border-radius: 7px;
+    padding: 6px 9px;
+  }
+  .sv-print-check-pill {
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-size: 8px;
+    font-weight: 800;
+    color: #FFFFFF !important;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
   }
   .sv-print-signatures {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 28px;
-    margin-top: 28px;
+    margin-top: 24px;
     break-inside: avoid;
     page-break-inside: avoid;
   }
   .sv-print-sig-line {
-    border-top: 1px solid #0f172a;
+    border-top: 1.5px solid #4F46E5;
     padding-top: 6px;
-    font-size: 10px;
-    color: #334155;
+    font-size: 9.5px;
+    color: #434F6E !important;
   }
   .sv-print-footer {
-    margin-top: 18px;
-    border-top: 1px solid #e2e8f0;
-    padding-top: 8px;
-    font-size: 9.5px;
-    color: #64748b;
+    margin-top: 16px;
+    border-top: 1px solid #E3E8F8;
+    padding-top: 7px;
+    font-size: 9px;
+    color: #647194 !important;
     display: flex;
     justify-content: space-between;
   }
