@@ -690,11 +690,13 @@ const SmsManagement = ({ user }) => {
       />
 
       {!smsConfigured && (
-        <div className="rounded-[16px] border border-[var(--sv-warning-border)] bg-[var(--sv-warning-soft)] p-4 flex items-start gap-3">
-          <AlertCircle className="w-5 h-5 text-[var(--sv-warning-text)] shrink-0 mt-0.5" aria-hidden="true" />
-          <div className="text-[13.5px] text-[var(--sv-warning-text)] space-y-1">
+        <div className="rounded-[16px] border-[1.5px] border-[#D95D14]/75 dark:border-orange-400/45 bg-[#FFF5EB] dark:bg-orange-500/[0.11] p-4 flex items-start gap-3">
+          <span className="w-9 h-9 rounded-[10px] bg-[#E25E10] dark:bg-orange-500 text-white flex items-center justify-center shrink-0">
+            <AlertCircle className="w-4.5 h-4.5" aria-hidden="true" />
+          </span>
+          <div className="text-[13.5px] text-[#7A3006] dark:text-orange-200 space-y-1">
             <p className="font-bold">Arkesel API key not configured yet</p>
-            <p className="opacity-90">
+            <p className="text-[#80553B] dark:text-orange-300/85">
               Add <span className="font-mono font-semibold">ARKESEL_API_KEY</span> and{" "}
               <span className="font-mono font-semibold">ARKESEL_WEBHOOK_SECRET</span> in server
               Secrets to enable live SMS delivery, balance checks, contact sync, and signed delivery
@@ -748,7 +750,7 @@ const SmsManagement = ({ user }) => {
         <StatCard
           label="Messages Sent"
           value={totalSentOrScheduled}
-          tone="violet"
+          tone="orange"
           icon={Send}
           hint={`${broadcasts.length} broadcast${broadcasts.length === 1 ? "" : "s"} recorded`}
         />
@@ -759,6 +761,8 @@ const SmsManagement = ({ user }) => {
         {/* Compose & Schedule SMS */}
         <Card className="xl:col-span-7">
           <CardHeader
+            tone="purple"
+            icon={Send}
             title="Compose SMS"
             description="Send immediately or schedule an SMS directly to voters from SecureVote."
             action={
@@ -1079,6 +1083,8 @@ const SmsManagement = ({ user }) => {
         <div className="xl:col-span-5 space-y-6">
           <Card>
             <CardHeader
+              tone="blue"
+              icon={CloudUpload}
               title="Arkesel Sender & Contacts"
               description="Configure the sender name and phone book used for voter messages."
             />
@@ -1135,6 +1141,8 @@ const SmsManagement = ({ user }) => {
 
           <Card>
             <CardHeader
+              tone={webhookSecretConfigured ? "green" : "orange"}
+              icon={Check}
               title="Delivery Callback Webhook"
               description="Paste this URL in Arkesel to receive live delivery status updates inside SecureVote."
               action={
@@ -1189,6 +1197,8 @@ const SmsManagement = ({ user }) => {
       {/* Activity tabs: Broadcast History & Individual Delivery Logs */}
       <Card>
         <CardHeader
+          tone="purple"
+          icon={MessageSquare}
           title="Messaging Activity"
           description="Track broadcasts, scheduled SMS campaigns, and automatic post-vote confirmations."
           action={

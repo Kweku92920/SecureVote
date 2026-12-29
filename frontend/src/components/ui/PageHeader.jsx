@@ -1,4 +1,5 @@
 import React from "react";
+import { getCardTone } from "./status";
 
 export const PageHeader = ({ title, description, badge, actions, className = "" }) => (
   <div className={`flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 ${className}`}>
@@ -18,7 +19,7 @@ export const PageHeader = ({ title, description, badge, actions, className = "" 
 );
 
 export const Skeleton = ({ className = "" }) => (
-  <div aria-hidden="true" className={`sv-skeleton rounded-[14px] ${className}`} />
+  <div aria-hidden="true" className={`sv-skeleton rounded-[16px] ${className}`} />
 );
 
 export const EmptyState = ({
@@ -29,27 +30,22 @@ export const EmptyState = ({
   tone = "indigo",
   className = "",
 }) => {
-  const iconTone =
-    tone === "cyan"
-      ? "bg-cyan-50 dark:bg-cyan-500/15 text-cyan-600 dark:text-cyan-300 border-cyan-200 dark:border-cyan-500/30"
-      : tone === "emerald"
-        ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30"
-        : "bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30";
+  const palette = getCardTone(tone);
 
   return (
     <div
-      className={`flex flex-col items-center justify-center text-center py-14 px-6 bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[20px] shadow-[var(--sv-shadow-card)] ${className}`}
+      className={`flex flex-col items-center justify-center text-center py-14 px-6 border-[1.5px] rounded-[18px] shadow-[var(--sv-shadow-card)] ${palette.surfaceSoft} ${palette.borderSoft} ${className}`}
     >
       {Icon && (
         <div
-          className={`w-14 h-14 rounded-[18px] border flex items-center justify-center mb-4 ${iconTone}`}
+          className={`w-13 h-13 rounded-[14px] flex items-center justify-center mb-4 ${palette.iconBox}`}
         >
-          <Icon className="w-7 h-7" aria-hidden="true" />
+          <Icon className="w-6 h-6" aria-hidden="true" />
         </div>
       )}
-      <h3 className="text-[17px] font-bold text-[var(--sv-text)]">{title}</h3>
+      <h3 className={`text-[17px] font-bold ${palette.label}`}>{title}</h3>
       {description && (
-        <p className="text-[14px] text-[var(--sv-text-muted)] mt-1.5 max-w-sm leading-relaxed">
+        <p className={`text-[14px] mt-1.5 max-w-sm leading-relaxed ${palette.hint}`}>
           {description}
         </p>
       )}

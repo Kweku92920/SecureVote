@@ -24,26 +24,40 @@ export const MultiRaceWall = ({ races = [], activeRaceId = "", onOpenRace = () =
               whileHover={{ y: -3, scale: 1.01 }}
               whileTap={{ scale: 0.99 }}
               transition={{ type: "spring", stiffness: 320, damping: 24 }}
-              className={`text-left rounded-[18px] border-2 overflow-hidden flex flex-col justify-between transition-colors cursor-pointer bg-[#10162B] shadow-[0_18px_40px_-18px_rgba(0,0,0,0.7)] ${
-                isCurrent ? "border-amber-400" : "border-white/[0.12] hover:border-white/30"
+              className={`text-left rounded-[18px] border-[1.5px] overflow-hidden flex flex-col justify-between transition-all cursor-pointer bg-[#10162B] shadow-[0_18px_40px_-18px_rgba(0,0,0,0.7)] ${
+                isCurrent ? "border-amber-400 ring-2 ring-amber-400/25" : "hover:brightness-105"
               }`}
+              style={isCurrent ? undefined : { borderColor: `${cardAccent}99` }}
             >
-              {/* Colorful Top Header Strip */}
+              {/* Crisp Tinted Header */}
               <div
-                className="px-5 py-3.5 flex items-start justify-between gap-3 text-white"
+                className="px-5 py-4 flex items-start justify-between gap-3 border-b border-white/[0.08]"
                 style={{
-                  background: `linear-gradient(120deg, ${cardAccent}, ${cardBright})`,
+                  backgroundColor: `${cardAccent}22`,
                 }}
               >
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-white/80 truncate">
-                    {race.electionTitle}
-                  </p>
-                  <h3 className="text-[19px] font-black tracking-[-0.02em] truncate mt-0.5">
-                    {race.title}
-                  </h3>
+                <div className="flex items-start gap-3 min-w-0">
+                  <span
+                    className="w-9 h-9 rounded-[11px] flex items-center justify-center text-white shrink-0 font-mono text-[12px] font-black shadow-sm"
+                    style={{ backgroundColor: cardAccent }}
+                    aria-hidden="true"
+                  >
+                    #{raceIdx + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-300 truncate">
+                      {race.electionTitle}
+                    </p>
+                    <h3 className="text-[18px] font-extrabold text-white tracking-[-0.02em] truncate mt-0.5">
+                      {race.title}
+                    </h3>
+                  </div>
                 </div>
-                <ArrowUpRight className="w-5 h-5 text-white shrink-0 mt-1" aria-hidden="true" />
+                <ArrowUpRight
+                  className="w-5 h-5 shrink-0 mt-1"
+                  style={{ color: cardBright }}
+                  aria-hidden="true"
+                />
               </div>
 
               <div className="p-5 space-y-4 flex-1 flex flex-col justify-between">

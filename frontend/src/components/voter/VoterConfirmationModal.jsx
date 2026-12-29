@@ -15,8 +15,9 @@ import { getAccentPalette } from "../ui/status";
 import { useLanguage } from "../../context/LanguageContext";
 
 /**
- * Colour-coordinated final confirmation dialog before casting a ballot.
- * Matches the voting booth & ballot review palette seamlessly across states.
+ * Final confirmation dialog before casting a ballot, matching the exact
+ * rounded card, top accent stripe, numbered badge, and avatar style used
+ * across the Voter Portal dashboard, voting booth, and review screen.
  */
 const VoterConfirmationModal = ({
   open,
@@ -51,22 +52,27 @@ const VoterConfirmationModal = ({
   const footer =
     submissionState === "processing" ? (
       !isVoting && !verifyingStatus ? (
-        <Button variant="primary" onClick={onVerifyStatus} className="w-full sm:w-auto justify-center">
+        <Button variant="primary" onClick={onVerifyStatus} className="w-full sm:w-auto h-11 justify-center">
           <RefreshCw className="w-4 h-4" aria-hidden="true" />
           Check ballot status
         </Button>
       ) : (
-        <Button variant="success" loading disabled className="w-full sm:w-auto justify-center">
+        <Button variant="success" loading disabled className="w-full sm:w-auto h-11 justify-center">
           {verifyingStatus ? "Checking status..." : t("castingBallot")}
         </Button>
       )
     ) : submissionState === "failed_retryable" ? (
       <>
-        <Button variant="secondary" onClick={onClose} className="w-full sm:w-auto justify-center">
+        <Button variant="secondary" onClick={onClose} className="w-full sm:w-auto h-11 justify-center">
           Review selections
         </Button>
         {submissionCanRetry && (
-          <Button variant="success" onClick={onConfirmSubmit} className="w-full sm:w-auto justify-center">
+          <Button
+            variant="success"
+            disabled={isVoting}
+            onClick={onConfirmSubmit}
+            className="w-full sm:w-auto h-11 justify-center"
+          >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
             Retry submission
           </Button>
@@ -78,7 +84,7 @@ const VoterConfirmationModal = ({
           variant="secondary"
           disabled={isVoting}
           onClick={onClose}
-          className="w-full sm:w-auto justify-center"
+          className="w-full sm:w-auto h-11 justify-center"
         >
           {t("keepEditing")}
         </Button>
@@ -87,7 +93,7 @@ const VoterConfirmationModal = ({
           loading={isVoting}
           disabled={isVoting || !ballotComplete}
           onClick={onConfirmSubmit}
-          className="w-full sm:w-auto justify-center"
+          className="w-full sm:w-auto h-11 justify-center"
         >
           {!isVoting && <Lock className="w-4 h-4" aria-hidden="true" />}
           {isVoting ? t("castingBallot") : "Confirm & submit ballot"}
@@ -110,17 +116,16 @@ const VoterConfirmationModal = ({
           <div
             role="status"
             aria-live="polite"
-            className="p-4 rounded-[12px] border border-indigo-200 dark:border-indigo-500/35 bg-indigo-50/80 dark:bg-indigo-500/10 flex items-start gap-3 text-start"
+            className="p-4 rounded-[14px] border-[1.5px] border-[#7C63E6]/75 dark:border-violet-400/45 bg-[#F3F0FF] dark:bg-violet-500/[0.11] flex items-start gap-3 text-start"
           >
-            <Loader2
-              className="w-5 h-5 text-indigo-600 dark:text-indigo-400 animate-spin shrink-0 mt-0.5"
-              aria-hidden="true"
-            />
-            <div className="space-y-1">
-              <p className="text-[13.5px] font-semibold text-[var(--sv-text)]">
+            <span className="w-8 h-8 rounded-[9px] bg-[#6552F0] dark:bg-violet-500 text-white inline-flex items-center justify-center shrink-0">
+              <Loader2 className="w-4.5 h-4.5 animate-spin" aria-hidden="true" />
+            </span>
+            <div className="space-y-0.5">
+              <p className="text-[13.5px] font-bold text-[#3B268F] dark:text-violet-200">
                 Ballot still processing
               </p>
-              <p className="text-[12.5px] text-[var(--sv-text-secondary)] leading-relaxed">
+              <p className="text-[12.5px] text-[#5E528A] dark:text-violet-300/85 leading-relaxed">
                 {submissionMessage}
               </p>
             </div>
@@ -130,74 +135,79 @@ const VoterConfirmationModal = ({
         {submissionState === "failed_retryable" && (
           <div
             role="alert"
-            className="p-4 rounded-[12px] border border-[var(--sv-danger-border)] bg-[var(--sv-danger-soft)] flex items-start gap-3 text-start"
+            className="p-4 rounded-[14px] border-[1.5px] border-[#DC3B5E]/75 dark:border-rose-400/45 bg-[#FFF1F3] dark:bg-rose-500/[0.11] flex items-start gap-3 text-start"
           >
-            <AlertCircle
-              className="w-5 h-5 text-[var(--sv-danger-text)] shrink-0 mt-0.5"
-              aria-hidden="true"
-            />
-            <div className="space-y-1">
-              <p className="text-[13.5px] font-semibold text-[var(--sv-danger-text)]">
+            <span className="w-8 h-8 rounded-[9px] bg-[#E0355B] dark:bg-rose-500 text-white inline-flex items-center justify-center shrink-0">
+              <AlertCircle className="w-4.5 h-4.5" aria-hidden="true" />
+            </span>
+            <div className="space-y-0.5">
+              <p className="text-[13.5px] font-bold text-[#831833] dark:text-rose-200">
                 {submissionCanRetry ? "Submission failed — safe to retry" : "Ballot could not be submitted"}
               </p>
-              <p className="text-[12.5px] text-[var(--sv-text-secondary)] leading-relaxed">
+              <p className="text-[12.5px] text-[#874B5A] dark:text-rose-300/85 leading-relaxed">
                 {submissionMessage}
               </p>
             </div>
           </div>
         )}
 
-        {/* Coloured Summary Cards */}
+        {/* Matching Full-Perimeter Tinted Summary Cards */}
         <ul className="space-y-2.5">
           {selectedSummary.map(({ position, candidate, colorIndex }, idx) => {
             const palette = getAccentPalette(colorIndex ?? idx);
             return (
               <li
                 key={position.positionId}
-                className={`p-3 rounded-[14px] border flex items-center justify-between gap-3 text-start ${palette.softBg} ${palette.border}`}
+                className={`rounded-[16px] border-[1.5px] ${palette.border} ${palette.softBg} text-start`}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span
-                    className={`w-6 h-6 rounded-[7px] bg-gradient-to-br ${palette.bar} text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums`}
-                  >
-                    {idx + 1}
-                  </span>
-                  <CandidateAvatar
-                    src={candidate?.photoUrl}
-                    name={candidate?.name}
-                    size="sm"
-                    variant="accent"
-                    colorIndex={colorIndex ?? idx}
-                  />
-                  <div className="min-w-0">
-                    <p className={`text-[11.5px] font-semibold truncate ${palette.softText}`}>
-                      {position.title}
-                    </p>
-                    <p className="text-[14px] font-bold text-[var(--sv-text)] truncate">
-                      {candidate?.name || "—"}
-                    </p>
+                <div className="p-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`w-7 h-7 rounded-[9px] ${palette.iconBox} text-[12px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <CandidateAvatar
+                      src={candidate?.photoUrl}
+                      name={candidate?.name}
+                      size="sm"
+                      variant="accent"
+                      colorIndex={colorIndex ?? idx}
+                    />
+                    <div className="min-w-0">
+                      <p className={`text-[11.5px] font-semibold truncate ${palette.label}`}>
+                        {position.title}
+                      </p>
+                      <p className={`text-[14.5px] font-bold truncate ${palette.softText}`}>
+                        {candidate?.name || "—"}
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                {submissionState !== "processing" ? (
-                  <button
-                    type="button"
-                    onClick={() => onEditPosition(idx)}
-                    className={`text-[12px] font-semibold px-2.5 py-1 rounded-[7px] bg-white/80 dark:bg-slate-900/60 border ${palette.border} ${palette.softText} hover:brightness-95 transition-all shrink-0 cursor-pointer`}
-                  >
-                    {t("change")}
-                  </button>
-                ) : (
-                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-                )}
+                  {submissionState !== "processing" ? (
+                    <button
+                      type="button"
+                      onClick={() => onEditPosition(idx)}
+                      className={`text-[12px] font-semibold px-3 py-1.5 rounded-[9px] border-[1.5px] bg-white/85 dark:bg-slate-900/55 ${palette.borderSoft} ${palette.label} hover:bg-white dark:hover:bg-slate-900 transition-colors shrink-0 cursor-pointer`}
+                    >
+                      {t("change")}
+                    </button>
+                  ) : (
+                    <span className="w-6 h-6 rounded-[7px] bg-[#0F9367] dark:bg-emerald-500 text-white inline-flex items-center justify-center shrink-0">
+                      <Check className="w-3.5 h-3.5 stroke-[3]" aria-hidden="true" />
+                    </span>
+                  )}
+                </div>
               </li>
             );
           })}
         </ul>
 
         {submissionState === "idle" && (
-          <div className="p-3 rounded-[10px] border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 flex items-center gap-2 text-[12.5px] font-medium text-emerald-800 dark:text-emerald-200">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+          <div className="p-3.5 rounded-[14px] border-[1.5px] border-[#149368]/75 dark:border-emerald-400/45 bg-[#ECFDF5] dark:bg-emerald-500/[0.10] flex items-center gap-2.5 text-[12.5px] font-semibold text-[#0B4F39] dark:text-emerald-200">
+            <span className="w-7 h-7 rounded-[8px] bg-[#0F9367] dark:bg-emerald-500 text-white inline-flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+            </span>
             <span>Ballot secrecy is strictly enforced upon submission.</span>
           </div>
         )}

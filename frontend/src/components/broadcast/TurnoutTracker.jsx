@@ -16,35 +16,32 @@ export const TurnoutTracker = ({
       label: "Eligible Voters",
       value: totalVoters,
       icon: UserCheck,
-      valueColor: "text-slate-900 dark:text-indigo-200",
-      labelColor: "text-slate-500 dark:text-indigo-200/75",
-      iconBox:
-        "bg-indigo-50 border-indigo-200 text-indigo-600 dark:bg-indigo-500/20 dark:border-indigo-400/40 dark:text-indigo-200",
+      valueColor: "text-[#3F29B5] dark:text-violet-200",
+      labelColor: "text-[#3B268F] dark:text-violet-300/85",
+      iconBox: "bg-[#6552F0] dark:bg-violet-500 text-white shadow-[0_6px_14px_-6px_rgba(101,82,240,0.5)]",
     },
     {
       label: "Ballots Cast",
       value: votesCast,
       icon: Vote,
-      valueColor: "text-slate-900 dark:text-emerald-200",
-      labelColor: "text-slate-500 dark:text-emerald-200/75",
-      iconBox:
-        "bg-emerald-50 border-emerald-200 text-emerald-600 dark:bg-emerald-500/20 dark:border-emerald-400/40 dark:text-emerald-200",
+      valueColor: "text-[#057A55] dark:text-emerald-200",
+      labelColor: "text-[#0B4F39] dark:text-emerald-300/85",
+      iconBox: "bg-[#0F9367] dark:bg-emerald-500 text-white shadow-[0_6px_14px_-6px_rgba(15,147,103,0.5)]",
     },
     {
       label: "Remaining",
       value: remainingVotes,
       icon: Hourglass,
-      valueColor: "text-slate-900 dark:text-amber-200",
-      labelColor: "text-slate-500 dark:text-amber-200/75",
-      iconBox:
-        "bg-amber-50 border-amber-200 text-amber-600 dark:bg-amber-500/20 dark:border-amber-400/40 dark:text-amber-200",
+      valueColor: "text-[#C24A06] dark:text-orange-200",
+      labelColor: "text-[#7A3006] dark:text-orange-300/85",
+      iconBox: "bg-[#E25E10] dark:bg-orange-500 text-white shadow-[0_6px_14px_-6px_rgba(226,94,16,0.5)]",
     },
   ];
 
   return (
     <section
       aria-label="Live voter turnout tracker"
-      className="font-sans rounded-[18px] border border-slate-200/90 dark:border-white/12 bg-white/90 dark:bg-[#0b1021]/90 backdrop-blur-xl px-3.5 sm:px-5 lg:px-6 py-3 shadow-[0_10px_30px_-16px_rgba(15,23,42,0.14)] dark:shadow-[0_-8px_34px_-14px_rgba(0,0,0,0.75)]"
+      className="font-sans rounded-[18px] border-[1.5px] border-[#0D7EC1]/50 dark:border-sky-400/35 bg-[#F2F9FF]/95 dark:bg-[#0b1021]/92 backdrop-blur-xl px-3.5 sm:px-5 lg:px-6 py-3 shadow-[var(--sv-shadow-card)]"
     >
       <div className="flex flex-col lg:flex-row lg:items-center gap-3 sm:gap-4 lg:gap-7">
         <div className="grid grid-cols-1 min-[400px]:grid-cols-3 gap-1.5 min-[400px]:gap-2.5 sm:gap-5 lg:gap-6 shrink-0">
@@ -56,9 +53,9 @@ export const TurnoutTracker = ({
                 className="flex items-center justify-between min-[400px]:justify-start gap-2 sm:gap-2.5 min-w-0"
               >
                 <span
-                  className={`hidden md:flex w-9 h-9 rounded-xl border items-center justify-center shrink-0 ${m.iconBox}`}
+                  className={`hidden md:flex w-9 h-9 rounded-[11px] items-center justify-center shrink-0 ${m.iconBox}`}
                 >
-                  <Icon className="w-4 h-4" aria-hidden="true" />
+                  <Icon className="w-4 h-4" strokeWidth={2.2} aria-hidden="true" />
                 </span>
                 <div className="w-full min-[400px]:w-auto flex items-baseline justify-between min-[400px]:block min-w-0 gap-2">
                   <p

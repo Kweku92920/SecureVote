@@ -92,7 +92,7 @@ const AdminDashboard = ({ user }) => {
             desc: "Schedule a poll and rules",
             path: "/admin/elections",
             icon: Plus,
-            color: "bg-indigo-100 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300",
+            color: "bg-[#6552F0] dark:bg-violet-500 text-white shadow-[0_6px_14px_-6px_rgba(101,82,240,0.5)]",
           },
         ]
       : []),
@@ -103,7 +103,7 @@ const AdminDashboard = ({ user }) => {
             desc: "Assign nominees & portraits",
             path: "/admin/candidates",
             icon: Users,
-            color: "bg-violet-100 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300",
+            color: "bg-[#8442E6] dark:bg-purple-500 text-white shadow-[0_6px_14px_-6px_rgba(132,66,230,0.5)]",
           },
         ]
       : []),
@@ -114,7 +114,7 @@ const AdminDashboard = ({ user }) => {
             desc: "Register, import CSV, or print cards",
             path: "/admin/voters",
             icon: Vote,
-            color: "bg-cyan-100 text-cyan-600 dark:bg-cyan-500/20 dark:text-cyan-300",
+            color: "bg-[#0E83C9] dark:bg-sky-500 text-white shadow-[0_6px_14px_-6px_rgba(14,131,201,0.5)]",
           },
         ]
       : []),
@@ -125,7 +125,7 @@ const AdminDashboard = ({ user }) => {
             desc: "Send or schedule updates via Arkesel",
             path: "/admin/sms",
             icon: Megaphone,
-            color: "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
+            color: "bg-[#E25E10] dark:bg-orange-500 text-white shadow-[0_6px_14px_-6px_rgba(226,94,16,0.5)]",
           },
         ]
       : []),
@@ -136,7 +136,7 @@ const AdminDashboard = ({ user }) => {
             desc: "Logins and admin changes",
             path: "/admin/audit-logs",
             icon: FileText,
-            color: "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300",
+            color: "bg-[#0F9367] dark:bg-emerald-500 text-white shadow-[0_6px_14px_-6px_rgba(15,147,103,0.5)]",
           },
         ]
       : []),
@@ -205,7 +205,7 @@ const AdminDashboard = ({ user }) => {
           <StatCard
             label="Active elections"
             value={stats.activeElections ?? 0}
-            tone={(stats.fraudAlerts ?? 0) > 0 ? "warning" : "violet"}
+            tone="orange"
             icon={CalendarCheck}
             hint={
               (stats.fraudAlerts ?? 0) > 0
@@ -246,39 +246,41 @@ const AdminDashboard = ({ user }) => {
             </div>
           ) : isConfidential ? (
             <div className="p-5 sm:p-6 space-y-4">
-              <div className="flex items-start gap-3 p-4 rounded-[14px] bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-400/25">
-                <Lock className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex items-start gap-3 p-4 rounded-[16px] bg-[#F3F0FF] dark:bg-violet-500/[0.11] border-[1.5px] border-[#7C63E6]/70 dark:border-violet-400/40">
+                <span className="w-9 h-9 rounded-[10px] bg-[#6552F0] dark:bg-violet-500 text-white flex items-center justify-center shrink-0">
+                  <Lock className="w-4.5 h-4.5" aria-hidden="true" />
+                </span>
                 <div>
-                  <p className="text-[14px] font-bold text-[var(--sv-text)]">
+                  <p className="text-[14px] font-bold text-[#3B268F] dark:text-violet-200">
                     Candidate results are hidden
                   </p>
-                  <p className="text-[12.5px] text-[var(--sv-text-muted)] mt-0.5">
+                  <p className="text-[12.5px] text-[#5E528A] dark:text-violet-300/80 mt-0.5">
                     Only aggregate ballot counts and verified voter participation statuses are available across public-facing displays.
                   </p>
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-4 rounded-[14px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
-                  <p className="text-[11.5px] font-bold uppercase tracking-[0.05em] text-[var(--sv-text-muted)]">
+                <div className="p-4 rounded-[16px] bg-[#F3F0FF] dark:bg-violet-500/[0.11] border-[1.5px] border-[#7C63E6]/65 dark:border-violet-400/40">
+                  <p className="text-[12px] font-semibold text-[#3B268F] dark:text-violet-200">
                     Eligible Voters
                   </p>
-                  <p className="text-[24px] font-extrabold text-[var(--sv-text)] tabular-nums mt-1">
+                  <p className="text-[26px] font-extrabold text-[#3F29B5] dark:text-violet-200 tabular-nums mt-1.5">
                     <AnimatedNumber value={stats.verifiedVoters ?? 0} />
                   </p>
                 </div>
-                <div className="p-4 rounded-[14px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
-                  <p className="text-[11.5px] font-bold uppercase tracking-[0.05em] text-[var(--sv-text-muted)]">
+                <div className="p-4 rounded-[16px] bg-[#ECFDF5] dark:bg-emerald-500/[0.10] border-[1.5px] border-[#149368]/65 dark:border-emerald-400/40">
+                  <p className="text-[12px] font-semibold text-[#0B4F39] dark:text-emerald-200">
                     Ballots Cast
                   </p>
-                  <p className="text-[24px] font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1">
+                  <p className="text-[26px] font-extrabold text-[#057A55] dark:text-emerald-300 tabular-nums mt-1.5">
                     <AnimatedNumber value={stats.votersWhoVoted ?? 0} />
                   </p>
                 </div>
-                <div className="p-4 rounded-[14px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
-                  <p className="text-[11.5px] font-bold uppercase tracking-[0.05em] text-[var(--sv-text-muted)]">
+                <div className="p-4 rounded-[16px] bg-[#FFF5EB] dark:bg-orange-500/[0.11] border-[1.5px] border-[#D95D14]/65 dark:border-orange-400/40">
+                  <p className="text-[12px] font-semibold text-[#7A3006] dark:text-orange-200">
                     Remaining Ballots
                   </p>
-                  <p className="text-[24px] font-extrabold text-[var(--sv-text)] tabular-nums mt-1">
+                  <p className="text-[26px] font-extrabold text-[#C24A06] dark:text-orange-300 tabular-nums mt-1.5">
                     <AnimatedNumber
                       value={Math.max((stats.verifiedVoters ?? 0) - (stats.votersWhoVoted ?? 0), 0)}
                     />
@@ -292,11 +294,11 @@ const AdminDashboard = ({ user }) => {
                 icon={BarChart3}
                 title="No live contests yet"
                 description="Add candidates to an active election to monitor live counting right here."
-                className="border-0 shadow-none py-8"
+                className="border-0 shadow-none py-8 bg-transparent"
               />
             </div>
           ) : (
-            <div className="p-5 space-y-4">
+            <div className="p-5 space-y-3.5">
               {podiumResults.slice(0, 4).map((race, idx) => {
                 const palette = getAccentPalette(idx);
                 const leader = race.rankings?.[0];
@@ -305,27 +307,27 @@ const AdminDashboard = ({ user }) => {
                   <div
                     key={race.positionId}
                     onClick={() => navigate("/admin/results")}
-                    className="p-4 rounded-[14px] bg-[var(--sv-bg)] border border-[var(--sv-border)] hover:border-[var(--sv-border-strong)] transition-colors cursor-pointer space-y-2.5"
+                    className={`p-4 rounded-[16px] border-[1.5px] transition-all duration-200 hover:-translate-y-0.5 cursor-pointer space-y-2.5 ${palette.softBg} ${palette.border} ${palette.hoverBorder}`}
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="text-[14px] font-bold text-[var(--sv-text)] truncate">
+                        <p className={`text-[14px] font-bold truncate ${palette.label}`}>
                           {race.title}
                         </p>
-                        <p className="text-[12px] text-[var(--sv-text-muted)] truncate flex items-center gap-1.5 mt-0.5">
+                        <p className={`text-[12px] font-medium truncate flex items-center gap-1.5 mt-0.5 ${palette.hint}`}>
                           <Crown className="w-3 h-3 text-amber-500 shrink-0" aria-hidden="true" />
                           <span>
                             {leader?.name || "Awaiting votes"} · {race.votesCast ?? 0} total votes
                           </span>
                         </p>
                       </div>
-                      <span className={`text-[15px] font-extrabold tabular-nums shrink-0 ${palette.softText}`}>
+                      <span className={`text-[16px] font-extrabold tabular-nums shrink-0 ${palette.softText}`}>
                         <AnimatedNumber value={share} decimals={1} suffix="%" />
                       </span>
                     </div>
-                    <div className="h-2.5 rounded-full bg-[var(--sv-surface)] overflow-hidden">
+                    <div className={`h-2.5 rounded-full overflow-hidden ${palette.trackBg}`}>
                       <div
-                        className={`h-full rounded-full transition-[width] duration-700 ease-out bg-gradient-to-r ${palette.bar}`}
+                        className={`h-full rounded-full transition-[width] duration-700 ease-out ${palette.solidBar}`}
                         style={{ width: `${Math.min(share, 100)}%` }}
                       />
                     </div>
@@ -338,15 +340,18 @@ const AdminDashboard = ({ user }) => {
 
         {/* Turnout Ring + Quick Actions */}
         <div className="lg:col-span-4 space-y-5 flex flex-col">
-          <Card className="p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4 bg-gradient-to-br from-indigo-50/80 via-white to-cyan-50/70 dark:from-indigo-950/50 dark:via-[#121830] dark:to-cyan-950/30">
+          <Card
+            tone="blue"
+            className="p-5 flex items-center justify-between gap-3 sm:gap-4"
+          >
             <div className="space-y-1 min-w-0">
-              <p className="text-[12px] font-bold text-indigo-600 dark:text-indigo-400">
+              <p className="text-[12.5px] font-semibold text-[#0B4A73] dark:text-sky-200">
                 Overall turnout
               </p>
-              <p className="text-[15px] font-bold text-[var(--sv-text)]">
+              <p className="text-[16px] font-bold text-[#0769A6] dark:text-sky-300">
                 Live participation
               </p>
-              <p className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
+              <p className="text-[12.5px] font-medium text-[#3F6885] dark:text-sky-300/80 tabular-nums">
                 {stats.votersWhoVoted ?? 0} voted · {stats.votersNotVoted ?? 0} remaining
               </p>
             </div>

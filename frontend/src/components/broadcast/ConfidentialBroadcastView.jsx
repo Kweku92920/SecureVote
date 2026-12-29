@@ -159,10 +159,13 @@ const ConfidentialBroadcastView = ({
       value: eligibleVoters,
       sublabel: "Verified on roll",
       icon: Users,
-      accentBar: "from-indigo-500 to-violet-500",
+      cardClass:
+        "bg-[#F3F0FF] dark:bg-violet-500/[0.12] border-[1.5px] border-[#7C63E6]/75 dark:border-violet-400/45",
       iconClass:
-        "bg-indigo-50 text-indigo-600 border-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-400/25",
-      valueClass: "text-slate-950 dark:text-white",
+        "bg-[#6552F0] dark:bg-violet-500 text-white shadow-[0_6px_14px_-6px_rgba(101,82,240,0.55)]",
+      labelClass: "text-[#3B268F] dark:text-violet-200",
+      valueClass: "text-[#3F29B5] dark:text-violet-200",
+      hintClass: "text-[#5E528A] dark:text-violet-300/80",
     },
     {
       key: "cast",
@@ -170,10 +173,13 @@ const ConfidentialBroadcastView = ({
       value: ballotsCast,
       sublabel: `${turnoutPct.toFixed(1)}% participation`,
       icon: UserCheck,
-      accentBar: "from-emerald-500 to-teal-500",
+      cardClass:
+        "bg-[#ECFDF5] dark:bg-emerald-500/[0.11] border-[1.5px] border-[#149368]/75 dark:border-emerald-400/45",
       iconClass:
-        "bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-400/25",
-      valueClass: "text-emerald-700 dark:text-emerald-300",
+        "bg-[#0F9367] dark:bg-emerald-500 text-white shadow-[0_6px_14px_-6px_rgba(15,147,103,0.55)]",
+      labelClass: "text-[#0B4F39] dark:text-emerald-200",
+      valueClass: "text-[#057A55] dark:text-emerald-300",
+      hintClass: "text-[#3B6B5B] dark:text-emerald-300/80",
     },
     {
       key: "remaining",
@@ -181,10 +187,13 @@ const ConfidentialBroadcastView = ({
       value: remainingBallots,
       sublabel: "Yet to submit",
       icon: Hourglass,
-      accentBar: "from-amber-400 to-orange-500",
+      cardClass:
+        "bg-[#FFF5EB] dark:bg-orange-500/[0.12] border-[1.5px] border-[#D95D14]/75 dark:border-orange-400/45",
       iconClass:
-        "bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-400/25",
-      valueClass: "text-slate-950 dark:text-white",
+        "bg-[#E25E10] dark:bg-orange-500 text-white shadow-[0_6px_14px_-6px_rgba(226,94,16,0.55)]",
+      labelClass: "text-[#7A3006] dark:text-orange-200",
+      valueClass: "text-[#C24A06] dark:text-orange-300",
+      hintClass: "text-[#80553B] dark:text-orange-300/80",
     },
   ];
 
@@ -197,31 +206,27 @@ const ConfidentialBroadcastView = ({
           return (
             <div
               key={item.key}
-              className={`relative overflow-hidden rounded-[20px] ${surfaceClass}`}
+              className={`rounded-[18px] p-5 flex flex-col justify-between gap-5 shadow-[var(--sv-shadow-card)] backdrop-blur-xl ${item.cardClass}`}
             >
-              <div
-                aria-hidden="true"
-                className={`h-1 w-full bg-gradient-to-r ${item.accentBar}`}
-              />
-              <div className="p-4 sm:p-5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[12px] sm:text-[12.5px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
-                    {item.label}
-                  </p>
-                  <p
-                    className={`mt-1 text-[30px] sm:text-[36px] lg:text-[42px] font-bold leading-none tracking-[-0.03em] tabular-nums ${item.valueClass}`}
-                  >
-                    <RollingNumber value={item.value} />
-                  </p>
-                  <p className="mt-1.5 text-[12px] sm:text-[12.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-                    {item.sublabel}
-                  </p>
-                </div>
+              <div className="flex items-center gap-3 min-w-0">
                 <span
-                  className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl border flex items-center justify-center shrink-0 ${item.iconClass}`}
+                  className={`w-9.5 h-9.5 rounded-[11px] flex items-center justify-center shrink-0 ${item.iconClass}`}
                 >
-                  <Icon className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+                  <Icon className="w-4.5 h-4.5" strokeWidth={2.2} aria-hidden="true" />
                 </span>
+                <p className={`text-[13.5px] font-semibold truncate ${item.labelClass}`}>
+                  {item.label}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p
+                  className={`text-[30px] sm:text-[34px] lg:text-[38px] font-extrabold leading-none tracking-[-0.03em] tabular-nums ${item.valueClass}`}
+                >
+                  <RollingNumber value={item.value} />
+                </p>
+                <p className={`text-[12.5px] sm:text-[13px] font-medium tabular-nums ${item.hintClass}`}>
+                  {item.sublabel}
+                </p>
               </div>
             </div>
           );
@@ -229,20 +234,20 @@ const ConfidentialBroadcastView = ({
       </div>
 
       {/* Circular Participation Progress */}
-      <div className={`rounded-[20px] px-5 sm:px-6 py-4 sm:py-5 flex flex-col sm:flex-row items-center justify-between gap-4 sm:gap-6 ${surfaceClass}`}>
+      <div className="rounded-[18px] border-[1.5px] border-[#0D7EC1]/70 dark:border-sky-400/45 bg-[#EBF6FF] dark:bg-sky-500/[0.11] px-5 sm:px-6 py-4 sm:py-5 flex flex-col sm:flex-row items-center justify-between gap-4 sm:gap-6 shadow-[var(--sv-shadow-card)] backdrop-blur-xl">
         <div className="text-center sm:text-left space-y-1 min-w-0">
-          <p className="text-[12px] sm:text-[13px] font-bold uppercase tracking-[0.14em] text-indigo-600 dark:text-indigo-400">
+          <p className="text-[12.5px] font-bold uppercase tracking-[0.12em] text-[#0B4A73] dark:text-sky-200">
             PROGRESS
           </p>
-          <p className="text-[18px] sm:text-[22px] font-bold text-slate-950 dark:text-white tracking-[-0.02em] tabular-nums">
+          <p className="text-[19px] sm:text-[23px] font-extrabold text-[#0769A6] dark:text-sky-200 tracking-[-0.02em] tabular-nums">
             <RollingNumber value={ballotsCast} />{" "}
-            <span className="text-slate-400 dark:text-slate-500 font-semibold">/</span>{" "}
+            <span className="text-[#3F6885]/70 dark:text-sky-300/60 font-semibold">/</span>{" "}
             <RollingNumber value={eligibleVoters} />{" "}
-            <span className="text-[13.5px] sm:text-[14.5px] font-semibold text-slate-500 dark:text-slate-400">
+            <span className="text-[13.5px] sm:text-[14.5px] font-semibold text-[#3F6885] dark:text-sky-300/80">
               ballots submitted
             </span>
           </p>
-          <p className="text-[12.5px] sm:text-[13px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="text-[12.5px] sm:text-[13px] font-medium text-[#3F6885] dark:text-sky-300/80 tabular-nums">
             <RollingNumber value={remainingBallots} /> remaining
           </p>
         </div>

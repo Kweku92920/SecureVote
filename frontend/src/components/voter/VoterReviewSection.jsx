@@ -14,9 +14,9 @@ import Button from "../ui/Button";
 import { getAccentPalette } from "../ui/status";
 
 /**
- * Dedicated, colour-coordinated Review Your Selections view shown before final
- * ballot confirmation. Each position renders inside its own tinted header card
- * matching the voting booth palette so voters can verify every pick at a glance.
+ * Dedicated Review Your Selections view sharing the exact card geometry,
+ * top gradient bar, numbered badge, spacing, and footer rhythm of the
+ * Voter Dashboard position progress cards and Voting Booth candidate cards.
  */
 const VoterReviewSection = ({
   electionTitle,
@@ -31,6 +31,7 @@ const VoterReviewSection = ({
   const totalCount = selectedSummary.length;
   const missingCount = selectedSummary.filter((item) => !item.candidate).length;
   const completedCount = totalCount - missingCount;
+  const pct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
 
   return (
     <motion.section
@@ -39,28 +40,90 @@ const VoterReviewSection = ({
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
       className="max-w-3xl mx-auto w-full space-y-6 text-start"
     >
-      {/* Colour-Accented Review Hero Header */}
-      <div className="rounded-[20px] border border-indigo-200/80 dark:border-indigo-500/30 bg-gradient-to-br from-indigo-600 via-indigo-600 to-blue-600 text-white p-6 sm:p-7 shadow-[0_14px_34px_-14px_rgba(79,70,229,0.45)]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <p className="text-[12.5px] font-semibold text-indigo-100">
-              {electionTitle ? `${electionTitle} · Final review` : "Final ballot review"}
-            </p>
-            <h1 className="text-[26px] sm:text-[30px] font-bold tracking-[-0.025em] leading-tight [text-wrap:balance]">
-              Review your selections
-            </h1>
-            <p className="text-[14px] text-indigo-50/90 leading-relaxed max-w-xl">
-              Check each position carefully before casting your final ballot. Tap Change to update any selection.
-            </p>
+      {/* Calm Civic Review Header matching reference tinted card language */}
+      <div
+        className={`rounded-[18px] border-[1.5px] shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] ${
+          missingCount === 0
+            ? "border-[#149368]/75 dark:border-emerald-400/45 bg-[#ECFDF5] dark:bg-emerald-500/[0.10]"
+            : "border-[#7C63E6]/75 dark:border-violet-400/45 bg-[#F3F0FF] dark:bg-violet-500/[0.11]"
+        }`}
+      >
+        <div className="p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="space-y-1.5">
+              <p
+                className={`text-[12.5px] font-semibold flex items-center gap-2 ${
+                  missingCount === 0
+                    ? "text-[#0B4F39] dark:text-emerald-200"
+                    : "text-[#3B268F] dark:text-violet-200"
+                }`}
+              >
+                <span
+                  className={`w-7 h-7 rounded-[9px] text-white inline-flex items-center justify-center shrink-0 ${
+                    missingCount === 0
+                      ? "bg-[#0F9367] dark:bg-emerald-500 shadow-[0_6px_14px_-6px_rgba(15,147,103,0.55)]"
+                      : "bg-[#6552F0] dark:bg-violet-500 shadow-[0_6px_14px_-6px_rgba(101,82,240,0.55)]"
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                </span>
+                {electionTitle ? `${electionTitle} · Final review` : "Final ballot review"}
+              </p>
+              <h1
+                className={`text-[24px] sm:text-[28px] font-bold tracking-[-0.025em] leading-tight [text-wrap:balance] ${
+                  missingCount === 0
+                    ? "text-[#057A55] dark:text-emerald-200"
+                    : "text-[#3F29B5] dark:text-violet-200"
+                }`}
+              >
+                Review your selections
+              </h1>
+              <p
+                className={`text-[14px] leading-relaxed max-w-xl ${
+                  missingCount === 0
+                    ? "text-[#3B6B5B] dark:text-emerald-300/85"
+                    : "text-[#5E528A] dark:text-violet-300/85"
+                }`}
+              >
+                Confirm your chosen candidate for each position below. You can change any selection before submitting.
+              </p>
+            </div>
+
+            <span
+              className={`text-[13px] font-bold tabular-nums whitespace-nowrap shrink-0 pt-1 ${
+                missingCount === 0
+                  ? "text-[#057A55] dark:text-emerald-300"
+                  : "text-[#C24A06] dark:text-orange-300"
+              }`}
+            >
+              {missingCount === 0
+                ? `${completedCount} of ${totalCount} ready`
+                : `${missingCount} remaining`}
+            </span>
           </div>
 
-          <div className="shrink-0 rounded-[14px] bg-white/14 border border-white/20 backdrop-blur-xs px-4 py-3 text-center sm:min-w-[126px]">
-            <p className="text-[24px] font-bold leading-none tabular-nums">
-              {completedCount}/{totalCount}
-            </p>
-            <p className="text-[11.5px] font-semibold text-indigo-100 mt-1">
-              {missingCount === 0 ? "Ready to cast" : `${missingCount} left`}
-            </p>
+          <div
+            className={`h-2 w-full rounded-full overflow-hidden ${
+              missingCount === 0
+                ? "bg-[#0F9367]/15 dark:bg-emerald-400/20"
+                : "bg-[#6552F0]/15 dark:bg-violet-400/20"
+            }`}
+            role="progressbar"
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Ballot review completion"
+          >
+            <motion.div
+              initial={false}
+              animate={{ width: `${pct}%` }}
+              transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+              className={`h-full rounded-full ${
+                missingCount === 0
+                  ? "bg-[#0F9367] dark:bg-emerald-500"
+                  : "bg-[#6552F0] dark:bg-violet-500"
+              }`}
+            />
           </div>
         </div>
       </div>
@@ -69,10 +132,12 @@ const VoterReviewSection = ({
       {missingCount > 0 && (
         <div
           role="alert"
-          className="p-4 rounded-[14px] border border-[var(--sv-warning-border)] bg-[var(--sv-warning-soft)] flex items-start gap-3"
+          className="p-4 rounded-[16px] border-[1.5px] border-[#D95D14]/75 dark:border-orange-400/45 bg-[#FFF5EB] dark:bg-orange-500/[0.11] flex items-start gap-3"
         >
-          <AlertCircle className="w-4.5 h-4.5 text-[var(--sv-warning-text)] shrink-0 mt-0.5" aria-hidden="true" />
-          <p className="text-[13.5px] font-medium text-[var(--sv-warning-text)] leading-relaxed">
+          <span className="w-8 h-8 rounded-[9px] bg-[#E25E10] dark:bg-orange-500 text-white inline-flex items-center justify-center shrink-0">
+            <AlertCircle className="w-4.5 h-4.5" aria-hidden="true" />
+          </span>
+          <p className="text-[13.5px] font-semibold text-[#7A3006] dark:text-orange-200 leading-relaxed pt-1">
             {missingCount === 1
               ? "1 position still needs a selection before you can submit your ballot."
               : `${missingCount} positions still need selections before you can submit your ballot.`}
@@ -80,8 +145,8 @@ const VoterReviewSection = ({
         </div>
       )}
 
-      {/* Visually Grouped Coloured Position Cards */}
-      <div className="space-y-3.5">
+      {/* Visually Grouped Position Cards matching reference card style */}
+      <div className="space-y-4">
         {selectedSummary.map(({ position, candidate, colorIndex }, idx) => {
           const palette = getAccentPalette(colorIndex ?? idx);
           const hasSelection = Boolean(candidate);
@@ -92,57 +157,53 @@ const VoterReviewSection = ({
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: Math.min(idx * 0.04, 0.2), duration: 0.2 }}
-              className={`rounded-[16px] border overflow-hidden transition-shadow hover:shadow-[0_8px_22px_-12px_rgba(15,23,42,0.16)] ${
+              className={`rounded-[18px] border-[1.5px] transition-shadow shadow-[0_2px_10px_-5px_rgba(15,23,42,0.06)] hover:shadow-[0_10px_22px_-12px_rgba(15,23,42,0.13)] ${
                 hasSelection
-                  ? `${palette.border} bg-[var(--sv-surface)]`
-                  : "border-amber-300 dark:border-amber-500/40 bg-[var(--sv-surface)]"
+                  ? `${palette.border} ${palette.softBg}`
+                  : "border-[#D95D14]/75 dark:border-orange-400/45 bg-[#FFF5EB] dark:bg-orange-500/[0.11]"
               }`}
             >
-              {/* Coloured Position Header Strip */}
-              <div
-                className={`px-4 sm:px-5 py-2.5 border-b flex items-center justify-between gap-3 ${
-                  hasSelection
-                    ? `${palette.softBg} ${palette.border}`
-                    : "bg-[var(--sv-warning-soft)] border-[var(--sv-warning-border)]"
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className={`w-6 h-6 rounded-[7px] text-white text-[11.5px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums shadow-xs ${
-                      hasSelection
-                        ? `bg-gradient-to-br ${palette.bar}`
-                        : "bg-amber-500"
-                    }`}
-                  >
-                    {idx + 1}
-                  </span>
-                  <h2
-                    className={`text-[13.5px] font-bold truncate ${
-                      hasSelection ? palette.softText : "text-[var(--sv-warning-text)]"
-                    }`}
-                  >
-                    {position.title}
-                  </h2>
+              <div className="p-5 space-y-4">
+                {/* Position Header Row */}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-8 h-8 rounded-[10px] text-[13px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums ${
+                        hasSelection
+                          ? palette.iconBox
+                          : "bg-[#E25E10] dark:bg-orange-500 text-white shadow-[0_6px_14px_-6px_rgba(226,94,16,0.55)]"
+                      }`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <h2
+                      className={`text-[16px] sm:text-[17px] font-bold truncate ${
+                        hasSelection ? palette.softText : "text-[#7A3006] dark:text-orange-200"
+                      }`}
+                    >
+                      {position.title}
+                    </h2>
+                  </div>
+
+                  {hasSelection ? (
+                    <span className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[#057A55] dark:text-emerald-300 shrink-0">
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      Selected
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[#C24A06] dark:text-orange-300 shrink-0">
+                      <AlertCircle className="w-4 h-4" aria-hidden="true" />
+                      Required
+                    </span>
+                  )}
                 </div>
 
+                {/* Selected Candidate Preview */}
                 {hasSelection ? (
-                  <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    Selected
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--sv-warning-text)] shrink-0">
-                    <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                    Required
-                  </span>
-                )}
-              </div>
-
-              {/* Candidate Detail Body */}
-              <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  {candidate ? (
-                    <div className={`p-0.5 rounded-[15px] bg-gradient-to-br ${palette.bar} shrink-0`}>
+                  <div
+                    className={`p-3.5 rounded-[14px] border-[1.5px] bg-white/80 dark:bg-slate-900/45 ${palette.borderSoft} flex items-center gap-3.5`}
+                  >
+                    <div className={`p-0.5 rounded-[15px] ${palette.solidBar} shrink-0`}>
                       <CandidateAvatar
                         src={candidate.photoUrl}
                         name={candidate.name}
@@ -152,87 +213,97 @@ const VoterReviewSection = ({
                         className="border-white dark:border-[#121830]"
                       />
                     </div>
-                  ) : (
-                    <div className="w-16 h-16 rounded-[14px] border border-dashed border-amber-300 dark:border-amber-500/40 bg-[var(--sv-warning-soft)] text-[var(--sv-warning-text)] flex items-center justify-center shrink-0">
-                      <AlertCircle className="w-6 h-6" aria-hidden="true" />
+                    <div className="min-w-0 space-y-0.5">
+                      <p className={`text-[11.5px] font-semibold ${palette.label}`}>
+                        Your selection
+                      </p>
+                      <p className={`text-[17px] font-bold truncate leading-snug ${palette.softText}`}>
+                        {candidate.name}
+                      </p>
+                      {candidate.party ? (
+                        <p className={`text-[12.5px] font-medium truncate ${palette.hint}`}>
+                          {candidate.party}
+                        </p>
+                      ) : null}
                     </div>
-                  )}
-
-                  <div className="min-w-0 space-y-1">
-                    {candidate ? (
-                      <>
-                        <p className="text-[17px] font-bold text-[var(--sv-text)] truncate leading-snug">
-                          {candidate.name}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {candidate.party ? (
-                            <span
-                              className={`inline-flex items-center px-2.5 py-0.5 rounded-[7px] border text-[12px] font-semibold ${palette.softBg} ${palette.softText} ${palette.border}`}
-                            >
-                              {candidate.party}
-                            </span>
-                          ) : null}
-                          <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-700 dark:text-emerald-400">
-                            <Check className="w-3.5 h-3.5 stroke-[2.8]" aria-hidden="true" />
-                            Your choice
-                          </span>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-[15.5px] font-bold text-[var(--sv-warning-text)]">
-                          No candidate selected yet
-                        </p>
-                        <p className="text-[12.5px] text-[var(--sv-text-muted)]">
-                          Select a candidate for {position.title} to continue.
-                        </p>
-                      </>
-                    )}
                   </div>
-                </div>
+                ) : (
+                  <div className="p-3.5 rounded-[14px] border-[1.5px] border-dashed border-[#D95D14]/60 dark:border-orange-400/45 bg-white/70 dark:bg-slate-900/35 flex items-center gap-3.5">
+                    <div className="w-11 h-11 rounded-[11px] bg-[#E25E10] dark:bg-orange-500 text-white flex items-center justify-center shrink-0">
+                      <AlertCircle className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[14.5px] font-bold text-[#C24A06] dark:text-orange-200">
+                        No candidate selected yet
+                      </p>
+                      <p className="text-[12.5px] text-[#80553B] dark:text-orange-300/80">
+                        Choose a candidate for {position.title} before submitting.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
-                <button
-                  type="button"
-                  disabled={isVoting}
-                  onClick={() => onEditPosition(idx)}
-                  className={`inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-[10px] border text-[13px] font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50 ${
-                    hasSelection
-                      ? `${palette.border} ${palette.softBg} ${palette.softText} hover:brightness-95 dark:hover:brightness-110`
-                      : "border-amber-300 dark:border-amber-500/50 bg-[var(--sv-warning-soft)] text-[var(--sv-warning-text)] hover:brightness-95"
+                {/* Footer Row matching card rhythm */}
+                <div
+                  className={`pt-3.5 border-t flex items-center justify-between gap-3 ${
+                    hasSelection ? palette.divider : "border-[#D95D14]/20 dark:border-orange-400/20"
                   }`}
                 >
-                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{candidate ? "Change" : "Select candidate"}</span>
-                </button>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[12.5px] font-medium ${
+                      hasSelection ? palette.hint : "text-[#80553B] dark:text-orange-300/80"
+                    }`}
+                  >
+                    {hasSelection ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#0F9367] dark:text-emerald-400 stroke-[2.8]" aria-hidden="true" />
+                        Ready to submit
+                      </>
+                    ) : (
+                      "Selection needed"
+                    )}
+                  </span>
+
+                  <Button
+                    size="sm"
+                    variant={hasSelection ? "secondary" : "primary"}
+                    disabled={isVoting}
+                    onClick={() => onEditPosition(idx)}
+                    className="h-10 sm:h-9.5 px-4 shrink-0"
+                  >
+                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                    {hasSelection ? "Change" : "Select candidate"}
+                  </Button>
+                </div>
               </div>
             </motion.article>
           );
         })}
       </div>
 
-      {/* Ballot Secrecy Assurance Strip */}
-      <div className="p-4 rounded-[14px] border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 flex items-start gap-3">
-        <span className="w-9 h-9 rounded-[10px] bg-emerald-600 dark:bg-emerald-500 text-white flex items-center justify-center shrink-0">
+      {/* Ballot Secrecy Assurance */}
+      <div className="p-4 rounded-[16px] border-[1.5px] border-[#149368]/75 dark:border-emerald-400/45 bg-[#ECFDF5] dark:bg-emerald-500/[0.10] flex items-start gap-3">
+        <span className="w-9 h-9 rounded-[10px] bg-[#0F9367] dark:bg-emerald-500 text-white shadow-[0_6px_14px_-6px_rgba(15,147,103,0.55)] flex items-center justify-center shrink-0">
           <ShieldCheck className="w-5 h-5" aria-hidden="true" />
         </span>
         <div className="space-y-0.5">
-          <p className="text-[13.5px] font-bold text-emerald-900 dark:text-emerald-200">
+          <p className="text-[13.5px] font-bold text-[#0B4F39] dark:text-emerald-200">
             Your ballot is private and final once submitted
           </p>
-          <p className="text-[12.5px] text-emerald-800/85 dark:text-emerald-300/85 leading-relaxed">
-            Your selections are separated from your identity when recorded. Each verified voter can submit one ballot only.
+          <p className="text-[12.5px] text-[#3B6B5B] dark:text-emerald-300/85 leading-relaxed">
+            Selections are recorded separately from your identity. Each verified voter can submit one ballot only.
           </p>
         </div>
       </div>
 
       {/* Action Footer */}
-      <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
+      <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
         <Button
           variant="secondary"
           size="lg"
           disabled={isVoting}
           onClick={onBackToBallot}
-          className="justify-center"
+          className="h-12 sm:h-11 justify-center"
         >
           <ChevronLeft className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
           Back to ballot
@@ -243,7 +314,7 @@ const VoterReviewSection = ({
           size="lg"
           disabled={!ballotComplete || isVoting || disabled}
           onClick={onOpenConfirm}
-          className="justify-center"
+          className="h-12 sm:h-11 justify-center"
         >
           <Lock className="w-4 h-4" aria-hidden="true" />
           Submit ballot

@@ -15,7 +15,7 @@ import {
 import { api } from "../lib/api";
 import { cleanupReconciliationPrintMode, printReconciliationReport } from "../lib/printReport";
 import ReconciliationPrintDocument from "./ReconciliationPrintDocument";
-import { Badge, Button, Modal, Skeleton } from "./ui";
+import { Badge, Button, Modal, Skeleton, getCardTone } from "./ui";
 
 const formatDateTime = (value) => {
   if (!value) return "—";
@@ -37,7 +37,7 @@ const getStatusConfig = (status) => {
       tone: "success",
       icon: CheckCircle2,
       bannerClass:
-        "bg-emerald-50 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-500/35 text-emerald-900 dark:text-emerald-200",
+        "bg-[#ECFDF5] dark:bg-emerald-500/[0.11] border-[1.5px] border-[#149368]/75 dark:border-emerald-400/45 text-[#0B4F39] dark:text-emerald-200",
       description:
         "Every participating voter maps to a complete accepted ballot, all position totals match, and zero invalid or duplicate records were detected.",
     };
@@ -48,7 +48,7 @@ const getStatusConfig = (status) => {
       tone: "danger",
       icon: AlertTriangle,
       bannerClass:
-        "bg-rose-50 dark:bg-rose-500/10 border-rose-300 dark:border-rose-500/35 text-rose-900 dark:text-rose-200",
+        "bg-[#FFF1F3] dark:bg-rose-500/[0.11] border-[1.5px] border-[#DC3B5E]/75 dark:border-rose-400/45 text-[#831833] dark:text-rose-200",
       description:
         "One or more reconciliation checks did not pass. Review the flagged records and audit checks below before certifying results.",
     };
@@ -58,7 +58,7 @@ const getStatusConfig = (status) => {
     tone: "neutral",
     icon: Info,
     bannerClass:
-      "bg-slate-50 dark:bg-slate-500/10 border-slate-300 dark:border-slate-500/35 text-slate-800 dark:text-slate-200",
+      "bg-[#F8FAFC] dark:bg-slate-800/60 border-[1.5px] border-[#94A3B8]/70 dark:border-slate-600/70 text-[#334155] dark:text-slate-200",
     description: "This election ended with zero votes cast and zero invalid records.",
   };
 };
@@ -167,12 +167,14 @@ const ReconciliationReportModal = ({ election, onClose }) => {
       value: Number(totals.totalRegisteredVoters ?? 0).toLocaleString(),
       hint: "All voter accounts",
       icon: Users,
+      tone: "purple",
     },
     {
       label: "Total verified voters",
       value: Number(totals.totalVerifiedVoters ?? 0).toLocaleString(),
       hint: "Approved accounts",
       icon: ShieldCheck,
+      tone: "blue",
     },
     {
       label: "Total eligible voters",
@@ -182,24 +184,28 @@ const ReconciliationReportModal = ({ election, onClose }) => {
           ? `${totals.revokedWithoutVoteCount} revoked without voting`
           : "Eligible to vote",
       icon: ClipboardCheck,
+      tone: "violet",
     },
     {
       label: "Voters participated",
       value: Number(totals.totalVotersParticipated ?? 0).toLocaleString(),
       hint: `${Number(totals.turnoutPct ?? 0).toFixed(1)}% turnout`,
       icon: Vote,
+      tone: "blue",
     },
     {
       label: "Accepted ballots",
       value: Number(totals.totalAcceptedBallots ?? 0).toLocaleString(),
       hint: `${Number(totals.totalVoteRecords ?? 0).toLocaleString()} position votes`,
       icon: CheckCircle2,
+      tone: "green",
     },
     {
       label: "Rejected submissions",
       value: Number(totals.totalRejectedSubmissions ?? 0).toLocaleString(),
       hint: "Blocked attempts",
       icon: XCircle,
+      tone: Number(totals.totalRejectedSubmissions ?? 0) > 0 ? "rose" : "orange",
     },
   ];
 
@@ -279,19 +285,28 @@ const ReconciliationReportModal = ({ election, onClose }) => {
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {summaryCards.map((item) => {
               const Icon = item.icon;
+              const palette = getCardTone(item.tone);
               return (
                 <div
                   key={item.label}
-                  className="p-3.5 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-bg)] space-y-1"
+                  className={`p-4 rounded-[16px] border-[1.5px] flex flex-col justify-between gap-3 ${palette.surface} ${palette.border}`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--sv-text-muted)] font-semibold">
-                    <span>{item.label}</span>
-                    <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-7.5 h-7.5 rounded-[9px] flex items-center justify-center shrink-0 ${palette.iconBox}`}
+                    >
+                      <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                    </span>
+                    <span className={`text-[12px] font-semibold leading-tight truncate ${palette.label}`}>
+                      {item.label}
+                    </span>
                   </div>
-                  <p className="text-[20px] font-extrabold text-[var(--sv-text)] tabular-nums leading-tight">
-                    {item.value}
-                  </p>
-                  <p className="text-[11.5px] text-[var(--sv-text-muted)]">{item.hint}</p>
+                  <div className="space-y-0.5">
+                    <p className={`text-[22px] font-extrabold tabular-nums leading-none ${palette.value}`}>
+                      {item.value}
+                    </p>
+                    <p className={`text-[11.5px] font-medium ${palette.hint}`}>{item.hint}</p>
+                  </div>
                 </div>
               );
             })}
@@ -357,9 +372,9 @@ const ReconciliationReportModal = ({ election, onClose }) => {
 
           {/* Invalid / Incomplete Records & Rejected Submissions */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-7 space-y-3 rounded-[12px] border border-[var(--sv-border)] p-4">
+            <div className="lg:col-span-7 space-y-3 rounded-[16px] border-[1.5px] border-[#0D7EC1]/45 dark:border-sky-400/30 bg-[#F2F9FF] dark:bg-sky-500/[0.08] p-4">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[13.5px] font-bold text-[var(--sv-text)]">
+                <h3 className="text-[13.5px] font-bold text-[#0B4A73] dark:text-sky-200">
                   Invalid or incomplete ballot records
                 </h3>
                 <Badge
@@ -371,37 +386,37 @@ const ReconciliationReportModal = ({ election, onClose }) => {
                 </Badge>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]">
-                <div className="p-2.5 rounded-[10px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
-                  <p className="text-[var(--sv-text-muted)]">Incomplete</p>
-                  <p className="text-[16px] font-extrabold text-[var(--sv-text)] tabular-nums">
+                <div className="p-2.5 rounded-[12px] bg-[#FFF5EB] dark:bg-orange-500/[0.11] border-[1.5px] border-[#E6732A]/45 dark:border-orange-400/30">
+                  <p className="text-[#80553B] dark:text-orange-300/80 font-medium">Incomplete</p>
+                  <p className="text-[16px] font-extrabold text-[#C24A06] dark:text-orange-300 tabular-nums">
                     {Number(anomalies.incompleteBallotsCount ?? 0).toLocaleString()}
                   </p>
                 </div>
-                <div className="p-2.5 rounded-[10px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
-                  <p className="text-[var(--sv-text-muted)]">Duplicate</p>
-                  <p className="text-[16px] font-extrabold text-[var(--sv-text)] tabular-nums">
+                <div className="p-2.5 rounded-[12px] bg-[#FFF1F3] dark:bg-rose-500/[0.11] border-[1.5px] border-[#E35776]/45 dark:border-rose-400/30">
+                  <p className="text-[#874B5A] dark:text-rose-300/80 font-medium">Duplicate</p>
+                  <p className="text-[16px] font-extrabold text-[#C02046] dark:text-rose-300 tabular-nums">
                     {Number(anomalies.duplicateVoteRecordsCount ?? 0).toLocaleString()}
                   </p>
                 </div>
-                <div className="p-2.5 rounded-[10px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
-                  <p className="text-[var(--sv-text-muted)]">Invalid cand.</p>
-                  <p className="text-[16px] font-extrabold text-[var(--sv-text)] tabular-nums">
+                <div className="p-2.5 rounded-[12px] bg-[#F3F0FF] dark:bg-violet-500/[0.11] border-[1.5px] border-[#8B74EC]/45 dark:border-violet-400/30">
+                  <p className="text-[#5E528A] dark:text-violet-300/80 font-medium">Invalid cand.</p>
+                  <p className="text-[16px] font-extrabold text-[#3F29B5] dark:text-violet-200 tabular-nums">
                     {Number(anomalies.invalidCandidateRecordsCount ?? 0).toLocaleString()}
                   </p>
                 </div>
-                <div className="p-2.5 rounded-[10px] bg-[var(--sv-bg)] border border-[var(--sv-border)]">
-                  <p className="text-[var(--sv-text-muted)]">Orphan voter</p>
-                  <p className="text-[16px] font-extrabold text-[var(--sv-text)] tabular-nums">
+                <div className="p-2.5 rounded-[12px] bg-[#EBF6FF] dark:bg-sky-500/[0.11] border-[1.5px] border-[#1D8ECF]/45 dark:border-sky-400/30">
+                  <p className="text-[#3F6885] dark:text-sky-300/80 font-medium">Orphan voter</p>
+                  <p className="text-[16px] font-extrabold text-[#0769A6] dark:text-sky-300 tabular-nums">
                     {Number(anomalies.orphanVoterVotesCount ?? 0).toLocaleString()}
                   </p>
                 </div>
               </div>
               {anomalyItems.length === 0 ? (
-                <p className="text-[12.5px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 rounded-[10px] p-2.5">
+                <p className="text-[12.5px] font-medium text-[#0B4F39] dark:text-emerald-200 bg-[#ECFDF5] dark:bg-emerald-500/[0.11] border-[1.5px] border-[#149368]/60 dark:border-emerald-400/35 rounded-[12px] p-2.5">
                   Zero invalid or incomplete ballot records detected.
                 </p>
               ) : (
-                <div className="overflow-x-auto rounded-[10px] border border-[var(--sv-border)]">
+                <div className="overflow-x-auto rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)]">
                   <table className="w-full text-left border-collapse text-[12px]">
                     <tbody className="divide-y divide-[var(--sv-border)]">
                       {anomalyItems.map((item, idx) => (
@@ -423,25 +438,25 @@ const ReconciliationReportModal = ({ election, onClose }) => {
               )}
             </div>
 
-            <div className="lg:col-span-5 space-y-3 rounded-[12px] border border-[var(--sv-border)] p-4">
-              <h3 className="text-[13.5px] font-bold text-[var(--sv-text)]">
+            <div className="lg:col-span-5 space-y-3 rounded-[16px] border-[1.5px] border-[#E6732A]/45 dark:border-orange-400/30 bg-[#FFF9F2] dark:bg-orange-500/[0.08] p-4">
+              <h3 className="text-[13.5px] font-bold text-[#7A3006] dark:text-orange-200">
                 Rejected submissions
               </h3>
               {rejectedBreakdown.length === 0 ? (
-                <p className="text-[12.5px] text-[var(--sv-text-muted)] bg-[var(--sv-bg)] border border-[var(--sv-border)] rounded-[10px] p-2.5">
+                <p className="text-[12.5px] text-[#80553B] dark:text-orange-300/80 bg-white/70 dark:bg-black/20 border border-[#E6732A]/25 dark:border-orange-400/20 rounded-[12px] p-2.5">
                   No rejected submissions recorded for this election.
                 </p>
               ) : (
-                <div className="divide-y divide-[var(--sv-border)] rounded-[10px] border border-[var(--sv-border)] overflow-hidden">
+                <div className="divide-y divide-[#E6732A]/20 dark:divide-orange-400/20 rounded-[12px] border border-[#E6732A]/35 dark:border-orange-400/25 bg-white/75 dark:bg-black/20 overflow-hidden">
                   {rejectedBreakdown.map((row) => (
                     <div
                       key={row.reason}
                       className="px-3 py-2 flex items-center justify-between gap-2 text-[12.5px]"
                     >
-                      <span className="text-[var(--sv-text-secondary)] font-medium">
+                      <span className="text-[#7A3006] dark:text-orange-200 font-medium">
                         {row.label || row.reason}
                       </span>
-                      <span className="font-bold text-[var(--sv-text)] tabular-nums">
+                      <span className="font-bold text-[#C24A06] dark:text-orange-300 tabular-nums">
                         {Number(row.count ?? 0).toLocaleString()}
                       </span>
                     </div>

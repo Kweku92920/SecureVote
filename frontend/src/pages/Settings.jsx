@@ -340,14 +340,14 @@ const SettingsContent = ({ user, onRefreshUser }) => {
 
       {/* Roles & Permissions entry */}
       {canViewRoles && (
-        <Card className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <Card tone="purple" interactive className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
-            <span className="w-10 h-10 rounded-[12px] bg-indigo-600/12 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <span className="w-10 h-10 rounded-[11px] bg-[#6552F0] dark:bg-violet-500 text-white shadow-[0_6px_14px_-6px_rgba(101,82,240,0.5)] flex items-center justify-center shrink-0">
               <ShieldCheck className="w-5 h-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-[15px] font-bold text-[var(--sv-text)]">Roles & Permissions</h2>
-              <p className="text-[13px] text-[var(--sv-text-muted)] mt-0.5">
+              <h2 className="text-[15.5px] font-bold text-[#3B268F] dark:text-violet-200">Roles & Permissions</h2>
+              <p className="text-[13px] text-[#5E528A] dark:text-violet-300/80 mt-0.5">
                 Create custom roles, control module-level permissions across the system, and grant or revoke individual user access.
               </p>
             </div>
@@ -474,19 +474,45 @@ const SettingsContent = ({ user, onRefreshUser }) => {
 
       {/* Broadcast Visibility Mode (managed inside Broadcast Mode only) */}
       {canViewSettings && (
-        <Card className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-[15px] font-semibold text-[var(--sv-text)]">
-                Broadcast Visibility Mode
-              </h2>
-              <Badge tone={broadcastVisibilityMode === "confidential" ? "accent" : "success"}>
-                {broadcastVisibilityMode === "confidential" ? "Confidential" : "Live Results"}
-              </Badge>
+        <Card
+          tone={broadcastVisibilityMode === "confidential" ? "purple" : "blue"}
+          className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3.5 min-w-0">
+            <span
+              className={`w-10 h-10 rounded-[11px] text-white flex items-center justify-center shrink-0 ${
+                broadcastVisibilityMode === "confidential"
+                  ? "bg-[#6552F0] dark:bg-violet-500 shadow-[0_6px_14px_-6px_rgba(101,82,240,0.5)]"
+                  : "bg-[#0E83C9] dark:bg-sky-500 shadow-[0_6px_14px_-6px_rgba(14,131,201,0.5)]"
+              }`}
+            >
+              <Tv className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2
+                  className={`text-[15.5px] font-bold ${
+                    broadcastVisibilityMode === "confidential"
+                      ? "text-[#3B268F] dark:text-violet-200"
+                      : "text-[#0B4A73] dark:text-sky-200"
+                  }`}
+                >
+                  Broadcast Visibility Mode
+                </h2>
+                <Badge tone={broadcastVisibilityMode === "confidential" ? "accent" : "success"}>
+                  {broadcastVisibilityMode === "confidential" ? "Confidential" : "Live Results"}
+                </Badge>
+              </div>
+              <p
+                className={`text-[13px] mt-1 leading-relaxed ${
+                  broadcastVisibilityMode === "confidential"
+                    ? "text-[#5E528A] dark:text-violet-300/80"
+                    : "text-[#3F6885] dark:text-sky-300/80"
+                }`}
+              >
+                Switching between Confidential and Live Results can only be done inside Broadcast Mode by the Super Admin.
+              </p>
             </div>
-            <p className="text-[13px] text-[var(--sv-text-muted)] mt-1 leading-relaxed">
-              Switching between Confidential and Live Results can only be done inside Broadcast Mode by the Super Admin.
-            </p>
           </div>
           {isSuperAdmin && (
             <Button
@@ -541,10 +567,10 @@ const SettingsContent = ({ user, onRefreshUser }) => {
 
       {/* Danger Zone */}
       {(canResetElections || canPurgeLogs) && (
-      <Card className="overflow-hidden border-[var(--sv-danger-border)]">
-        <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-danger-border)] bg-[var(--sv-danger-soft)]">
-          <h2 className="text-[15px] font-semibold text-[var(--sv-danger-text)]">Danger zone</h2>
-          <p className="text-[12.5px] text-[var(--sv-danger-text)]/80 mt-0.5">
+      <Card tone="rose" className="overflow-hidden">
+        <div className="px-4 sm:px-5 py-4 border-b border-[#DC3B5E]/20 dark:border-rose-400/20">
+          <h2 className="text-[15.5px] font-bold text-[#831833] dark:text-rose-200">Danger zone</h2>
+          <p className="text-[12.5px] text-[#874B5A] dark:text-rose-300/80 mt-0.5">
             Irreversible actions affecting live election data and historical logs.
           </p>
         </div>

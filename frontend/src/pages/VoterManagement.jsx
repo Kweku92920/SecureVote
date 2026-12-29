@@ -724,14 +724,14 @@ const VoterManagement = ({ user }) => {
 
       {activeJob && (
         <div
-          className={`rounded-[14px] border p-4 space-y-2.5 ${
+          className={`rounded-[16px] border-[1.5px] p-4 space-y-2.5 ${
             activeJob.status === "completed"
-              ? "border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/25"
+              ? "border-[#149368]/75 dark:border-emerald-400/45 bg-[#ECFDF5] dark:bg-emerald-500/[0.11]"
               : activeJob.status === "completed_with_errors" || activeJob.status === "stopped"
-                ? "border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/25"
+                ? "border-[#D95D14]/75 dark:border-orange-400/45 bg-[#FFF5EB] dark:bg-orange-500/[0.11]"
                 : activeJob.status === "failed" || activeJob.status === "cancelled"
-                  ? "border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/25"
-                  : "border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/25"
+                  ? "border-[#DC3B5E]/75 dark:border-rose-400/45 bg-[#FFF1F3] dark:bg-rose-500/[0.11]"
+                  : "border-[#7C63E6]/75 dark:border-violet-400/45 bg-[#F3F0FF] dark:bg-violet-500/[0.11]"
           }`}
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -896,7 +896,7 @@ const VoterManagement = ({ user }) => {
       )}
 
       {!smsConfigured && (
-        <div className="px-4 py-3 rounded-[12px] bg-[var(--sv-warning-soft)] border border-[var(--sv-warning-border)] text-[13px] text-[var(--sv-warning-text)]">
+        <div className="px-4 py-3.5 rounded-[16px] bg-[#FFF5EB] dark:bg-orange-500/[0.11] border-[1.5px] border-[#D95D14]/70 dark:border-orange-400/45 text-[13px] text-[#7A3006] dark:text-orange-200">
           Live SMS delivery is not configured yet. Verification codes are still generated after voters vote and sign off; add <span className="font-mono font-semibold">ARKESEL_API_KEY</span> in server Secrets to send real SMS messages.
         </div>
       )}
@@ -907,7 +907,7 @@ const VoterManagement = ({ user }) => {
         <StatCard
           label="Not voted yet"
           value={metrics.notVoted.toLocaleString()}
-          tone={metrics.notVoted > 0 ? "warning" : "neutral"}
+          tone={metrics.notVoted > 0 ? "orange" : "neutral"}
           icon={Clock}
         />
         <StatCard label="Voter turnout" value={`${metrics.turnoutPct}%`} tone="cyan" icon={TrendingUp} />

@@ -11,38 +11,34 @@ import {
   CheckCircle2,
   Zap,
 } from "lucide-react";
-import { Button } from "../components/ui";
+import { Button, getCardTone } from "../components/ui";
 import BrandLogo from "../components/BrandLogo";
 
 const features = [
   {
     icon: ShieldCheck,
-    color: "bg-indigo-100 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300",
-    bar: "from-indigo-500 to-violet-600",
+    tone: "purple",
     title: "Duplicate-vote protection",
     description:
       "Every voter credential is unique and automatically retired the instant a complete ballot is cast.",
   },
   {
     icon: Lock,
-    color: "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300",
-    bar: "from-emerald-500 to-teal-500",
+    tone: "green",
     title: "Private, verifiable receipts",
     description:
       "Receive a cryptographic receipt hash immediately after voting to confirm your ballot without exposing your choices.",
   },
   {
     icon: BarChart3,
-    color: "bg-cyan-100 text-cyan-600 dark:bg-cyan-500/20 dark:text-cyan-300",
-    bar: "from-cyan-500 to-blue-500",
+    tone: "blue",
     title: "Live real-time tallying",
     description:
       "Watch animated race bars, turnout rings, and leader highlights update automatically as votes arrive.",
   },
   {
     icon: Globe,
-    color: "bg-amber-100 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300",
-    bar: "from-amber-400 to-orange-500",
+    tone: "orange",
     title: "Built for every voter",
     description:
       "Crisp, mobile-friendly design with multi-language support, keyboard navigation, and unmistakable selection feedback.",
@@ -52,21 +48,21 @@ const features = [
 const steps = [
   {
     num: "01",
-    color: "from-indigo-500 to-violet-600",
+    tone: "purple",
     title: "Grab your voter code",
     description:
       "Administrators register eligible voters and share a personal single-use access code or printable voter card.",
   },
   {
     num: "02",
-    color: "from-cyan-500 to-blue-500",
+    tone: "blue",
     title: "Pick your leaders",
     description:
       "Walk through every open position step by step with colorful candidate cards and a clear review screen.",
   },
   {
     num: "03",
-    color: "from-emerald-500 to-teal-500",
+    tone: "green",
     title: "Celebrate & save receipt",
     description:
       "Confirm once, enjoy instant verification with a printable receipt hash, and watch the election unfold.",
@@ -177,18 +173,18 @@ const SecureVoteLandingPage = ({ onGetStarted }) => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {features.map((feature) => {
               const Icon = feature.icon;
+              const palette = getCardTone(feature.tone);
               return (
                 <div
                   key={feature.title}
-                  className="group relative bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[20px] overflow-hidden shadow-[var(--sv-shadow-card)] hover:shadow-[var(--sv-shadow-card-hover)] hover:-translate-y-0.5 transition-all duration-200 text-left"
+                  className={`group rounded-[18px] border-[1.5px] p-7 space-y-4 shadow-[var(--sv-shadow-card)] hover:shadow-[var(--sv-shadow-card-hover)] hover:-translate-y-0.5 transition-all duration-200 text-left ${palette.surface} ${palette.border} ${palette.hoverBorder}`}
                 >
-                  <div className={`h-1.5 w-full bg-gradient-to-r ${feature.bar}`} aria-hidden="true" />
-                  <div className="p-7 space-y-3.5">
-                    <div className={`w-11 h-11 rounded-[14px] flex items-center justify-center ${feature.color}`}>
-                      <Icon className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <h3 className="text-[18px] font-bold text-[var(--sv-text)]">{feature.title}</h3>
-                    <p className="text-[14.5px] text-[var(--sv-text-secondary)] leading-relaxed">
+                  <div className={`w-11 h-11 rounded-[12px] flex items-center justify-center ${palette.iconBox}`}>
+                    <Icon className="w-5 h-5" strokeWidth={2.2} aria-hidden="true" />
+                  </div>
+                  <div className="space-y-2">
+                    <h3 className={`text-[18.5px] font-bold ${palette.label}`}>{feature.title}</h3>
+                    <p className={`text-[14.5px] leading-relaxed ${palette.hint}`}>
                       {feature.description}
                     </p>
                   </div>
@@ -211,22 +207,25 @@ const SecureVoteLandingPage = ({ onGetStarted }) => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {steps.map((step) => (
+              {steps.map((step) => {
+                const palette = getCardTone(step.tone);
+                return (
                 <div
                   key={step.num}
-                  className="bg-[var(--sv-bg)] border border-[var(--sv-border)] rounded-[20px] p-6 text-left space-y-4"
+                  className={`border-[1.5px] rounded-[18px] p-6 text-left space-y-4 shadow-[var(--sv-shadow-card)] hover:-translate-y-0.5 transition-all duration-200 ${palette.surface} ${palette.border} ${palette.hoverBorder}`}
                 >
                   <span
-                    className={`inline-flex items-center justify-center w-11 h-11 rounded-[14px] bg-gradient-to-br ${step.color} text-white font-mono text-[14px] font-bold tabular-nums shadow-sm`}
+                    className={`inline-flex items-center justify-center w-11 h-11 rounded-[12px] font-mono text-[14px] font-bold tabular-nums ${palette.iconBox}`}
                   >
                     {step.num}
                   </span>
-                  <h3 className="text-[18px] font-bold text-[var(--sv-text)]">{step.title}</h3>
-                  <p className="text-[14px] text-[var(--sv-text-secondary)] leading-relaxed">
+                  <h3 className={`text-[18px] font-bold ${palette.label}`}>{step.title}</h3>
+                  <p className={`text-[14px] leading-relaxed ${palette.hint}`}>
                     {step.description}
                   </p>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </section>

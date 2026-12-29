@@ -26,6 +26,7 @@ import {
   isSuperAdminOnlyPermission,
 } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
+import StatCard from "../components/StatCard";
 import {
   Badge,
   Button,
@@ -1315,26 +1316,35 @@ const RolesPermissions = ({ user, onRefreshUser }) => {
       />
 
       {/* Executive KPI summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
-        {[
-          { label: "Total roles", value: roles.length, icon: ShieldCheck, accent: "text-indigo-600 dark:text-indigo-400" },
-          { label: "Custom roles", value: customRolesCount, icon: Shield, accent: "text-violet-600 dark:text-violet-400" },
-          { label: "Console users", value: admins.length, icon: Users, accent: "text-cyan-600 dark:text-cyan-400" },
-          { label: "Permissions", value: allPermissionKeys.length, icon: KeyRound, accent: "text-emerald-600 dark:text-emerald-400" },
-        ].map((stat) => {
-          const Icon = stat.icon;
-          return (
-            <Card key={stat.label} className="p-4 sm:p-5">
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-[12.5px] font-semibold text-[var(--sv-text-muted)]">{stat.label}</p>
-                <Icon className={`w-4.5 h-4.5 shrink-0 ${stat.accent}`} aria-hidden="true" />
-              </div>
-              <p className="text-[26px] sm:text-[30px] font-extrabold tracking-[-0.03em] text-[var(--sv-text)] mt-1.5 tabular-nums leading-none">
-                {loading ? "—" : stat.value}
-              </p>
-            </Card>
-          );
-        })}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          label="Total roles"
+          value={loading ? "—" : roles.length}
+          tone="indigo"
+          icon={ShieldCheck}
+          hint="System & custom roles"
+        />
+        <StatCard
+          label="Custom roles"
+          value={loading ? "—" : customRolesCount}
+          tone="orange"
+          icon={Shield}
+          hint="Tailored access profiles"
+        />
+        <StatCard
+          label="Console users"
+          value={loading ? "—" : admins.length}
+          tone="cyan"
+          icon={Users}
+          hint="Assigned administrators"
+        />
+        <StatCard
+          label="Permissions"
+          value={loading ? "—" : allPermissionKeys.length}
+          tone="success"
+          icon={KeyRound}
+          hint="Granular access controls"
+        />
       </div>
 
       {/* Segmented tabs */}

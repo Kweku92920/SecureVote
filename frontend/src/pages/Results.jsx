@@ -37,8 +37,11 @@ import {
   Skeleton,
   TurnoutRing,
   getAccentPalette,
+  getCardTone,
   statusToTone,
 } from "../components/ui";
+
+const RACE_TONES = ["purple", "green", "blue", "orange", "violet", "rose"];
 
 const POLL_OPTIONS = [
   { label: "Every 5s", value: 5000 },
@@ -50,34 +53,31 @@ const LiveRaceChart = ({ rankings }) => {
   const maxVotes = Math.max(...rankings.map((c) => c.votes || 0), 1);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       {rankings.map((candidate, idx) => {
         const pctWidth = Math.max(
           ((candidate.votes || 0) / maxVotes) * 100,
           candidate.votes > 0 ? 6 : 0
         );
         const isLeader = idx === 0 && (candidate.votes || 0) > 0;
-        const palette = getAccentPalette(idx);
+        const palette = isLeader ? getCardTone("green") : getCardTone(RACE_TONES[idx % RACE_TONES.length]);
+        const accent = getAccentPalette(idx);
 
         return (
           <div
             key={candidate.id}
-            className={`p-4 rounded-[16px] border transition-all duration-300 ${
-              isLeader
-                ? "bg-gradient-to-r from-amber-50/70 via-emerald-50/50 to-cyan-50/50 dark:from-amber-500/10 dark:via-emerald-500/10 dark:to-cyan-500/10 border-emerald-300/80 dark:border-emerald-500/35 shadow-[0_10px_28px_-14px_rgba(16,185,129,0.35)]"
-                : "bg-[var(--sv-bg)] border-[var(--sv-border)]"
+            className={`p-4 rounded-[16px] border-[1.5px] transition-all duration-200 ${palette.surface} ${palette.border} ${
+              isLeader ? "ring-2 ring-[#0F9367]/15 dark:ring-emerald-400/20" : ""
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
               <div className="flex items-center gap-3 min-w-0">
                 <span
-                  className={`w-7 h-7 rounded-full flex items-center justify-center text-[12px] font-extrabold tabular-nums shrink-0 ${
-                    isLeader
-                      ? "bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-sm"
-                      : "bg-[var(--sv-surface)] border border-[var(--sv-border)] text-[var(--sv-text-muted)]"
+                  className={`w-8 h-8 rounded-[10px] flex items-center justify-center text-[12px] font-extrabold tabular-nums shrink-0 ${
+                    isLeader ? "bg-[#E25E10] text-white shadow-sm" : palette.iconBox
                   }`}
                 >
-                  {isLeader ? <Crown className="w-3.5 h-3.5" aria-hidden="true" /> : idx + 1}
+                  {isLeader ? <Crown className="w-4 h-4" aria-hidden="true" /> : idx + 1}
                 </span>
 
                 <CandidateAvatar
@@ -89,7 +89,7 @@ const LiveRaceChart = ({ rankings }) => {
 
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-[15px] font-bold text-[var(--sv-text)] truncate">
+                    <p className={`text-[15.5px] font-bold truncate ${palette.label}`}>
                       {candidate.name}
                     </p>
                     {isLeader && (
@@ -100,7 +100,7 @@ const LiveRaceChart = ({ rankings }) => {
                     )}
                   </div>
                   {candidate.party ? (
-                    <p className="text-[12.5px] font-medium text-[var(--sv-text-muted)] truncate">
+                    <p className={`text-[12.5px] font-medium truncate ${palette.hint}`}>
                       {candidate.party}
                     </p>
                   ) : null}
@@ -108,19 +108,19 @@ const LiveRaceChart = ({ rankings }) => {
               </div>
 
               <div className="text-left sm:text-right shrink-0 tabular-nums">
-                <p className="text-[20px] font-extrabold text-[var(--sv-text)] leading-none">
+                <p className={`text-[22px] font-extrabold leading-none ${palette.value}`}>
                   <AnimatedNumber value={candidate.votes ?? 0} />
                 </p>
-                <p className={`text-[12.5px] font-bold mt-1 ${isLeader ? "text-emerald-600 dark:text-emerald-400" : palette.softText}`}>
+                <p className={`text-[12.5px] font-bold mt-1 ${palette.accentText}`}>
                   <AnimatedNumber value={candidate.sharePct ?? 0} decimals={1} suffix="%" />
                 </p>
               </div>
             </div>
 
-            <div className="h-3.5 rounded-full bg-[var(--sv-surface)] border border-[var(--sv-border)]/60 overflow-hidden p-[2px]">
+            <div className={`h-3 rounded-full overflow-hidden ${palette.track}`}>
               <div
-                className={`h-full rounded-full transition-[width] duration-700 ease-out bg-gradient-to-r ${
-                  isLeader ? "from-emerald-400 via-teal-500 to-cyan-500" : palette.bar
+                className={`h-full rounded-full transition-[width] duration-700 ease-out ${
+                  isLeader ? palette.solidBar : accent.solidBar
                 }`}
                 style={{ width: `${pctWidth}%` }}
               />
@@ -529,14 +529,14 @@ export default function Results({ user }) {
               <StatCard
                 label="Total votes cast"
                 value={<AnimatedNumber value={aggregateStats.totalVotes} />}
-                tone="indigo"
+                tone="success"
                 icon={Vote}
                 hint="1 ballot counted per voter"
               />
               <StatCard
                 label="Total registered voters"
                 value={<AnimatedNumber value={aggregateStats.totalRegistered} />}
-                tone="cyan"
+                tone="indigo"
                 icon={Users}
                 hint={`${aggregateStats.votersVoted} voted`}
               />
@@ -549,10 +549,10 @@ export default function Results({ user }) {
               />
             </div>
 
-            <Card className="lg:col-span-4 p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4">
+            <Card tone="blue" className="lg:col-span-4 p-5 flex items-center justify-between gap-3 sm:gap-4">
               <div className="space-y-1 min-w-0">
-                <p className="text-[13px] font-bold text-[var(--sv-text-muted)]">Voter turnout</p>
-                <p className="text-[14px] font-semibold text-[var(--sv-text-secondary)] leading-snug tabular-nums">
+                <p className="text-[13px] font-semibold text-[#0B4A73] dark:text-sky-200">Voter turnout</p>
+                <p className="text-[13.5px] font-medium text-[#3F6885] dark:text-sky-300/80 leading-snug tabular-nums">
                   {aggregateStats.votersVoted} of {aggregateStats.totalRegistered} registered voters participated.
                 </p>
               </div>
@@ -562,7 +562,8 @@ export default function Results({ user }) {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {filteredResults.map((row, idx) => {
-              const palette = getAccentPalette(idx);
+              const toneKey = RACE_TONES[idx % RACE_TONES.length];
+              const palette = getCardTone(toneKey);
               const leader = row.rankings?.[0];
               const leaderName =
                 row.winner?.name ||
@@ -572,20 +573,27 @@ export default function Results({ user }) {
               return (
                 <Card
                   key={row.positionId}
+                  tone={toneKey}
                   interactive
                   onClick={() => setSelectedPositionId(row.positionId)}
-                  className="overflow-hidden cursor-pointer flex flex-col justify-between"
+                  className="cursor-pointer flex flex-col justify-between"
                 >
-                  <div className={`h-1.5 w-full bg-gradient-to-r ${palette.bar}`} aria-hidden="true" />
                   <div className="p-5 space-y-4">
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <h2 className="text-[17px] font-bold text-[var(--sv-text)] truncate">
-                          {row.title}
-                        </h2>
-                        <p className="text-[12.5px] font-medium text-[var(--sv-text-muted)] truncate">
-                          {row.electionTitle}
-                        </p>
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span
+                          className={`w-9.5 h-9.5 rounded-[11px] flex items-center justify-center shrink-0 ${palette.iconBox}`}
+                        >
+                          <BarChart3 className="w-4.5 h-4.5" strokeWidth={2.2} aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className={`text-[16.5px] font-bold truncate ${palette.label}`}>
+                            {row.title}
+                          </h2>
+                          <p className={`text-[12.5px] font-medium truncate ${palette.hint}`}>
+                            {row.electionTitle}
+                          </p>
+                        </div>
                       </div>
                       <Badge tone={statusToTone(row.status)}>
                         {row.status === "active"
@@ -596,32 +604,32 @@ export default function Results({ user }) {
                       </Badge>
                     </div>
 
-                    <div className="p-3.5 rounded-[14px] bg-[var(--sv-bg)] border border-[var(--sv-border)] space-y-2.5">
+                    <div className={`p-3.5 rounded-[14px] bg-white/70 dark:bg-black/20 border ${palette.borderSoft} space-y-2.5`}>
                       <div className="flex items-center justify-between gap-2 text-[13px]">
-                        <span className="inline-flex items-center gap-1.5 font-bold text-[var(--sv-text)] truncate">
+                        <span className={`inline-flex items-center gap-1.5 font-bold truncate ${palette.label}`}>
                           <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-hidden="true" />
                           {leaderName}
                         </span>
-                        <span className="font-bold text-[var(--sv-text-secondary)] tabular-nums shrink-0">
+                        <span className={`font-extrabold tabular-nums shrink-0 ${palette.value}`}>
                           <AnimatedNumber value={topPct} decimals={1} suffix="%" />
                         </span>
                       </div>
-                      <div className="h-2.5 rounded-full bg-[var(--sv-surface)] overflow-hidden">
+                      <div className={`h-2.5 rounded-full overflow-hidden ${palette.track}`}>
                         <div
-                          className={`h-full rounded-full transition-[width] duration-700 ease-out bg-gradient-to-r ${palette.bar}`}
+                          className={`h-full rounded-full transition-[width] duration-700 ease-out ${palette.solidBar}`}
                           style={{ width: `${Math.min(topPct, 100)}%` }}
                         />
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] pt-1">
-                      <span className="font-semibold text-[var(--sv-text-muted)] tabular-nums">
-                        <strong className="text-[var(--sv-text)]">
+                    <div className={`flex flex-wrap items-center justify-between gap-2 text-[13px] pt-2 border-t ${palette.divider}`}>
+                      <span className={`font-medium tabular-nums ${palette.hint}`}>
+                        <strong className={`font-extrabold ${palette.value}`}>
                           <AnimatedNumber value={row.votesCast ?? 0} />
                         </strong>{" "}
                         votes · {row.turnoutPct ?? 0}% turnout
                       </span>
-                      <span className="inline-flex items-center gap-1 font-bold text-indigo-600 dark:text-indigo-400">
+                      <span className={`inline-flex items-center gap-1 font-bold ${palette.accentText}`}>
                         Live view
                         <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                       </span>
@@ -670,13 +678,13 @@ export default function Results({ user }) {
               />
             </div>
 
-            <Card className="lg:col-span-4 p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4">
+            <Card tone="blue" className="lg:col-span-4 p-5 flex items-center justify-between gap-3 sm:gap-4">
               <div className="space-y-1 min-w-0">
-                <p className="text-[13px] font-bold text-[var(--sv-text-muted)] inline-flex items-center gap-1.5">
-                  <TrendingUp className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                <p className="text-[13px] font-semibold text-[#0B4A73] dark:text-sky-200 inline-flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#0E83C9] dark:text-sky-300 shrink-0" aria-hidden="true" />
                   Voter turnout
                 </p>
-                <p className="text-[14px] font-semibold text-[var(--sv-text)] tabular-nums">
+                <p className="text-[14px] font-bold text-[#0769A6] dark:text-sky-300 tabular-nums">
                   <AnimatedNumber value={position.votesCast ?? 0} /> of{" "}
                   <AnimatedNumber value={position.totalRegisteredVoters ?? position.totalVoters ?? 0} /> voted
                 </p>
@@ -710,18 +718,18 @@ export default function Results({ user }) {
           </Card>
 
           {/* Compact Turnout Bar */}
-          <Card className="p-5 space-y-3">
+          <Card tone="blue" className="p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[13.5px]">
-              <span className="font-bold text-[var(--sv-text)]">Overall turnout meter</span>
-              <span className="font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
+              <span className="font-bold text-[#0B4A73] dark:text-sky-200">Overall turnout meter</span>
+              <span className="font-extrabold text-[#0769A6] dark:text-sky-300 tabular-nums">
                 <AnimatedNumber value={position.votesCast ?? 0} /> /{" "}
                 <AnimatedNumber value={position.totalVoters ?? 0} /> (
                 <AnimatedNumber value={position.turnoutPct ?? 0} decimals={1} suffix="%" />)
               </span>
             </div>
-            <div className="h-3.5 rounded-full bg-[var(--sv-surface-subtle)] overflow-hidden">
+            <div className="h-3.5 rounded-full bg-[#0E83C9]/15 dark:bg-sky-400/20 overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-cyan-500 via-indigo-600 to-emerald-500 transition-[width] duration-700 ease-out"
+                className="h-full rounded-full bg-[#0E83C9] dark:bg-sky-400 transition-[width] duration-700 ease-out"
                 style={{ width: `${Math.min(position.turnoutPct ?? 0, 100)}%` }}
               />
             </div>
@@ -748,9 +756,9 @@ export default function Results({ user }) {
           </div>
         ) : (
           <div className="space-y-4 text-left">
-            <div className="rounded-[var(--sv-radius-md)] border border-[var(--sv-border)] bg-[var(--sv-surface-hover)] p-3.5 space-y-2">
+            <div className="rounded-[16px] border-[1.5px] border-[#7C63E6]/65 dark:border-violet-400/40 bg-[#F3F0FF] dark:bg-violet-500/[0.11] p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-semibold text-[var(--sv-text-muted)]">
+                <span className="text-[12.5px] font-semibold text-[#3B268F] dark:text-violet-200">
                   Overall SHA-256 fingerprint
                 </span>
                 <Button
@@ -766,32 +774,34 @@ export default function Results({ user }) {
                   {copiedHash ? "Copied" : "Copy"}
                 </Button>
               </div>
-              <p className="font-mono text-[12px] text-[var(--sv-text)] break-all">
+              <p className="font-mono text-[12px] text-[#3F29B5] dark:text-violet-200 break-all">
                 {verifyReceipt.overallTallyHash}
               </p>
-              <p className="text-[11.5px] text-[var(--sv-text-muted)]">
+              <p className="text-[11.5px] text-[#5E528A] dark:text-violet-300/80">
                 Generated {new Date(verifyReceipt.generatedAt).toLocaleString()}
               </p>
             </div>
 
             <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-              {(verifyReceipt.elections || []).map((el) => (
+              {(verifyReceipt.elections || []).map((el, elIdx) => {
+                const elTone = getCardTone(RACE_TONES[elIdx % RACE_TONES.length]);
+                return (
                 <div
                   key={el.electionId}
-                  className="rounded-[var(--sv-radius-md)] border border-[var(--sv-border)] p-3 space-y-1.5"
+                  className={`rounded-[14px] border-[1.5px] p-3.5 space-y-1.5 ${elTone.surfaceSoft} ${elTone.borderSoft}`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[13.5px] font-semibold text-[var(--sv-text)] truncate">
+                    <p className={`text-[13.5px] font-bold truncate ${elTone.label}`}>
                       {el.title}
                     </p>
-                    <span className="text-[12px] text-[var(--sv-text-muted)] tabular-nums shrink-0">
+                    <span className={`text-[12px] font-bold tabular-nums shrink-0 ${elTone.value}`}>
                       {el.totalVotes} vote{el.totalVotes === 1 ? "" : "s"}
                     </span>
                   </div>
-                  <p className="font-mono text-[11px] text-[var(--sv-text-muted)] break-all">
+                  <p className={`font-mono text-[11px] break-all ${elTone.hint}`}>
                     {el.tallyHash}
                   </p>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[12px] text-[var(--sv-text-secondary)]">
+                  <div className={`flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[12px] font-medium ${elTone.label}`}>
                     {(el.positions || []).map((pos) => (
                       <span key={pos.position} className="tabular-nums">
                         {pos.position}: {pos.totalVotes}
@@ -799,7 +809,8 @@ export default function Results({ user }) {
                     ))}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

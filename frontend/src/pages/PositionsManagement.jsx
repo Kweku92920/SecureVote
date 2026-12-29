@@ -28,8 +28,11 @@ import {
   Select,
   Skeleton,
   Textarea,
+  getCardTone,
   statusToTone,
 } from "../components/ui";
+
+const POSITION_TONES = ["purple", "green", "blue", "orange", "violet", "rose"];
 
 const EMPTY_FORM = {
   electionId: "",
@@ -283,21 +286,21 @@ const PositionsManagement = ({ user }) => {
         <StatCard
           label="Assigned candidates"
           value={metrics.totalAssigned}
-          tone="cyan"
+          tone="success"
           icon={Users}
           hint="Currently placed on ballot"
         />
         <StatCard
           label="Elections configured"
           value={metrics.electionsWithPositions}
-          tone="violet"
+          tone="cyan"
           icon={Vote}
           hint={`of ${elections.length} total elections`}
         />
         <StatCard
           label="Candidate limits set"
           value={metrics.cappedCount}
-          tone="success"
+          tone="orange"
           icon={CheckCircle2}
           hint="Positions with max cap"
         />
@@ -353,23 +356,37 @@ const PositionsManagement = ({ user }) => {
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {positions.map((pos) => {
+          {positions.map((pos, posIdx) => {
             const count = pos.candidateCount || 0;
             const limit = typeof pos.maxCandidates === "number" ? pos.maxCandidates : null;
             const isFull = limit !== null && count >= limit;
             const fillPct = limit ? Math.min((count / limit) * 100, 100) : count > 0 ? 100 : 0;
+            const toneKey = POSITION_TONES[posIdx % POSITION_TONES.length];
+            const palette = getCardTone(toneKey);
 
             return (
-              <Card key={pos.id} className="p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-3">
+              <Card
+                key={pos.id}
+                tone={toneKey}
+                interactive
+                className="p-5 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-3.5">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="text-[16.5px] font-bold text-[var(--sv-text)] truncate">
-                        {pos.title}
-                      </h2>
-                      <p className="text-[12.5px] font-medium text-[var(--sv-text-muted)] truncate mt-0.5">
-                        {pos.electionTitle || "Election"}
-                      </p>
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        className={`w-9.5 h-9.5 rounded-[11px] flex items-center justify-center shrink-0 ${palette.iconBox}`}
+                      >
+                        <Layers className="w-4.5 h-4.5" strokeWidth={2.2} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className={`text-[16.5px] font-bold truncate ${palette.label}`}>
+                          {pos.title}
+                        </h2>
+                        <p className={`text-[12.5px] font-medium truncate mt-0.5 ${palette.hint}`}>
+                          {pos.electionTitle || "Election"}
+                        </p>
+                      </div>
                     </div>
                     <Badge tone={statusToTone(pos.electionStatus)}>
                       {pos.electionStatus === "active"
@@ -381,38 +398,38 @@ const PositionsManagement = ({ user }) => {
                   </div>
 
                   {pos.description ? (
-                    <p className="text-[13px] text-[var(--sv-text-secondary)] line-clamp-2">
+                    <p className={`text-[13px] line-clamp-2 ${palette.hint}`}>
                       {pos.description}
                     </p>
                   ) : null}
 
                   {/* Candidate Capacity Bar */}
-                  <div className="p-3 rounded-[12px] bg-[var(--sv-bg)] border border-[var(--sv-border)] space-y-2">
+                  <div className={`p-3.5 rounded-[14px] bg-white/65 dark:bg-black/20 border ${palette.borderSoft} space-y-2`}>
                     <div className="flex items-center justify-between gap-2 text-[12.5px]">
-                      <span className="font-semibold text-[var(--sv-text-secondary)]">
+                      <span className={`font-semibold ${palette.label}`}>
                         Candidate slots
                       </span>
                       <span
-                        className={`font-bold tabular-nums ${
+                        className={`font-extrabold tabular-nums ${
                           isFull
-                            ? "text-amber-600 dark:text-amber-400"
-                            : "text-[var(--sv-text)]"
+                            ? "text-[#C24A06] dark:text-orange-300"
+                            : palette.value
                         }`}
                       >
                         {limit !== null ? `${count} / ${limit}` : `${count} assigned · Unlimited`}
                       </span>
                     </div>
                     {limit !== null && (
-                      <div className="h-2 rounded-full bg-[var(--sv-surface)] overflow-hidden">
+                      <div className={`h-2 rounded-full overflow-hidden ${palette.track}`}>
                         <div
                           className={`h-full rounded-full transition-[width] duration-300 ${
-                            isFull ? "bg-amber-500" : "bg-indigo-600"
+                            isFull ? "bg-[#E25E10]" : palette.solidBar
                           }`}
                           style={{ width: `${fillPct}%` }}
                         />
                       </div>
                     )}
-                    <div className="flex items-center justify-between text-[11.5px] text-[var(--sv-text-muted)] tabular-nums">
+                    <div className={`flex items-center justify-between text-[11.5px] font-medium tabular-nums ${palette.hint}`}>
                       <span>Order #{(pos.order ?? 0) + 1}</span>
                       <span>{pos.voteCount || 0} votes cast</span>
                     </div>
@@ -424,7 +441,7 @@ const PositionsManagement = ({ user }) => {
                       {pos.candidates.slice(0, 5).map((cand, idx) => (
                         <div
                           key={cand.id}
-                          className="inline-flex items-center gap-1.5 pr-2.5 pl-1 py-1 rounded-[10px] bg-[var(--sv-surface-subtle)] text-[12px] font-medium text-[var(--sv-text)]"
+                          className={`inline-flex items-center gap-1.5 pr-2.5 pl-1 py-1 rounded-[10px] bg-white/75 dark:bg-black/25 border ${palette.borderSoft} text-[12px] font-semibold ${palette.label}`}
                         >
                           <CandidateAvatar
                             src={cand.photoUrl}
@@ -436,7 +453,7 @@ const PositionsManagement = ({ user }) => {
                         </div>
                       ))}
                       {pos.candidates.length > 5 && (
-                        <span className="text-[12px] font-semibold text-[var(--sv-text-muted)]">
+                        <span className={`text-[12px] font-semibold ${palette.hint}`}>
                           +{pos.candidates.length - 5} more
                         </span>
                       )}
@@ -444,7 +461,7 @@ const PositionsManagement = ({ user }) => {
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--sv-border)]">
+                <div className={`flex flex-wrap items-center justify-between gap-2 pt-3 border-t ${palette.divider}`}>
                   {canAssign ? (
                     <Button
                       variant="secondary"

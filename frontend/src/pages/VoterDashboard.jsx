@@ -17,7 +17,6 @@ import {
 import { useLanguage } from "../context/LanguageContext";
 import useTimer from "../hooks/useTimer";
 import { api } from "../lib/api";
-import BrandLogo from "../components/BrandLogo";
 import {
   Button,
   CandidateAvatar,
@@ -596,8 +595,8 @@ const VoterDashboard = ({ user, onLogout }) => {
             statusTone="danger"
           />
           <main className="flex-1 flex items-center justify-center p-5 sm:p-8">
-            <div className="w-full max-w-[460px] rounded-[20px] border border-[var(--sv-border)] bg-[var(--sv-surface)] p-6 sm:p-8 text-center space-y-5 shadow-[var(--sv-shadow-card)]">
-              <div className="w-12 h-12 mx-auto rounded-[12px] bg-[var(--sv-danger-soft)] border border-[var(--sv-danger-border)] text-[var(--sv-danger-text)] flex items-center justify-center">
+            <div className="w-full max-w-[460px] rounded-[20px] border-[1.5px] border-[#DC3B5E]/75 dark:border-rose-400/45 bg-[#FFF1F3] dark:bg-rose-500/[0.11] p-6 sm:p-8 text-center space-y-5 shadow-[0_8px_24px_-14px_rgba(224,53,91,0.28)]">
+              <div className="w-12 h-12 mx-auto rounded-[12px] bg-[#E0355B] dark:bg-rose-500 text-white shadow-[0_6px_14px_-6px_rgba(224,53,91,0.55)] flex items-center justify-center">
                 <ShieldAlert className="w-6 h-6" aria-hidden="true" />
               </div>
               <div className="space-y-2">
@@ -721,45 +720,52 @@ const VoterDashboard = ({ user, onLogout }) => {
                     transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
                     className="space-y-6 text-start"
                   >
-                    {/* Colour-Accented Position Header */}
+                    {/* Position Header matching dashboard & candidate card motif */}
                     {(() => {
                       const posPalette = getAccentPalette(currentStep);
+                      const candidateTotal = (currentPosition.candidates || []).length;
                       return (
-                        <div
-                          className={`rounded-[18px] border ${posPalette.border} ${posPalette.softBg} px-5 py-4.5 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
-                        >
-                          <div className="space-y-1 max-w-2xl">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                className={`inline-flex items-center px-2.5 py-0.5 rounded-[7px] bg-gradient-to-r ${posPalette.bar} text-white text-[11.5px] font-bold tabular-nums shadow-xs`}
-                              >
-                                {t("stepOfPickOne", {
-                                  current: currentStep + 1,
-                                  total: pendingPositions.length,
-                                })}
-                              </span>
-                              {currentPosition.electionTitle ? (
-                                <span className={`text-[12.5px] font-semibold ${posPalette.softText}`}>
-                                  {currentPosition.electionTitle}
+                        <div className={`rounded-[18px] border-[1.5px] ${posPalette.border} ${posPalette.softBg} shadow-[0_2px_10px_-5px_rgba(15,23,42,0.06)]`}>
+                          <div className="p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div className="space-y-1.5 max-w-2xl">
+                              <div className="flex flex-wrap items-center gap-2.5 text-[12.5px]">
+                                <span
+                                  className={`w-7 h-7 rounded-[9px] ${posPalette.iconBox} text-[12px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums`}
+                                >
+                                  {currentStep + 1}
                                 </span>
-                              ) : null}
+                                <span className={`font-semibold ${posPalette.label} tabular-nums`}>
+                                  {t("stepOfPickOne", {
+                                    current: currentStep + 1,
+                                    total: pendingPositions.length,
+                                  })}
+                                </span>
+                                {currentPosition.electionTitle ? (
+                                  <>
+                                    <span className={posPalette.hint} aria-hidden="true">
+                                      &middot;
+                                    </span>
+                                    <span className={`font-medium ${posPalette.hint}`}>
+                                      {currentPosition.electionTitle}
+                                    </span>
+                                  </>
+                                ) : null}
+                              </div>
+                              <h1 className={`text-[24px] sm:text-[30px] font-bold tracking-[-0.025em] leading-tight [text-wrap:balance] ${posPalette.softText}`}>
+                                {currentPosition.title}
+                              </h1>
+                              {currentPosition.description && (
+                                <p className={`text-[14px] leading-relaxed ${posPalette.hint}`}>
+                                  {currentPosition.description}
+                                </p>
+                              )}
                             </div>
-                            <h1 className="text-[25px] sm:text-[31px] font-bold tracking-[-0.025em] text-[var(--sv-text)] leading-tight [text-wrap:balance]">
-                              {currentPosition.title}
-                            </h1>
-                            {currentPosition.description && (
-                              <p className="text-[14px] text-[var(--sv-text-secondary)] leading-relaxed pt-0.5">
-                                {currentPosition.description}
-                              </p>
-                            )}
-                          </div>
 
-                          <div className="shrink-0 self-start sm:self-center px-3.5 py-2 rounded-[11px] bg-white/80 dark:bg-slate-900/50 border border-[var(--sv-border)] text-center">
-                            <p className={`text-[18px] font-bold leading-none tabular-nums ${posPalette.softText}`}>
-                              {(currentPosition.candidates || []).length}
-                            </p>
-                            <p className="text-[11px] font-semibold text-[var(--sv-text-muted)] mt-0.5">
-                              {(currentPosition.candidates || []).length === 1 ? "candidate" : "candidates"}
+                            <p className={`text-[13px] font-semibold tabular-nums shrink-0 sm:text-end ${posPalette.hint}`}>
+                              <span className={`text-[20px] font-bold block sm:inline sm:me-1 ${posPalette.softText}`}>
+                                {candidateTotal}
+                              </span>
+                              {candidateTotal === 1 ? "candidate" : "candidates"}
                             </p>
                           </div>
                         </div>
@@ -888,9 +894,16 @@ const VoterDashboard = ({ user, onLogout }) => {
   }
 
   // ── Main Voter Portal Overview
-  const readyPct = pendingPositions.length
-    ? Math.round((selectedCount / pendingPositions.length) * 100)
+  const totalPositionsCount = positions.length;
+  const remainingUnselectedCount = pendingPositions.length - selectedCount;
+  const progressedCount = completedCount + selectedCount;
+  const readyPct = totalPositionsCount > 0
+    ? Math.round((progressedCount / totalPositionsCount) * 100)
     : 0;
+  const firstUnselectedIndex = pendingPositions.findIndex(
+    (position) => !selectedCandidates[position.positionId]
+  );
+  const resumeIndex = firstUnselectedIndex >= 0 ? firstUnselectedIndex : 0;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -898,7 +911,6 @@ const VoterDashboard = ({ user, onLogout }) => {
         <VoterHeader
           mode="default"
           user={user}
-          electionTitle={primaryElectionTitle}
           sessionExpiresAt={sessionExpiresAt}
           formattedTime={formatted}
           isClosingSoon={isClosingSoon}
@@ -907,160 +919,200 @@ const VoterDashboard = ({ user, onLogout }) => {
         />
 
         <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-9 space-y-7 text-start">
-          {/* Colour-Accented Election Header Card */}
-          <section className="rounded-[20px] border border-indigo-200/80 dark:border-indigo-500/30 bg-gradient-to-br from-indigo-50/85 via-[var(--sv-surface)] to-cyan-50/55 dark:from-indigo-500/[0.14] dark:via-[#121830] dark:to-cyan-500/[0.08] p-6 sm:p-8 shadow-[0_6px_24px_-14px_rgba(79,70,229,0.22)]">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-              <div className="space-y-3 max-w-2xl">
-                <div className="flex items-center gap-3">
-                  <BrandLogo size="md" />
-                  <div className="min-w-0">
-                    <p className="text-[12px] font-semibold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      {t("verifiedVoterBadge")}
-                    </p>
-                    <p className="text-[13px] font-medium text-[var(--sv-text-muted)] truncate">
-                      {primaryElectionTitle || "SecureVote Official Ballot"}
-                    </p>
-                  </div>
-                </div>
-
-                <h1 className="text-[26px] sm:text-[32px] font-bold tracking-[-0.025em] text-[var(--sv-text)] leading-tight [text-wrap:balance]">
-                  {primaryElectionTitle || `${t("welcome")}, ${user?.name}`}
-                </h1>
-
-                <p className="text-[14.5px] text-[var(--sv-text-secondary)] leading-relaxed">
-                  {loadingPositions
-                    ? "Loading your active ballot positions..."
-                    : pendingPositions.length > 0
-                      ? `Welcome, ${user?.name}. ${t("openPositionsReady", {
-                          count: pendingPositions.length,
-                          positionsWord:
-                            pendingPositions.length === 1
-                              ? t("positionSingular")
-                              : t("positionPlural"),
-                        })}`
-                      : positions.length > 0
-                        ? t("allBallotsCompleted")
-                        : "There are currently no open elections assigned to your voter profile."}
-                </p>
-
-                {/* Unboxed Inline Election Metadata */}
-                {!loadingPositions && positions.length > 0 && (
-                  <p className="text-[13px] font-medium text-[var(--sv-text-muted)] flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums pt-0.5">
-                    <span>
-                      {positions.length}{" "}
-                      {positions.length === 1 ? t("positionSingular") : t("positionPlural")}
+          {/* Focused Welcome & Ballot Progress Card */}
+          <section
+            className={`rounded-[18px] border-[1.5px] shadow-[0_6px_24px_-14px_rgba(15,23,42,0.14)] ${
+              ballotComplete || (totalPositionsCount > 0 && pendingPositions.length === 0)
+                ? "border-[#149368]/75 dark:border-emerald-400/45 bg-[#ECFDF5] dark:bg-emerald-500/[0.10]"
+                : "border-[#7C63E6]/75 dark:border-violet-400/45 bg-[#F3F0FF] dark:bg-violet-500/[0.11]"
+            }`}
+          >
+            <div className="p-6 sm:p-8 space-y-6">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div className="space-y-2.5 max-w-2xl">
+                  <p
+                    className={`text-[13px] font-semibold flex items-center gap-2.5 ${
+                      ballotComplete || (totalPositionsCount > 0 && pendingPositions.length === 0)
+                        ? "text-[#0B4F39] dark:text-emerald-200"
+                        : "text-[#3B268F] dark:text-violet-200"
+                    }`}
+                  >
+                    <span
+                      className={`w-8 h-8 rounded-[10px] text-white inline-flex items-center justify-center shrink-0 ${
+                        ballotComplete || (totalPositionsCount > 0 && pendingPositions.length === 0)
+                          ? "bg-[#0F9367] dark:bg-emerald-500 shadow-[0_6px_14px_-6px_rgba(15,147,103,0.55)]"
+                          : "bg-[#6552F0] dark:bg-violet-500 shadow-[0_6px_14px_-6px_rgba(101,82,240,0.55)]"
+                      }`}
+                    >
+                      <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
                     </span>
-                    {earliestEndTime && (
+                    <span>{t("verifiedVoterBadge")}</span>
+                    {primaryElectionTitle && (
                       <>
-                        <span aria-hidden="true">&middot;</span>
-                        <span>Closes {earliestEndTime}</span>
+                        <span className="opacity-50" aria-hidden="true">
+                          &middot;
+                        </span>
+                        <span
+                          className={`font-medium truncate ${
+                            ballotComplete || (totalPositionsCount > 0 && pendingPositions.length === 0)
+                              ? "text-[#3B6B5B] dark:text-emerald-300/80"
+                              : "text-[#5E528A] dark:text-violet-300/80"
+                          }`}
+                        >
+                          {primaryElectionTitle}
+                        </span>
                       </>
                     )}
-                    <span aria-hidden="true">&middot;</span>
-                    <span>Private ballot</span>
                   </p>
+
+                  <h1
+                    className={`text-[26px] sm:text-[32px] font-bold tracking-[-0.025em] leading-tight [text-wrap:balance] ${
+                      ballotComplete || (totalPositionsCount > 0 && pendingPositions.length === 0)
+                        ? "text-[#057A55] dark:text-emerald-200"
+                        : "text-[#3F29B5] dark:text-violet-200"
+                    }`}
+                  >
+                    {t("welcome")}, {user?.name}
+                  </h1>
+
+                  <p
+                    className={`text-[14.5px] leading-relaxed ${
+                      ballotComplete || (totalPositionsCount > 0 && pendingPositions.length === 0)
+                        ? "text-[#295A4A] dark:text-emerald-200/85"
+                        : "text-[#4D407D] dark:text-violet-200/85"
+                    }`}
+                  >
+                    {loadingPositions
+                      ? "Loading your active ballot positions..."
+                      : pendingPositions.length > 0
+                        ? ballotComplete
+                          ? "You have chosen a candidate for every position. Review your selections and submit your ballot."
+                          : remainingUnselectedCount === 1
+                            ? "1 position remaining on your ballot. Select your preferred candidate, then review and submit."
+                            : `${remainingUnselectedCount} positions remaining on your ballot. Select your preferred candidates, review your choices, and submit.`
+                        : positions.length > 0
+                          ? t("allBallotsCompleted")
+                          : "There are currently no open elections assigned to your voter profile."}
+                  </p>
+
+                  {/* Quiet Unboxed Election Details */}
+                  {!loadingPositions && positions.length > 0 && (
+                    <p
+                      className={`text-[13px] font-medium flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums pt-0.5 ${
+                        ballotComplete || (totalPositionsCount > 0 && pendingPositions.length === 0)
+                          ? "text-[#3B6B5B] dark:text-emerald-300/80"
+                          : "text-[#5E528A] dark:text-violet-300/80"
+                      }`}
+                    >
+                      <span>
+                        {pendingPositions.length === 0
+                          ? "All positions completed"
+                          : ballotComplete
+                            ? "Ready to review & submit"
+                            : `${remainingUnselectedCount} ${
+                                remainingUnselectedCount === 1 ? "position" : "positions"
+                              } remaining`}
+                      </span>
+                      {earliestEndTime && (
+                        <>
+                          <span aria-hidden="true">&middot;</span>
+                          <span>Closes {earliestEndTime}</span>
+                        </>
+                      )}
+                      <span aria-hidden="true">&middot;</span>
+                      <span>Private ballot</span>
+                    </p>
+                  )}
+                </div>
+
+                {pendingPositions.length > 0 && !loadingPositions && (
+                  <div className="flex flex-col sm:flex-row md:flex-col gap-2.5 shrink-0">
+                    <Button
+                      size="lg"
+                      variant={ballotComplete ? "success" : "primary"}
+                      disabled={sessionLocked || sessionExpiredNow}
+                      onClick={() => (ballotComplete ? openReview() : openBallot(resumeIndex))}
+                      className="h-12 px-6 justify-center whitespace-nowrap"
+                    >
+                      {ballotComplete
+                        ? "Review & submit ballot"
+                        : selectedCount > 0
+                          ? "Continue voting"
+                          : "Start voting"}
+                      <ChevronRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
+                    </Button>
+
+                    {selectedCount > 0 && !ballotComplete && (
+                      <button
+                        type="button"
+                        onClick={openReview}
+                        className="text-[13px] font-semibold text-[#4F37C9] dark:text-violet-300 hover:underline text-center cursor-pointer py-1"
+                      >
+                        Review current selections
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
-              {pendingPositions.length > 0 && !loadingPositions && (
-                <div className="flex flex-col sm:flex-row md:flex-col gap-2.5 shrink-0">
-                  <Button
-                    size="lg"
-                    variant={ballotComplete ? "success" : "primary"}
-                    disabled={sessionLocked || sessionExpiredNow}
-                    onClick={() => (ballotComplete ? openReview() : openBallot(0))}
-                    className="justify-center whitespace-nowrap"
-                  >
-                    {ballotComplete
-                      ? "Review & submit ballot"
-                      : selectedCount > 0
-                        ? t("continueMyBallot")
-                        : "Start voting"}
-                    <ChevronRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
-                  </Button>
-
-                  {selectedCount > 0 && !ballotComplete && (
-                    <button
-                      type="button"
-                      onClick={openReview}
-                      className="text-[12.5px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline text-center cursor-pointer"
+              {/* Clear Always-Visible Voting Progress Bar */}
+              {!loadingPositions && totalPositionsCount > 0 && (
+                <div
+                  className={`pt-5 border-t space-y-2 ${
+                    ballotComplete || (totalPositionsCount > 0 && pendingPositions.length === 0)
+                      ? "border-[#149368]/20 dark:border-emerald-400/20"
+                      : "border-[#7C63E6]/20 dark:border-violet-400/20"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3 text-[13px]">
+                    <span
+                      className={`font-semibold ${
+                        readyPct === 100
+                          ? "text-[#0B4F39] dark:text-emerald-200"
+                          : "text-[#3B268F] dark:text-violet-200"
+                      }`}
                     >
-                      View current selections
-                    </button>
-                  )}
+                      {pendingPositions.length === 0
+                        ? "Your voting is complete"
+                        : getEncouragement(selectedCount, pendingPositions.length, t)}
+                    </span>
+                    <span
+                      className={`font-bold tabular-nums shrink-0 ${
+                        readyPct === 100
+                          ? "text-[#057A55] dark:text-emerald-300"
+                          : "text-[#3F29B5] dark:text-violet-200"
+                      }`}
+                    >
+                      {progressedCount} of {totalPositionsCount} &middot; {readyPct}%
+                    </span>
+                  </div>
+                  <div
+                    className={`h-2.5 w-full rounded-full overflow-hidden ${
+                      readyPct === 100
+                        ? "bg-[#0F9367]/15 dark:bg-emerald-400/20"
+                        : "bg-[#6552F0]/15 dark:bg-violet-400/20"
+                    }`}
+                    role="progressbar"
+                    aria-valuenow={readyPct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="Overall voting progress"
+                  >
+                    <motion.div
+                      initial={false}
+                      animate={{ width: `${readyPct}%` }}
+                      transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                      className={`h-full rounded-full ${
+                        readyPct === 100
+                          ? "bg-[#0F9367] dark:bg-emerald-500"
+                          : "bg-[#6552F0] dark:bg-violet-500"
+                      }`}
+                    />
+                  </div>
                 </div>
               )}
             </div>
-
-            {/* Inline Progress Bar when voting is underway */}
-            {pendingPositions.length > 0 && selectedCount > 0 && (
-              <div className="mt-6 pt-5 border-t border-[var(--sv-border)] space-y-2">
-                <div className="flex items-center justify-between gap-3 text-[12.5px]">
-                  <span className="font-semibold text-[var(--sv-text-secondary)]">
-                    {getEncouragement(selectedCount, pendingPositions.length, t)}
-                  </span>
-                  <span className="font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                    {selectedCount} of {pendingPositions.length} selected &middot; {readyPct}%
-                  </span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
-                  <motion.div
-                    initial={false}
-                    animate={{ width: `${readyPct}%` }}
-                    transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-                    className={`h-full rounded-full ${
-                      readyPct === 100
-                        ? "bg-emerald-600 dark:bg-emerald-500"
-                        : "bg-indigo-600 dark:bg-indigo-500"
-                    }`}
-                  />
-                </div>
-              </div>
-            )}
           </section>
-
-          {/* Colour-Accented Summary Strip */}
-          {!loadingPositions && positions.length > 0 && (
-            <section
-              aria-label="Ballot summary"
-              className="grid grid-cols-1 sm:grid-cols-3 gap-4"
-            >
-              <div className="rounded-[16px] border border-indigo-200/75 dark:border-indigo-500/30 bg-indigo-50/55 dark:bg-indigo-500/[0.09] p-5 space-y-1">
-                <p className="text-[12.5px] font-semibold text-indigo-700 dark:text-indigo-300">
-                  Positions remaining
-                </p>
-                <p className="text-[28px] font-bold tracking-[-0.02em] text-[var(--sv-text)] tabular-nums">
-                  {pendingPositions.length}
-                </p>
-                <p className="text-[12.5px] text-[var(--sv-text-secondary)]">
-                  {pendingPositions.length > 0 ? t("readyForVote") : t("allCaughtUp")}
-                </p>
-              </div>
-              <div className="rounded-[16px] border border-emerald-200/75 dark:border-emerald-500/30 bg-emerald-50/55 dark:bg-emerald-500/[0.09] p-5 space-y-1">
-                <p className="text-[12.5px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  {t("votesCast")}
-                </p>
-                <p className="text-[28px] font-bold tracking-[-0.02em] text-emerald-700 dark:text-emerald-300 tabular-nums">
-                  {completedCount}
-                </p>
-                <p className="text-[12.5px] text-[var(--sv-text-secondary)]">
-                  {t("recordedThisCycle")}
-                </p>
-              </div>
-              <div className="rounded-[16px] border border-cyan-200/75 dark:border-cyan-500/30 bg-cyan-50/55 dark:bg-cyan-500/[0.09] p-5 space-y-1">
-                <p className="text-[12.5px] font-semibold text-cyan-700 dark:text-cyan-300">
-                  Selections drafted
-                </p>
-                <p className="text-[28px] font-bold tracking-[-0.02em] text-cyan-700 dark:text-cyan-300 tabular-nums">
-                  {selectedCount}
-                </p>
-                <p className="text-[12.5px] text-[var(--sv-text-secondary)]">
-                  {isClosingSoon ? t("closingSoonHint") : "Ready to review before submitting"}
-                </p>
-              </div>
-            </section>
-          )}
 
           {/* Positions Section */}
           <section className="space-y-4">
@@ -1068,10 +1120,14 @@ const VoterDashboard = ({ user, onLogout }) => {
               <h2 className="text-[18px] font-bold tracking-[-0.015em] text-[var(--sv-text)]">
                 Ballot positions
               </h2>
-              {selectedCount > 0 && pendingPositions.length > 0 && (
-                <span className="text-[13px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                  {t("selectedOf", { selected: selectedCount, total: pendingPositions.length })}
-                </span>
+              {!loadingPositions && totalPositionsCount > 0 && (
+                <p className="text-[13px] font-semibold text-[var(--sv-text-muted)] tabular-nums">
+                  {pendingPositions.length === 0
+                    ? `${completedCount} completed`
+                    : completedCount > 0
+                      ? `${remainingUnselectedCount} remaining · ${completedCount} completed`
+                      : `${remainingUnselectedCount} remaining`}
+                </p>
               )}
             </div>
 
@@ -1139,28 +1195,27 @@ const VoterDashboard = ({ user, onLogout }) => {
                   return (
                     <article
                       key={position.positionId}
-                      className={`rounded-[18px] border overflow-hidden flex flex-col justify-between transition-all shadow-[0_2px_10px_-4px_rgba(15,23,42,0.07)] hover:shadow-[0_10px_24px_-10px_rgba(15,23,42,0.12)] ${
+                      className={`rounded-[18px] border-[1.5px] flex flex-col justify-between transition-all duration-150 ${
                         chosen && !position.hasVoted
-                          ? `${palette.selectedBorder} bg-[var(--sv-surface)]`
-                          : "border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-slate-300 dark:hover:border-slate-600"
+                          ? `${palette.selectedBorder} ${palette.selectedBg} ${palette.selectedRing} shadow-[0_8px_22px_-12px_rgba(15,23,42,0.18)]`
+                          : `${palette.border} ${palette.softBg} ${palette.hoverBorder} shadow-[0_2px_10px_-5px_rgba(15,23,42,0.06)] hover:shadow-[0_10px_22px_-12px_rgba(15,23,42,0.13)]`
                       }`}
                     >
-                      <div className={`h-1.5 w-full bg-gradient-to-r ${palette.bar}`} aria-hidden="true" />
                       <div className="p-5 flex-1 flex flex-col justify-between gap-5">
                         <div className="space-y-3">
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex items-center gap-2.5 min-w-0">
                               <span
-                                className={`w-6.5 h-6.5 rounded-[8px] bg-gradient-to-br ${palette.bar} text-white text-[11.5px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums shadow-xs`}
+                                className={`w-8 h-8 rounded-[10px] ${palette.iconBox} text-[13px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums`}
                               >
                                 {idx + 1}
                               </span>
-                              <h3 className="text-[17px] font-bold text-[var(--sv-text)] leading-snug truncate">
+                              <h3 className={`text-[17px] font-bold leading-snug truncate ${palette.softText}`}>
                                 {position.title}
                               </h3>
                             </div>
                             <span
-                              className={`text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${statusColor}`}
+                              className={`text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 pt-1.5 ${statusColor}`}
                             >
                               {(position.hasVoted || chosen) && (
                                 <Check className="w-3.5 h-3.5 stroke-[2.8]" aria-hidden="true" />
@@ -1170,12 +1225,12 @@ const VoterDashboard = ({ user, onLogout }) => {
                           </div>
 
                           {position.description && (
-                            <p className="text-[13.5px] text-[var(--sv-text-secondary)] leading-relaxed line-clamp-2">
+                            <p className={`text-[13.5px] leading-relaxed line-clamp-2 ${palette.hint}`}>
                               {position.description}
                             </p>
                           )}
 
-                          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] font-medium text-[var(--sv-text-muted)] tabular-nums">
+                          <p className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] font-medium tabular-nums ${palette.hint}`}>
                             <span className="inline-flex items-center gap-1">
                               <Users className="w-3.5 h-3.5" aria-hidden="true" />
                               {t("candidatesCount", { count: (position.candidates || []).length })}
@@ -1190,7 +1245,7 @@ const VoterDashboard = ({ user, onLogout }) => {
 
                           {/* Tinted preview of drafted selection */}
                           {chosen && !position.hasVoted && (
-                            <div className={`p-3 rounded-[12px] border ${palette.softBg} ${palette.border} flex items-center gap-3`}>
+                            <div className={`p-3 rounded-[12px] border-[1.5px] bg-white/80 dark:bg-slate-900/45 ${palette.borderSoft} flex items-center gap-3`}>
                               <CandidateAvatar
                                 src={chosen.photoUrl}
                                 name={chosen.name}
@@ -1199,10 +1254,10 @@ const VoterDashboard = ({ user, onLogout }) => {
                                 colorIndex={idx}
                               />
                               <div className="min-w-0">
-                                <p className={`text-[11px] font-semibold ${palette.softText}`}>
+                                <p className={`text-[11px] font-semibold ${palette.label}`}>
                                   {t("yourCurrentPick")}
                                 </p>
-                                <p className="text-[14px] font-bold text-[var(--sv-text)] truncate">
+                                <p className={`text-[14px] font-bold truncate ${palette.softText}`}>
                                   {chosen.name}
                                 </p>
                               </div>
@@ -1210,7 +1265,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between gap-3 pt-3.5 border-t border-[var(--sv-border)]">
+                        <div className={`flex items-center justify-between gap-3 pt-3.5 border-t ${palette.divider}`}>
                           {position.hasVoted ? (
                             <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-emerald-700 dark:text-emerald-400">
                               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
@@ -1218,7 +1273,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                             </span>
                           ) : (
                             <>
-                              <span className="text-[12.5px] text-[var(--sv-text-muted)] truncate">
+                              <span className={`text-[12.5px] truncate ${palette.hint}`}>
                                 {chosen ? t("tapToSwapPick") : t("stepInAndPick")}
                               </span>
                               <Button
@@ -1226,7 +1281,7 @@ const VoterDashboard = ({ user, onLogout }) => {
                                 variant={chosen ? "secondary" : "primary"}
                                 disabled={sessionLocked || sessionExpiredNow}
                                 onClick={() => openBallot(Math.max(pendingIndex, 0))}
-                                className="h-9.5 px-3.5 shrink-0"
+                                className="h-10 sm:h-9.5 px-4 shrink-0"
                               >
                                 {chosen ? t("changePick") : t("chooseCandidate")}
                                 <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" aria-hidden="true" />
@@ -1244,25 +1299,32 @@ const VoterDashboard = ({ user, onLogout }) => {
 
           {/* Prominent Bottom Review Prompt when all positions are drafted */}
           {ballotComplete && !loadingPositions && (
-            <section className="rounded-[16px] border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50/70 dark:bg-emerald-500/10 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <p className="text-[15px] font-bold text-emerald-900 dark:text-emerald-200">
-                  All {pendingPositions.length} selections are complete
-                </p>
-                <p className="text-[13.5px] text-emerald-800/85 dark:text-emerald-300/85">
-                  Review your choices carefully before submitting your final ballot.
-                </p>
+            <section className="rounded-[18px] border-[1.5px] border-[#149368]/75 dark:border-emerald-400/45 bg-[#ECFDF5] dark:bg-emerald-500/[0.10] shadow-[0_6px_22px_-12px_rgba(16,185,129,0.28)]">
+              <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <span className="w-10 h-10 rounded-[11px] bg-[#0F9367] dark:bg-emerald-500 text-white shadow-[0_6px_14px_-6px_rgba(15,147,103,0.55)] inline-flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                  </span>
+                  <div className="space-y-0.5">
+                    <p className="text-[15.5px] font-bold text-[#0B4F39] dark:text-emerald-200">
+                      All {pendingPositions.length} selections are complete
+                    </p>
+                    <p className="text-[13.5px] text-[#3B6B5B] dark:text-emerald-300/85">
+                      Review your choices carefully before submitting your final ballot.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  variant="success"
+                  size="lg"
+                  disabled={sessionLocked || sessionExpiredNow}
+                  onClick={openReview}
+                  className="h-12 sm:h-11 justify-center shrink-0"
+                >
+                  <Lock className="w-4 h-4" aria-hidden="true" />
+                  Review &amp; submit
+                </Button>
               </div>
-              <Button
-                variant="success"
-                size="lg"
-                disabled={sessionLocked || sessionExpiredNow}
-                onClick={openReview}
-                className="justify-center shrink-0"
-              >
-                <Lock className="w-4 h-4" aria-hidden="true" />
-                Review &amp; submit
-              </Button>
             </section>
           )}
 

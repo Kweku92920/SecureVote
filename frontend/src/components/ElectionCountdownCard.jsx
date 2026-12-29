@@ -1,6 +1,7 @@
 import React from "react";
 import { Clock, CalendarOff, PauseCircle } from "lucide-react";
 import { formatRemainingParts, useElectionCountdown } from "../hooks/useElectionCountdown";
+import { getCardTone } from "./ui/status";
 
 /**
  * Displays a timezone-safe, clock-skew-compensated countdown until voting closes.
@@ -29,44 +30,24 @@ const ElectionCountdownCard = ({
     onExpired,
   });
 
-  let tone = {
-    iconBg: "bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300",
-    value: "text-indigo-700 dark:text-indigo-300",
-    bar: "from-indigo-500 to-violet-600",
-    Icon: Clock,
-  };
+  let toneKey = "orange";
+  let Icon = Clock;
 
   if (isEnded) {
-    tone = {
-      iconBg: "bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-300",
-      value: "text-rose-600 dark:text-rose-300",
-      bar: "from-rose-500 to-pink-600",
-      Icon: CalendarOff,
-    };
+    toneKey = "rose";
+    Icon = CalendarOff;
   } else if (isPaused) {
-    tone = {
-      iconBg: "bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-300",
-      value: "text-amber-700 dark:text-amber-300",
-      bar: "from-amber-400 to-orange-500",
-      Icon: PauseCircle,
-    };
+    toneKey = "orange";
+    Icon = PauseCircle;
   } else if (isUrgent) {
-    tone = {
-      iconBg: "bg-orange-100 dark:bg-orange-500/20 text-orange-600 dark:text-orange-300",
-      value: "text-orange-600 dark:text-orange-300",
-      bar: "from-amber-400 to-orange-500",
-      Icon: Clock,
-    };
+    toneKey = "orange";
+    Icon = Clock;
   } else if (isDraft) {
-    tone = {
-      iconBg: "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300",
-      value: "text-[var(--sv-text)]",
-      bar: "from-slate-400 to-slate-500",
-      Icon: Clock,
-    };
+    toneKey = "neutral";
+    Icon = Clock;
   }
 
-  const { Icon } = tone;
+  const styles = getCardTone(toneKey);
 
   let displayValue;
   let hint;
@@ -105,34 +86,27 @@ const ElectionCountdownCard = ({
   return (
     <div
       aria-label="Election Countdown"
-      className="relative overflow-hidden bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[18px] shadow-[var(--sv-shadow-card)] hover:shadow-[var(--sv-shadow-card-hover)] hover:-translate-y-0.5 transition-all duration-200 flex flex-col text-left"
+      className={`rounded-[18px] border-[1.5px] p-5 flex flex-col justify-between gap-6 text-left shadow-[var(--sv-shadow-card)] hover:shadow-[var(--sv-shadow-card-hover)] hover:-translate-y-0.5 transition-all duration-200 ease-out ${styles.surface} ${styles.border} ${styles.hoverBorder}`}
     >
-      <div className={`h-1 w-full bg-gradient-to-r ${tone.bar}`} aria-hidden="true" />
-      <div className="p-5 flex flex-col justify-between gap-3 flex-1">
-        <div className="flex items-start justify-between gap-3">
-          <p className="text-[13px] font-semibold text-[var(--sv-text-muted)]">
-            Election countdown
-          </p>
-          <span
-            className={`w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0 ${tone.iconBg}`}
-          >
-            <Icon className="w-4.5 h-4.5" aria-hidden="true" />
-          </span>
-        </div>
+      <div className="flex items-center gap-3 min-w-0">
+        <span
+          className={`w-9.5 h-9.5 rounded-[11px] flex items-center justify-center shrink-0 ${styles.iconBox}`}
+        >
+          <Icon className="w-4.5 h-4.5" strokeWidth={2.2} aria-hidden="true" />
+        </span>
+        <p className={`text-[13.5px] font-semibold leading-snug truncate ${styles.label}`}>
+          Election countdown
+        </p>
+      </div>
 
-        <div className="flex items-baseline justify-between gap-2 min-w-0">
-          <p
-            className={`font-extrabold leading-tight tracking-[-0.025em] tabular-nums whitespace-nowrap ${
-              isEnded || displayValue === "No End Time" || displayValue === "Not Started"
-                ? "text-[22px] sm:text-[24px]"
-                : "text-[22px] sm:text-[24px] xl:text-[26px]"
-            } ${tone.value}`}
-          >
-            {displayValue}
-          </p>
-        </div>
+      <div className="space-y-1.5 min-w-0">
+        <p
+          className={`font-extrabold leading-tight tracking-[-0.025em] tabular-nums whitespace-nowrap text-[22px] sm:text-[24px] xl:text-[26px] ${styles.value}`}
+        >
+          {displayValue}
+        </p>
 
-        <p className="text-[12.5px] text-[var(--sv-text-muted)] leading-snug truncate" title={hint}>
+        <p className={`text-[13px] font-medium leading-snug truncate ${styles.hint}`} title={hint}>
           {hint}
         </p>
       </div>

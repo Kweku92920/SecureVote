@@ -205,24 +205,36 @@ const DeviceRestrictionPanel = ({
     : "";
 
   return (
-    <Card className="overflow-hidden">
+    <Card
+      tone={!enabled ? "neutral" : effectiveActiveCount === 0 ? "rose" : "green"}
+      soft
+      className="overflow-hidden"
+    >
       {/* Header with optional Super Admin enable/disable toggle */}
-      <div className="px-4 sm:px-5 py-4 border-b border-[var(--sv-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div
+        className={`px-4 sm:px-5 py-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+          !enabled
+            ? "border-[var(--sv-border)]"
+            : effectiveActiveCount === 0
+              ? "border-[#DC3B5E]/20 dark:border-rose-400/20"
+              : "border-[#149368]/20 dark:border-emerald-400/20"
+        }`}
+      >
         <div className="flex items-start gap-3 min-w-0">
           <span
-            className={`w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0 ${
+            className={`w-10 h-10 rounded-[11px] flex items-center justify-center shrink-0 ${
               !enabled
-                ? "bg-[var(--sv-surface-subtle)] text-[var(--sv-text-muted)]"
+                ? "bg-[#475569] dark:bg-slate-600 text-white"
                 : effectiveActiveCount === 0
-                  ? "bg-[var(--sv-danger-soft)] text-[var(--sv-danger-text)]"
-                  : "bg-emerald-500/12 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                  ? "bg-[#E0355B] dark:bg-rose-500 text-white shadow-[0_6px_14px_-6px_rgba(224,53,91,0.5)]"
+                  : "bg-[#0F9367] dark:bg-emerald-500 text-white shadow-[0_6px_14px_-6px_rgba(15,147,103,0.5)]"
             }`}
           >
             <Laptop className="w-5 h-5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-[15px] font-semibold text-[var(--sv-text)]">
+              <h2 className="text-[15.5px] font-bold text-[var(--sv-text)]">
                 Registered device restriction
               </h2>
               <Badge tone={statusTone}>{statusText}</Badge>
@@ -269,13 +281,13 @@ const DeviceRestrictionPanel = ({
         {showEmptyWarning && (
           <div
             role="alert"
-            className="p-3.5 rounded-[12px] border border-[var(--sv-danger-border)] bg-[var(--sv-danger-soft)] flex items-start gap-3"
+            className="p-3.5 rounded-[14px] border-[1.5px] border-[#DC3B5E]/70 dark:border-rose-400/45 bg-[#FFF1F3] dark:bg-rose-500/[0.12] flex items-start gap-3"
           >
             <AlertTriangle
-              className="w-4.5 h-4.5 text-[var(--sv-danger-text)] shrink-0 mt-0.5"
+              className="w-4.5 h-4.5 text-[#C02046] dark:text-rose-300 shrink-0 mt-0.5"
               aria-hidden="true"
             />
-            <div className="space-y-0.5 text-[13px] text-[var(--sv-danger-text)]">
+            <div className="space-y-0.5 text-[13px] text-[#831833] dark:text-rose-200">
               <p className="font-semibold">No active authorized devices registered</p>
               <p className="leading-relaxed opacity-90">
                 {warning ||
@@ -289,7 +301,7 @@ const DeviceRestrictionPanel = ({
         {issuedSecret && (
           <div
             role="status"
-            className="p-4 rounded-[12px] border border-indigo-300/70 dark:border-indigo-500/40 bg-indigo-50/70 dark:bg-indigo-500/10 space-y-3"
+            className="p-4 rounded-[14px] border-[1.5px] border-[#7C63E6]/75 dark:border-violet-400/45 bg-[#F3F0FF] dark:bg-violet-500/[0.12] space-y-3"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-0.5 min-w-0">
@@ -358,7 +370,7 @@ const DeviceRestrictionPanel = ({
           <form
             onSubmit={handleCreateRemote}
             noValidate
-            className="p-4 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-bg)] space-y-3.5"
+            className="p-4 rounded-[14px] border-[1.5px] border-[var(--sv-border)] bg-[var(--sv-surface)] space-y-3.5"
           >
             <p className="text-[13px] font-semibold text-[var(--sv-text)]">
               Add remote voting device (one-time enrollment code)

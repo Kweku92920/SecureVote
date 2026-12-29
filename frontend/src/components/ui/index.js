@@ -1,6 +1,6 @@
 export { Button } from "./Button";
 export { Badge } from "./Badge";
-export { statusToTone, accentPalettes, getAccentPalette } from "./status";
+export { statusToTone, accentPalettes, getAccentPalette, cardTones, getCardTone } from "./status";
 export { Card, CardHeader, CardBody, CardFooter } from "./Card";
 export { Input, Textarea, Select, Label, FieldError } from "./Input";
 export { Modal, Drawer } from "./Modal";

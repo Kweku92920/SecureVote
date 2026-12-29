@@ -1,6 +1,17 @@
 import React from "react";
-import { Pencil, Trash2, Pause, Play, Square, RotateCcw, Users, Vote, FileCheck2 } from "lucide-react";
-import { Badge, Button, Card, getAccentPalette, statusToTone } from "./ui";
+import {
+  Pencil,
+  Trash2,
+  Pause,
+  Play,
+  Square,
+  RotateCcw,
+  Users,
+  Vote,
+  FileCheck2,
+  CalendarRange,
+} from "lucide-react";
+import { Badge, Button, Card, getCardTone, statusToTone } from "./ui";
 
 const statusActionMeta = {
   active: { label: "Pause", icon: Pause },
@@ -15,6 +26,8 @@ const statusLabel = {
   ended: "Ended",
   draft: "Draft",
 };
+
+const PALETTE_CYCLE = ["purple", "green", "blue", "orange", "violet", "rose"];
 
 const ElectionCard = ({
   title,
@@ -32,39 +45,55 @@ const ElectionCard = ({
 }) => {
   const action = statusActionMeta[status] || statusActionMeta.draft;
   const ActionIcon = action.icon;
-  const palette = getAccentPalette(colorIndex);
+  const toneKey = PALETTE_CYCLE[Math.abs(Number(colorIndex) || 0) % PALETTE_CYCLE.length];
+  const palette = getCardTone(toneKey);
 
   return (
-    <Card interactive className="overflow-hidden flex flex-col justify-between text-left">
-      <div className={`h-1.5 w-full bg-gradient-to-r ${palette.bar}`} aria-hidden="true" />
+    <Card
+      interactive
+      tone={toneKey}
+      className="flex flex-col justify-between text-left"
+    >
       <div className="p-5 flex flex-col justify-between gap-5 flex-1">
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <div className="flex items-start justify-between gap-3">
-            <h3 className="text-[16px] font-bold text-[var(--sv-text)] leading-snug min-w-0">
-              {title}
-            </h3>
+            <div className="flex items-start gap-3 min-w-0">
+              <span
+                className={`w-9.5 h-9.5 rounded-[11px] flex items-center justify-center shrink-0 ${palette.iconBox}`}
+              >
+                <CalendarRange className="w-4.5 h-4.5" strokeWidth={2.2} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h3 className={`text-[16px] font-bold leading-snug ${palette.label}`}>
+                  {title}
+                </h3>
+                <p className={`text-[12.5px] font-medium tabular-nums mt-0.5 ${palette.hint}`}>
+                  {dateRange}
+                </p>
+              </div>
+            </div>
             <Badge tone={statusToTone(status)}>{statusLabel[status] || status}</Badge>
           </div>
 
-          <p className="text-[12.5px] font-semibold text-[var(--sv-text-muted)] tabular-nums">
-            {dateRange}
-          </p>
-
-          <p className="text-[13.5px] text-[var(--sv-text-secondary)] leading-relaxed line-clamp-2">
+          <p className={`text-[13.5px] leading-relaxed line-clamp-2 ${palette.hint}`}>
             {description}
           </p>
         </div>
 
         <div className="space-y-4">
-          <div className="flex items-center gap-4 text-[12.5px] font-semibold text-[var(--sv-text-muted)] tabular-nums pt-3.5 border-t border-[var(--sv-border)]">
+          <div
+            className={`flex items-center gap-5 text-[12.5px] font-semibold tabular-nums pt-3.5 border-t ${palette.divider} ${palette.hint}`}
+          >
             <span className="inline-flex items-center gap-1.5">
               <Users className="w-3.5 h-3.5" aria-hidden="true" />
-              <strong className="font-bold text-[var(--sv-text)]">{candidates}</strong>{" "}
+              <strong className={`font-extrabold ${palette.value}`}>{candidates}</strong>{" "}
               {candidates === 1 ? "candidate" : "candidates"}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Vote className="w-3.5 h-3.5" aria-hidden="true" />
-              <strong className="font-bold text-[var(--sv-text)]">{(votes ?? 0).toLocaleString()}</strong>{" "}
+              <strong className={`font-extrabold ${palette.value}`}>
+                {(votes ?? 0).toLocaleString()}
+              </strong>{" "}
               votes
             </span>
           </div>

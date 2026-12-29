@@ -5,14 +5,12 @@ import { useTheme } from "../../context/ThemeContext";
 import BrandLogo from "../BrandLogo";
 
 /**
- * Single-row sticky header dedicated exclusively to the Voter Portal.
- * Provides SecureVote branding, session timer, light/dark toggle, language selector,
- * and voter sign-out controls — never exposes any administrator links.
+ * Minimal, distraction-free sticky header exclusively for the Voter Portal.
+ * Shows only voting controls — never exposes administrative links or clutter.
  */
 const VoterHeader = ({
   mode = "default", // "default" | "booth" | "status"
   user,
-  electionTitle,
   statusLabel,
   statusTone = "neutral", // "neutral" | "success" | "accent" | "danger"
   sessionExpiresAt,
@@ -63,8 +61,8 @@ const VoterHeader = ({
           : "text-[var(--sv-text-muted)]";
 
   return (
-    <header className="sticky top-0 z-30 h-15 bg-[var(--sv-surface)]/95 backdrop-blur-md border-b border-[var(--sv-border)]">
-      <div className="max-w-5xl mx-auto h-full px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
+    <header className="sticky top-0 z-30 h-14 sm:h-15 bg-[var(--sv-surface)]/95 backdrop-blur-md border-b border-[var(--sv-border)]">
+      <div className="max-w-5xl mx-auto h-full px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
         {/* Left Zone */}
         {mode === "booth" ? (
           <button
@@ -76,23 +74,11 @@ const VoterHeader = ({
             <span>{exitLabel || t("exitBooth")}</span>
           </button>
         ) : (
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <BrandLogo size="sm" />
-            <div className="min-w-0 flex items-center gap-2">
-              <span className="text-[15.5px] font-bold tracking-[-0.025em] text-[var(--sv-text)] whitespace-nowrap">
-                SecureVote
-              </span>
-              {electionTitle && (
-                <>
-                  <span className="hidden md:inline text-[var(--sv-border-strong)]" aria-hidden="true">
-                    /
-                  </span>
-                  <span className="hidden md:inline text-[13px] font-medium text-[var(--sv-text-muted)] truncate max-w-[260px]">
-                    {electionTitle}
-                  </span>
-                </>
-              )}
-            </div>
+            <span className="text-[15.5px] font-bold tracking-[-0.025em] text-[var(--sv-text)] whitespace-nowrap">
+              SecureVote
+            </span>
           </div>
         )}
 
@@ -115,7 +101,7 @@ const VoterHeader = ({
             <div
               role="timer"
               aria-live="off"
-              className={`inline-flex items-center gap-1.5 h-8.5 px-2.5 rounded-[9px] border text-[12px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${timerClasses}`}
+              className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-[9px] border text-[12px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${timerClasses}`}
             >
               <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="font-mono">
@@ -164,7 +150,7 @@ const VoterHeader = ({
                     aria-label="Voter account menu"
                     className="flex items-center gap-2 h-9 px-1.5 sm:px-2.5 rounded-[9px] border border-transparent hover:border-[var(--sv-border)] hover:bg-[var(--sv-surface-subtle)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
                   >
-                    <span className="w-7 h-7 rounded-[8px] bg-indigo-600 text-white flex items-center justify-center text-[11.5px] font-bold shrink-0">
+                    <span className="w-7 h-7 rounded-[8px] bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center text-[11.5px] font-bold shrink-0">
                       {(user?.name || "V").charAt(0).toUpperCase()}
                     </span>
                     <span className="hidden sm:inline text-[13px] font-semibold text-[var(--sv-text)] max-w-[140px] truncate">
@@ -181,11 +167,6 @@ const VoterHeader = ({
                         <p className="text-[13.5px] font-bold text-[var(--sv-text)] truncate">
                           {user?.name}
                         </p>
-                        {user?.phone && (
-                          <p className="text-[12px] text-[var(--sv-text-muted)] tabular-nums mt-0.5">
-                            {user.phone}
-                          </p>
-                        )}
                       </div>
 
                       <div className="sm:hidden px-4 py-2.5 border-b border-[var(--sv-border)] flex items-center justify-between gap-2">

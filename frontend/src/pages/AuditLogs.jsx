@@ -99,10 +99,10 @@ const AuditLogs = () => {
       {verifyReport && (
         <div
           role="status"
-          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[var(--sv-radius-lg)] border px-4 py-3 text-[13px] ${
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[16px] border-[1.5px] px-4 py-3.5 text-[13px] ${
             verifyReport.valid
-              ? "border-emerald-200 bg-emerald-50/80 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
-              : "border-rose-200 bg-rose-50/80 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200"
+              ? "border-[#149368]/75 bg-[#ECFDF5] text-[#0B4F39] dark:border-emerald-400/45 dark:bg-emerald-500/[0.11] dark:text-emerald-200"
+              : "border-[#DC3B5E]/75 bg-[#FFF1F3] text-[#831833] dark:border-rose-400/45 dark:bg-rose-500/[0.11] dark:text-rose-200"
           }`}
         >
           <div className="flex items-start gap-2.5 min-w-0">
