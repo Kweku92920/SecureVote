@@ -171,6 +171,12 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
   const [activeRaceId, setActiveRaceId] = useState("");
   const [broadcastVisibilityMode, setBroadcastVisibilityMode] = useState("live_results");
   const [participation, setParticipation] = useState(null);
+  const [participationQuery, setParticipationQuery] = useState({
+    page: 1,
+    pageSize: 50,
+    filter: "all",
+    search: "",
+  });
   const [switchingMode, setSwitchingMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
@@ -191,10 +197,27 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
   const voteEventsRef = useRef([]);
   const alertTimerRef = useRef(null);
   const activeRaceIdRef = useRef("");
+  const participationQueryRef = useRef(participationQuery);
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     activeRaceIdRef.current = activeRaceId;
   }, [activeRaceId]);
+
+  useEffect(() => {
+    participationQueryRef.current = participationQuery;
+  }, [participationQuery]);
+
+  const buildParticipationUrl = useCallback((q = participationQueryRef.current) => {
+    const params = new URLSearchParams();
+    params.set("page", String(q?.page || 1));
+    params.set("pageSize", String(q?.pageSize || 50));
+    params.set("filter", q?.filter || "all");
+    if (q?.search && q.search.trim()) {
+      params.set("search", q.search.trim());
+    }
+    return `/broadcast/participation?${params.toString()}`;
+  }, []);
 
   const appendLog = useCallback((type, message, raceTitle = "") => {
     const entry = {
@@ -383,37 +406,62 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
   }, []);
 
   const fetchAndApply = useCallback(async () => {
-    const modeInfo = await api.get("/broadcast/mode");
-    const mode = modeInfo?.broadcastVisibilityMode === "confidential" ? "confidential" : "live_results";
-    setBroadcastVisibilityMode(mode);
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    try {
+      const modeInfo = await api.get("/broadcast/mode");
+      const mode = modeInfo?.broadcastVisibilityMode === "confidential" ? "confidential" : "live_results";
+      setBroadcastVisibilityMode(mode);
 
-    if (mode === "confidential") {
-      const partData = await api.get("/broadcast/participation");
-      resetCandidateTracking();
-      setRaces([]);
-      setParticipation(partData);
-      setLastUpdated(new Date());
-      setConnectionState("live");
-      setLoading(false);
-      return;
+      if (mode === "confidential") {
+        const partData = await api.get(buildParticipationUrl());
+        resetCandidateTracking();
+        setRaces([]);
+        setParticipation(partData);
+        setLastUpdated(new Date());
+        setConnectionState("live");
+        setLoading(false);
+        return;
+      }
+
+      const result = await api.get("/results/podium");
+      if (Array.isArray(result) && result.some((r) => r.broadcastVisibilityMode === "confidential")) {
+        const partData = await api.get(buildParticipationUrl());
+        setBroadcastVisibilityMode("confidential");
+        resetCandidateTracking();
+        setRaces([]);
+        setParticipation(partData);
+        setLastUpdated(new Date());
+        setConnectionState("live");
+        setLoading(false);
+        return;
+      }
+
+      setParticipation(null);
+      ingestSnapshot(result);
+    } finally {
+      inFlightRef.current = false;
     }
+  }, [buildParticipationUrl, ingestSnapshot, resetCandidateTracking]);
 
-    const result = await api.get("/results/podium");
-    if (Array.isArray(result) && result.some((r) => r.broadcastVisibilityMode === "confidential")) {
-      const partData = await api.get("/broadcast/participation");
-      setBroadcastVisibilityMode("confidential");
-      resetCandidateTracking();
-      setRaces([]);
-      setParticipation(partData);
-      setLastUpdated(new Date());
-      setConnectionState("live");
-      setLoading(false);
-      return;
-    }
-
-    setParticipation(null);
-    ingestSnapshot(result);
-  }, [ingestSnapshot, resetCandidateTracking]);
+  const updateParticipationQuery = useCallback(
+    (next) => {
+      const prev = participationQueryRef.current;
+      const merged = typeof next === "function" ? next(prev) : { ...prev, ...next };
+      participationQueryRef.current = merged;
+      setParticipationQuery(merged);
+      api
+        .get(buildParticipationUrl(merged))
+        .then((partData) => {
+          setParticipation(partData);
+          setLastUpdated(new Date());
+        })
+        .catch(() => {
+          // Next poll tick will reconcile
+        });
+    },
+    [buildParticipationUrl]
+  );
 
   const pullNow = useCallback(async () => {
     try {
@@ -461,7 +509,7 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
               setBroadcastVisibilityMode("confidential");
               resetCandidateTracking();
               setRaces([]);
-              api.get("/broadcast/participation").then(setParticipation).catch(() => {});
+              api.get(buildParticipationUrl()).then(setParticipation).catch(() => {});
             } else {
               setBroadcastVisibilityMode("live_results");
               ingestSnapshot(payload);
@@ -479,7 +527,7 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
     return () => {
       if (socket && socket.readyState < 2) socket.close();
     };
-  }, [wsUrl, isPaused, ingestSnapshot, resetCandidateTracking]);
+  }, [wsUrl, isPaused, buildParticipationUrl, ingestSnapshot, resetCandidateTracking]);
 
   // Live API HTTP polling respecting broadcast visibility mode
   useEffect(() => {
@@ -533,6 +581,8 @@ export const useBroadcastStream = ({ wsUrl = null, pollIntervalMs = 3500 } = {})
     broadcastVisibilityMode,
     isConfidential: broadcastVisibilityMode === "confidential",
     participation,
+    participationQuery,
+    setParticipationQuery: updateParticipationQuery,
     switchingMode,
     switchBroadcastMode,
     loading,

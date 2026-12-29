@@ -696,24 +696,35 @@ export const dispatchBulkBroadcastSms = async (
     scheduledForIso = parsedSchedule.iso;
   }
 
-  const [voters, voteVoterRows] = await Promise.all([
-    normalizedAudience === "selected"
-      ? prisma.voter.findMany({ orderBy: { createdAt: "desc" } })
-      : prisma.voter.findMany({ where: { status: "Verified" }, orderBy: { createdAt: "desc" } }),
-    prisma.vote.findMany({ select: { voterId: true } }),
-  ]);
-  const votedIds = new Set(voteVoterRows.map((row) => row.voterId).filter(Boolean));
-  const selectedSet = new Set(
-    (Array.isArray(voterIds) ? voterIds : []).map((id) => String(id || "").trim()).filter(Boolean)
-  );
-
-  const targets = voters
-    .filter((v) => {
-      if (normalizedAudience === "selected") return selectedSet.has(v.id);
-      if (normalizedAudience === "verified_not_voted") return !(v.hasVoted || votedIds.has(v.id));
-      return true;
-    })
+  const cleanIds = (Array.isArray(voterIds) ? voterIds : [])
+    .map((id) => String(id || "").trim())
+    .filter(Boolean)
     .slice(0, 500);
+
+  let targetWhere = { status: "Verified" };
+  if (normalizedAudience === "selected") {
+    if (!cleanIds.length) {
+      return { ok: false, status: 400, message: "Select at least one voter to message." };
+    }
+    targetWhere = { id: { in: cleanIds } };
+  } else if (normalizedAudience === "verified_not_voted") {
+    targetWhere = { status: "Verified", hasVoted: false };
+  }
+
+  const targets = await prisma.voter.findMany({
+    where: targetWhere,
+    orderBy: { createdAt: "desc" },
+    take: 500,
+    select: {
+      id: true,
+      name: true,
+      phone: true,
+      status: true,
+      hasVoted: true,
+      accessRevoked: true,
+      secretCode: true,
+    },
+  });
 
   if (!targets.length) {
     return {

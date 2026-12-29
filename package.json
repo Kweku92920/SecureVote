@@ -14,9 +14,11 @@
     "dev": "cd frontend && PATH=\"./node_modules/.bin:../node_modules/.bin:$PATH\" vite build && cd .. && node backend/src/server.js",
     "build": "cd frontend && PATH=\"./node_modules/.bin:../node_modules/.bin:$PATH\" vite build",
     "start": "node backend/src/server.js",
+    "db:indexes": "node backend/src/ensureIndexes.js",
     "lint": "cd frontend && PATH=\"./node_modules/.bin:../node_modules/.bin:$PATH\" eslint ."
   },
   "dependencies": {
+    "ioredis": "^6.2.0",
     "mongodb": "^8.0.0"
   }
 }

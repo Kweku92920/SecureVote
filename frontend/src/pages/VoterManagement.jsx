@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
@@ -16,6 +16,12 @@ import {
   TrendingUp,
   MessageSquare,
   Megaphone,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  RotateCcw,
+  X,
 } from "lucide-react";
 import VoterRow from "../components/VoterRow";
 import AddVoterModal from "../components/AddVoterModal";
@@ -25,9 +31,22 @@ import { api } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
 import { useLanguage } from "../context/LanguageContext";
-import { Button, Card, EmptyState, Input, Label, Modal, PageHeader, Select, Skeleton } from "../components/ui";
+import { Badge, Button, Card, EmptyState, Input, Label, Modal, PageHeader, Select, Skeleton } from "../components/ui";
 
-const PAGE_SIZE_OPTIONS = [15, 25, 50, 100, 150];
+const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
+const DEFAULT_STATS = { total: 0, voted: 0, notVoted: 0, turnoutPct: 0, verified: 0, pending: 0 };
+const DISMISSED_JOB_KEY = "sv_dismissed_import_job_id";
+
+const isJobActive = (job) =>
+  Boolean(job && (job.status === "uploading" || job.status === "queued" || job.status === "processing"));
+
+const isJobDone = (job) =>
+  Boolean(
+    job &&
+      (job.status === "completed" ||
+        job.status === "completed_with_errors" ||
+        job.status === "failed")
+  );
 
 const VoterManagement = ({ user }) => {
   const { t } = useLanguage();
@@ -42,8 +61,9 @@ const VoterManagement = ({ user }) => {
   const canBroadcastSms = hasPermission(user, "sms:broadcast");
   const [filterType, setFilterType] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortBy, setSortBy] = useState("name");
-  const [sortDir, setSortDir] = useState("asc");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [sortBy, setSortBy] = useState("createdAt");
+  const [sortDir, setSortDir] = useState("desc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
   const [isAddVoterOpen, setIsAddVoterOpen] = useState(false);
@@ -54,42 +74,254 @@ const VoterManagement = ({ user }) => {
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isDeletingAll, setIsDeletingAll] = useState(false);
   const [isImportCsvOpen, setIsImportCsvOpen] = useState(false);
+  const [importModalJob, setImportModalJob] = useState(null);
+  const [activeJob, setActiveJob] = useState(null);
+  const [retryingJob, setRetryingJob] = useState(false);
   const [voters, setVoters] = useState([]);
+  const [totalMatching, setTotalMatching] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [metrics, setMetrics] = useState(DEFAULT_STATS);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedVoters, setSelectedVoters] = useState([]);
   const [smsConfigured, setSmsConfigured] = useState(true);
   const [sendingSmsIds, setSendingSmsIds] = useState([]);
   const [revokingSessionIds, setRevokingSessionIds] = useState([]);
   const [bulkSendingSms, setBulkSendingSms] = useState(false);
+  const requestIdRef = useRef(0);
+  const stalledPollsRef = useRef(0);
+  const lastJobProgressRef = useRef({ processedBatches: -1, processedCount: -1 });
   const confirm = useConfirm();
 
-  const loadVoters = async () => {
-    try {
-      setIsLoading(true);
-      const [list, participation] = await Promise.all([
-        api.get("/voters"),
-        api.get("/voters/participation").catch(() => null),
-      ]);
-      setVoters(list);
-      if (participation && typeof participation.smsConfigured === "boolean") {
-        setSmsConfigured(participation.smsConfigured);
+  // Debounce search input so typing never floods the database
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const loadVoters = useCallback(
+    async ({ silent = false } = {}) => {
+      const reqId = ++requestIdRef.current;
+      try {
+        if (!silent) setIsLoading(true);
+        const params = new URLSearchParams({
+          paginated: "1",
+          page: String(page),
+          pageSize: String(pageSize),
+          filter: filterType,
+          sortBy,
+          sortDir,
+        });
+        if (debouncedSearch) params.set("search", debouncedSearch);
+
+        const data = await api.get(`/voters?${params.toString()}`);
+        if (reqId !== requestIdRef.current) return;
+
+        if (Array.isArray(data)) {
+          setVoters(data);
+          setTotalMatching(data.length);
+          setTotalPages(Math.max(Math.ceil(data.length / pageSize), 1));
+        } else {
+          setVoters(Array.isArray(data.items) ? data.items : []);
+          setTotalMatching(Number(data.total) || 0);
+          setTotalPages(Math.max(Number(data.totalPages) || 1, 1));
+          if (data.stats) setMetrics(data.stats);
+          if (typeof data.page === "number" && data.page !== page) {
+            setPage(data.page);
+          }
+        }
+      } catch (error) {
+        if (reqId === requestIdRef.current) {
+          toast.error(error.message);
+        }
+      } finally {
+        if (reqId === requestIdRef.current && !silent) {
+          setIsLoading(false);
+        }
       }
-    } catch (error) {
-      toast.error(error.message);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    },
+    [page, pageSize, filterType, debouncedSearch, sortBy, sortDir]
+  );
 
   useEffect(() => {
     loadVoters();
+  }, [loadVoters]);
+
+  // Fetch SMS configuration and latest import job status once on mount
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get("/voters/sms-status")
+      .then((status) => {
+        if (!cancelled && status && typeof status.smsConfigured === "boolean") {
+          setSmsConfigured(status.smsConfigured);
+        }
+      })
+      .catch(() => null);
+
+    api
+      .get("/voters/import/jobs")
+      .then((jobs) => {
+        if (cancelled || !Array.isArray(jobs) || !jobs.length) return;
+        const dismissedId = (() => {
+          try {
+            return sessionStorage.getItem(DISMISSED_JOB_KEY) || "";
+          } catch {
+            return "";
+          }
+        })();
+        const running = jobs.find(isJobActive);
+        if (running) {
+          setActiveJob(running);
+          return;
+        }
+        const newest = jobs[0];
+        const ageMs = newest?.updatedAt ? Date.now() - new Date(newest.updatedAt).getTime() : Infinity;
+        if (newest && newest.id !== dismissedId && ageMs < 15 * 60 * 1000) {
+          setActiveJob(newest);
+        }
+      })
+      .catch(() => null);
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const activeJobId = activeJob?.id || "";
+  const activeJobRunning = isJobActive(activeJob);
+
+  // Poll active background import job when modal is closed
+  useEffect(() => {
+    if (!activeJobId || !activeJobRunning || isImportCsvOpen) return undefined;
+
+    let cancelled = false;
+    let timer = null;
+
+    const poll = async () => {
+      try {
+        let nextJob = await api.get(`/voters/import/jobs/${activeJobId}`);
+        if (cancelled) return;
+
+        const prev = lastJobProgressRef.current;
+        const progressed =
+          nextJob.processedBatches !== prev.processedBatches ||
+          nextJob.processedCount !== prev.processedCount;
+
+        if (progressed) {
+          stalledPollsRef.current = 0;
+          lastJobProgressRef.current = {
+            processedBatches: nextJob.processedBatches,
+            processedCount: nextJob.processedCount,
+          };
+        } else if (nextJob.status === "queued" || nextJob.status === "processing") {
+          stalledPollsRef.current += 1;
+          if (stalledPollsRef.current >= 2 && canImport) {
+            stalledPollsRef.current = 0;
+            nextJob = await api
+              .post(`/voters/import/jobs/${activeJobId}/tick`, {})
+              .catch(() => nextJob);
+          }
+        }
+
+        if (cancelled) return;
+        setActiveJob(nextJob);
+        if (isJobDone(nextJob)) {
+          await loadVoters({ silent: true });
+          if (nextJob.status === "completed") {
+            toast.success(
+              `Import complete: ${nextJob.insertedCount.toLocaleString()} added, ${nextJob.updatedCount.toLocaleString()} updated.`
+            );
+          } else if (nextJob.status === "completed_with_errors") {
+            toast.warning(
+              `Import finished with issues: ${nextJob.insertedCount.toLocaleString()} added, ${nextJob.errorCount.toLocaleString()} errors.`
+            );
+          } else {
+            toast.error("Background voter import failed. Click Retry to resume.");
+          }
+          return;
+        }
+      } catch {
+        // Keep polling gently on transient network errors
+      }
+      if (!cancelled) {
+        timer = setTimeout(poll, 1500);
+      }
+    };
+
+    timer = setTimeout(poll, 900);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [activeJobId, activeJobRunning, isImportCsvOpen, canImport, loadVoters]);
+
+  const handleJobStarted = useCallback((job) => {
+    try {
+      sessionStorage.removeItem(DISMISSED_JOB_KEY);
+    } catch {
+      // ignore storage failures
+    }
+    stalledPollsRef.current = 0;
+    lastJobProgressRef.current = { processedBatches: -1, processedCount: -1 };
+    setActiveJob(job);
+  }, []);
+
+  const handleJobUpdated = useCallback((job) => {
+    setActiveJob(job);
+  }, []);
+
+  const handleJobComplete = useCallback(
+    async (job) => {
+      setActiveJob(job);
+      await loadVoters({ silent: true });
+      if (job.status === "completed") {
+        toast.success(
+          `Import complete: ${job.insertedCount.toLocaleString()} added, ${job.updatedCount.toLocaleString()} updated.`
+        );
+      } else if (job.status === "completed_with_errors") {
+        toast.warning(
+          `Import finished with issues: ${job.insertedCount.toLocaleString()} added, ${job.errorCount.toLocaleString()} errors.`
+        );
+      } else if (job.status === "failed") {
+        toast.error("Voter import failed. You can retry failed batches.");
+      }
+    },
+    [loadVoters]
+  );
+
+  const handleRetryBannerJob = async () => {
+    if (!activeJob?.id || retryingJob) return;
+    try {
+      setRetryingJob(true);
+      const updated = await api.post(`/voters/import/jobs/${activeJob.id}/retry`, {});
+      stalledPollsRef.current = 0;
+      setActiveJob(updated);
+      toast.info("Retrying failed import batches.");
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setRetryingJob(false);
+    }
+  };
+
+  const handleDismissBanner = () => {
+    if (activeJob?.id) {
+      try {
+        sessionStorage.setItem(DISMISSED_JOB_KEY, activeJob.id);
+      } catch {
+        // ignore storage failures
+      }
+    }
+    setActiveJob(null);
+  };
 
   const handleAddVoter = async (newVoter) => {
     try {
-      const voter = await api.post("/voters", newVoter);
-      setVoters((prev) => [voter, ...prev]);
+      await api.post("/voters", newVoter);
       toast.success("Voter created with a one-time access code.");
+      await loadVoters({ silent: true });
     } catch (error) {
       toast.error(error.message);
       throw error;
@@ -101,22 +333,10 @@ const VoterManagement = ({ user }) => {
       const updated = await api.patch(`/voters/${voterId}`, updatedData);
       setVoters((prev) => prev.map((voter) => (voter.id === updated.id ? updated : voter)));
       toast.success("Voter updated.");
+      await loadVoters({ silent: true });
     } catch (error) {
       toast.error(error.message);
       throw error;
-    }
-  };
-
-  const handleBulkImport = async (importedVoters) => {
-    try {
-      const created = await api.post("/voters/import", { voters: importedVoters });
-      setVoters((prev) => [
-        ...created,
-        ...prev.filter((oldVoter) => !created.some((newVoter) => newVoter.id === oldVoter.id)),
-      ]);
-      toast.success(`${created.length} voter records imported.`);
-    } catch (error) {
-      toast.error(error.message);
     }
   };
 
@@ -166,9 +386,9 @@ const VoterManagement = ({ user }) => {
     if (!shouldDelete) return;
     try {
       await api.delete(`/voters/${voterId}`);
-      setVoters((prev) => prev.filter((voter) => voter.id !== voterId));
       setSelectedVoters((prev) => prev.filter((id) => id !== voterId));
       toast.success("Voter deleted.");
+      await loadVoters({ silent: true });
     } catch (error) {
       toast.error(error.message);
     }
@@ -242,33 +462,8 @@ const VoterManagement = ({ user }) => {
     }
   };
 
-  const processedVoters = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = voters.filter((voter) => {
-      const matchesSearch =
-        !q ||
-        voter.name.toLowerCase().includes(q) ||
-        String(voter.phone || "").includes(q) ||
-        String(voter.secretCode || "").toLowerCase().includes(q) ||
-        String(voter.smsVerificationCode || "").toLowerCase().includes(q);
-      const matchesTab =
-        filterType === "all" ||
-        (filterType === "voted" && Boolean(voter.hasVoted)) ||
-        (filterType === "not_voted" && !voter.hasVoted) ||
-        (filterType === "verified" && voter.status === "Verified") ||
-        (filterType === "pending" && voter.status === "Pending");
-      return matchesSearch && matchesTab;
-    });
-    return [...filtered].sort((a, b) => {
-      const av = String(a[sortBy] || "").toLowerCase();
-      const bv = String(b[sortBy] || "").toLowerCase();
-      return sortDir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
-    });
-  }, [voters, searchQuery, filterType, sortBy, sortDir]);
-
-  const totalPages = Math.max(Math.ceil(processedVoters.length / pageSize), 1);
   const safePage = Math.min(page, totalPages);
-  const paginatedVoters = processedVoters.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const paginatedVoters = voters;
 
   const toggleVoterSelection = (voterId) => {
     setSelectedVoters((current) =>
@@ -286,7 +481,8 @@ const VoterManagement = ({ user }) => {
   };
 
   const selectAllMatching = () => {
-    setSelectedVoters(processedVoters.map((voter) => voter.id));
+    const pageIds = paginatedVoters.map((voter) => voter.id);
+    setSelectedVoters((current) => Array.from(new Set([...current, ...pageIds])));
   };
 
   const handleBulkEditOpen = () => {
@@ -318,6 +514,7 @@ const VoterManagement = ({ user }) => {
       setIsBulkEditOpen(false);
       setSelectedVoters([]);
       toast.success(`${result.updated} voter records updated to ${bulkStatus}.`);
+      await loadVoters({ silent: true });
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -340,10 +537,9 @@ const VoterManagement = ({ user }) => {
     try {
       setIsBulkDeleting(true);
       const result = await api.post("/voters/bulk-delete", { ids: toDelete });
-      const deleteSet = new Set(toDelete);
-      setVoters((prev) => prev.filter((voter) => !deleteSet.has(voter.id)));
       setSelectedVoters([]);
       toast.success(`${result.deleted} voter record${result.deleted === 1 ? "" : "s"} deleted.`);
+      await loadVoters({ silent: true });
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -352,11 +548,11 @@ const VoterManagement = ({ user }) => {
   };
 
   const handleDeleteAllVoters = async () => {
-    const total = voters.length;
+    const total = metrics.total;
     if (!total) return;
     const shouldDelete = await confirm({
       title: "Delete all voters?",
-      message: `This will permanently delete all ${total} voter record${total === 1 ? "" : "s"}, their access codes, and associated ballots. This action cannot be undone.`,
+      message: `This will permanently delete all ${total.toLocaleString()} voter record${total === 1 ? "" : "s"}, their access codes, and associated ballots. This action cannot be undone.`,
       confirmText: "Delete all voters",
       cancelText: "Keep voters",
     });
@@ -366,9 +562,12 @@ const VoterManagement = ({ user }) => {
       setIsDeletingAll(true);
       const result = await api.post("/voters/delete-all", { confirm: true });
       setVoters([]);
+      setTotalMatching(0);
+      setTotalPages(1);
+      setMetrics(DEFAULT_STATS);
       setSelectedVoters([]);
       setPage(1);
-      toast.success(`All ${result.deleted} voter record${result.deleted === 1 ? "" : "s"} deleted.`);
+      toast.success(`All ${result.deleted.toLocaleString()} voter record${result.deleted === 1 ? "" : "s"} deleted.`);
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -376,22 +575,12 @@ const VoterManagement = ({ user }) => {
     }
   };
 
-  const metrics = useMemo(() => {
-    const total = voters.length;
-    const voted = voters.filter((v) => v.hasVoted).length;
-    const notVoted = Math.max(total - voted, 0);
-    const turnoutPct = total ? Number(((voted / total) * 100).toFixed(1)) : 0;
-    const verified = voters.filter((v) => v.status === "Verified").length;
-    const pending = voters.filter((v) => v.status === "Pending").length;
-    return { total, voted, notVoted, turnoutPct, verified, pending };
-  }, [voters]);
-
   const filterTabs = [
-    { key: "all", label: `All (${metrics.total})` },
-    { key: "voted", label: `Voted (${metrics.voted})` },
-    { key: "not_voted", label: `Not voted (${metrics.notVoted})` },
-    { key: "verified", label: `Verified (${metrics.verified})` },
-    { key: "pending", label: `Pending (${metrics.pending})` },
+    { key: "all", label: `All (${metrics.total.toLocaleString()})` },
+    { key: "voted", label: `Voted (${metrics.voted.toLocaleString()})` },
+    { key: "not_voted", label: `Not voted (${metrics.notVoted.toLocaleString()})` },
+    { key: "verified", label: `Verified (${metrics.verified.toLocaleString()})` },
+    { key: "pending", label: `Pending (${metrics.pending.toLocaleString()})` },
   ];
 
   return (
@@ -419,7 +608,13 @@ const VoterManagement = ({ user }) => {
               </Button>
             )}
             {canImport && (
-              <Button variant="secondary" onClick={() => setIsImportCsvOpen(true)}>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setImportModalJob(null);
+                  setIsImportCsvOpen(true);
+                }}
+              >
                 <Upload className="w-4 h-4" aria-hidden="true" />
                 {t("importCsv")}
               </Button>
@@ -433,6 +628,116 @@ const VoterManagement = ({ user }) => {
           </>
         }
       />
+
+      {activeJob && (
+        <div
+          className={`rounded-[14px] border p-4 space-y-2.5 ${
+            activeJob.status === "completed"
+              ? "border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/25"
+              : activeJob.status === "completed_with_errors"
+                ? "border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/25"
+                : activeJob.status === "failed"
+                  ? "border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/25"
+                  : "border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/25"
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {activeJob.status === "completed" ? (
+                <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+              ) : activeJob.status === "completed_with_errors" ? (
+                <AlertTriangle className="w-4.5 h-4.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+              ) : activeJob.status === "failed" ? (
+                <XCircle className="w-4.5 h-4.5 text-red-600 dark:text-red-400 shrink-0" aria-hidden="true" />
+              ) : (
+                <Loader2 className="w-4.5 h-4.5 text-indigo-600 dark:text-indigo-400 animate-spin shrink-0" aria-hidden="true" />
+              )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[13px] font-semibold text-[var(--sv-text)] truncate">
+                    CSV import: {activeJob.fileName}
+                  </span>
+                  <Badge
+                    tone={
+                      activeJob.status === "completed"
+                        ? "success"
+                        : activeJob.status === "completed_with_errors"
+                          ? "warning"
+                          : activeJob.status === "failed"
+                            ? "danger"
+                            : "indigo"
+                    }
+                  >
+                    {activeJob.status === "completed"
+                      ? "Completed"
+                      : activeJob.status === "completed_with_errors"
+                        ? "Completed with issues"
+                        : activeJob.status === "failed"
+                          ? "Failed"
+                          : `${activeJob.progressPct || 0}%`}
+                  </Badge>
+                </div>
+                <p className="text-[12px] text-[var(--sv-text-muted)] tabular-nums">
+                  {Number(activeJob.insertedCount || 0).toLocaleString()} added ·{" "}
+                  {Number(activeJob.updatedCount || 0).toLocaleString()} updated ·{" "}
+                  {Number(activeJob.duplicateCount || 0).toLocaleString()} duplicates
+                  {activeJob.errorCount > 0
+                    ? ` · ${Number(activeJob.errorCount).toLocaleString()} errors`
+                    : ""}
+                  {isJobActive(activeJob)
+                    ? ` · Batch ${Number(activeJob.processedBatches || 0)}/${Number(
+                        activeJob.totalBatches || activeJob.receivedBatches || 0
+                      )}`
+                    : ""}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {canImport && activeJob.canRetry && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={retryingJob}
+                  onClick={handleRetryBannerJob}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Retry
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setImportModalJob(activeJob);
+                  setIsImportCsvOpen(true);
+                }}
+              >
+                View details
+              </Button>
+              {isJobDone(activeJob) && (
+                <button
+                  type="button"
+                  onClick={handleDismissBanner}
+                  aria-label="Dismiss import status"
+                  className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface)] transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {isJobActive(activeJob) && (
+            <progress
+              max={100}
+              value={Number(activeJob.progressPct || 0)}
+              aria-label="Voter import job progress"
+              className="w-full h-2 overflow-hidden rounded-full appearance-none [&::-webkit-progress-bar]:bg-[var(--sv-surface)] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:bg-indigo-600 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:transition-all [&::-moz-progress-bar]:bg-indigo-600 [&::-moz-progress-bar]:rounded-full"
+            />
+          )}
+        </div>
+      )}
 
       {!smsConfigured && (
         <div className="px-4 py-3 rounded-[12px] bg-[var(--sv-warning-soft)] border border-[var(--sv-warning-border)] text-[13px] text-[var(--sv-warning-text)]">
@@ -504,13 +809,13 @@ const VoterManagement = ({ user }) => {
             <p className="font-medium text-[var(--sv-text)] tabular-nums">
               {selectedVoters.length} {t("selectedVoters")}
             </p>
-            {processedVoters.length > selectedVoters.length && (
+            {paginatedVoters.some((v) => !selectedVoters.includes(v.id)) && (
               <button
                 type="button"
                 onClick={selectAllMatching}
                 className="font-semibold text-[var(--sv-accent)] hover:underline cursor-pointer tabular-nums"
               >
-                Select all {processedVoters.length}
+                Select all {paginatedVoters.length} on page
               </button>
             )}
             <button
@@ -566,7 +871,7 @@ const VoterManagement = ({ user }) => {
                   onClick={handleDeleteAllVoters}
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  Delete all voters ({voters.length})
+                  Delete all voters ({metrics.total.toLocaleString()})
                 </Button>
               </>
             )}
@@ -580,12 +885,12 @@ const VoterManagement = ({ user }) => {
             <Skeleton key={i} className="h-12 w-full" />
           ))}
         </div>
-      ) : processedVoters.length === 0 ? (
+      ) : paginatedVoters.length === 0 ? (
         <EmptyState
           icon={Users}
           title="No voters found"
           description={
-            searchQuery || filterType !== "all"
+            debouncedSearch || filterType !== "all"
               ? "Try adjusting your search or status filter."
               : "Add voters manually or import a CSV roster to issue voting codes."
           }
@@ -676,8 +981,8 @@ const VoterManagement = ({ user }) => {
           <div className="px-4 sm:px-5 py-3 border-t border-[var(--sv-border)] bg-[var(--sv-surface-hover)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
-                Showing {processedVoters.length === 0 ? 0 : (safePage - 1) * pageSize + 1}–
-                {Math.min(safePage * pageSize, processedVoters.length)} of {processedVoters.length} · Page {safePage} of {totalPages}
+                Showing {totalMatching === 0 ? 0 : ((safePage - 1) * pageSize + 1).toLocaleString()}–
+                {Math.min(safePage * pageSize, totalMatching).toLocaleString()} of {totalMatching.toLocaleString()} · Page {safePage.toLocaleString()} of {totalPages.toLocaleString()}
               </span>
               <label className="inline-flex items-center gap-2 text-[12.5px] text-[var(--sv-text-muted)] whitespace-nowrap">
                 <span>Rows per page</span>
@@ -772,8 +1077,14 @@ const VoterManagement = ({ user }) => {
       </Modal>
       <ImportCsvModal
         isOpen={isImportCsvOpen}
-        onClose={() => setIsImportCsvOpen(false)}
-        onImport={handleBulkImport}
+        initialJob={importModalJob}
+        onClose={() => {
+          setIsImportCsvOpen(false);
+          setImportModalJob(null);
+        }}
+        onJobStarted={handleJobStarted}
+        onJobUpdated={handleJobUpdated}
+        onJobComplete={handleJobComplete}
       />
     </div>
   );

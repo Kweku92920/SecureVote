@@ -1,13 +1,15 @@
 import React from "react";
 import { motion } from "framer-motion";
-import { Check } from "lucide-react";
+import { Check, Sparkles } from "lucide-react";
 import CandidateAvatar from "./CandidateAvatar";
+import { getAccentPalette } from "./status";
 import { useLanguage } from "../../context/LanguageContext";
 
 /**
- * Authoritative civic ballot candidate card.
- * Keeps selection state unmistakable via border, soft surface tint, solid checkmark indicator,
- * and explicit text label for color-blind accessibility (no rainbow strips or gimmicky animations).
+ * Polished civic ballot candidate card with tasteful, harmonious colour accents.
+ * Uses subtle tinted surfaces, clean top accent stripes, crisp portraits, and an
+ * unmistakable selected highlight (border, soft gradient wash, solid checkmark, and
+ * explicit confirmation footer) across both light and dark themes.
  */
 export const CandidateCard = ({
   candidate,
@@ -17,6 +19,7 @@ export const CandidateCard = ({
   shortcutKey = null,
   onSelect,
 }) => {
+  const palette = getAccentPalette(colorIndex);
   const { t } = useLanguage();
 
   return (
@@ -25,36 +28,49 @@ export const CandidateCard = ({
       role="radio"
       aria-checked={selected}
       onClick={onSelect}
-      whileTap={{ scale: 0.992 }}
-      transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-      className={`group relative w-full h-full text-start rounded-[16px] border transition-all duration-150 flex flex-col cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25 ${
+      whileHover={{ y: -2 }}
+      whileTap={{ scale: 0.99 }}
+      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+      className={`group relative w-full h-full text-start rounded-[18px] border overflow-hidden transition-all duration-150 flex flex-col cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25 ${
         selected
-          ? "border-indigo-600 dark:border-indigo-400 bg-indigo-50/65 dark:bg-indigo-500/[0.11] ring-1 ring-indigo-600 dark:ring-indigo-400 shadow-[0_6px_20px_-10px_rgba(79,70,229,0.28)]"
-          : "border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-slate-300 dark:hover:border-slate-600 hover:bg-[var(--sv-surface-hover)] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+          ? `${palette.selectedBorder} ${palette.selectedBg} ring-2 ${palette.ring} shadow-[0_12px_28px_-12px_rgba(79,70,229,0.28)]`
+          : "border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-slate-300 dark:hover:border-slate-600 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_24px_-10px_rgba(15,23,42,0.14)]"
       }`}
     >
+      {/* Tasteful top colour accent bar */}
+      <div
+        aria-hidden="true"
+        className={`h-1.5 w-full bg-gradient-to-r ${palette.bar} transition-opacity duration-200 ${
+          selected ? "opacity-100" : "opacity-70 group-hover:opacity-100"
+        }`}
+      />
+
       <div className="p-4 sm:p-5 flex items-start gap-4 flex-1 w-full">
-        {/* Prominent Candidate Portrait */}
+        {/* Candidate Portrait with coordinated frame */}
         <div className="relative shrink-0">
-          <CandidateAvatar
-            src={candidate.photoUrl}
-            name={candidate.name}
-            size="xl"
-            variant="neutral"
-            colorIndex={colorIndex}
-            className={
+          <div
+            className={`p-0.5 rounded-[18px] transition-colors ${
               selected
-                ? "border-indigo-300 dark:border-indigo-400/60"
-                : "border-[var(--sv-border)]"
-            }
-          />
+                ? `bg-gradient-to-br ${palette.bar}`
+                : `${palette.softBg} border ${palette.border}`
+            }`}
+          >
+            <CandidateAvatar
+              src={candidate.photoUrl}
+              name={candidate.name}
+              size="xl"
+              variant="accent"
+              colorIndex={colorIndex}
+              className="border-white dark:border-[#121830]"
+            />
+          </div>
           {shortcutKey && (
             <span
               aria-hidden="true"
-              className={`hidden sm:inline-flex absolute -bottom-1.5 -end-1.5 w-5.5 h-5.5 rounded-[6px] text-[10.5px] font-mono font-bold items-center justify-center border transition-colors ${
+              className={`hidden sm:inline-flex absolute -bottom-1.5 -end-1.5 w-5.5 h-5.5 rounded-[7px] text-[10.5px] font-mono font-bold items-center justify-center border shadow-xs transition-colors ${
                 selected
-                  ? "bg-indigo-600 text-white border-indigo-600 dark:bg-indigo-500 dark:border-indigo-500"
-                  : "bg-[var(--sv-surface)] text-[var(--sv-text-muted)] border-[var(--sv-border-strong)]"
+                  ? `bg-gradient-to-br ${palette.bar} text-white border-transparent`
+                  : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border-strong)]"
               }`}
             >
               {shortcutKey}
@@ -62,36 +78,45 @@ export const CandidateCard = ({
           )}
         </div>
 
-        {/* Candidate Details & Radio Control */}
+        {/* Candidate Details & Selection Control */}
         <div className="min-w-0 flex-1 flex flex-col justify-between gap-3 h-full">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0 space-y-1.5">
               <p className="text-[17px] sm:text-[18px] font-bold tracking-[-0.015em] text-[var(--sv-text)] leading-snug">
                 {candidate.name}
               </p>
-              <p className="text-[13px] font-medium text-[var(--sv-text-muted)] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {candidate.party ? (
-                  <>
-                    <span className={selected ? "text-indigo-700 dark:text-indigo-300 font-semibold" : "text-[var(--sv-text-secondary)] font-semibold"}>
-                      {candidate.party}
-                    </span>
-                    <span aria-hidden="true">&middot;</span>
-                  </>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-[7px] border text-[12px] font-semibold ${palette.softBg} ${palette.softText} ${palette.border}`}
+                  >
+                    {candidate.party}
+                  </span>
                 ) : null}
-                <span>{positionTitle}</span>
-              </p>
+                <span className="text-[12.5px] font-medium text-[var(--sv-text-muted)]">
+                  {positionTitle}
+                </span>
+              </div>
             </div>
 
-            {/* Accessible Radio Indicator */}
+            {/* Distinct Accessible Radio Checkmark */}
             <span
               aria-hidden="true"
-              className={`w-7 h-7 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 transition-all duration-150 ${
+              className={`w-7.5 h-7.5 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 transition-all duration-150 ${
                 selected
-                  ? "bg-indigo-600 border-indigo-600 dark:bg-indigo-500 dark:border-indigo-500 text-white"
-                  : "border-slate-300 dark:border-slate-600 bg-[var(--sv-surface)] group-hover:border-indigo-500 dark:group-hover:border-indigo-400"
+                  ? `bg-gradient-to-br ${palette.bar} border-transparent text-white shadow-sm`
+                  : `border-slate-300 dark:border-slate-600 bg-[var(--sv-surface)] group-hover:border-indigo-400 dark:group-hover:border-indigo-400`
               }`}
             >
-              {selected && <Check className="w-4 h-4 stroke-[3]" />}
+              {selected && (
+                <motion.span
+                  initial={{ scale: 0.4, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ type: "spring", stiffness: 520, damping: 24 }}
+                >
+                  <Check className="w-4 h-4 stroke-[3]" />
+                </motion.span>
+              )}
             </span>
           </div>
 
@@ -101,17 +126,26 @@ export const CandidateCard = ({
               t("candidateFallbackBio", { position: positionTitle })}
           </p>
 
-          {/* Explicit Selected / Unselected Status Footer */}
-          <div className="pt-2 border-t border-[var(--sv-border)]/70 flex items-center justify-between gap-2 text-[12.5px]">
+          {/* Status Footer */}
+          <div
+            className={`pt-2.5 mt-auto border-t flex items-center justify-between gap-2 text-[12.5px] ${
+              selected ? palette.border : "border-[var(--sv-border)]/80"
+            }`}
+          >
             {selected ? (
-              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
-                <Check className="w-3.5 h-3.5 stroke-[2.8]" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                <span className="w-4.5 h-4.5 rounded-full bg-emerald-600 dark:bg-emerald-500 text-white inline-flex items-center justify-center shrink-0">
+                  <Check className="w-3 h-3 stroke-[3]" aria-hidden="true" />
+                </span>
                 Selected for {positionTitle}
               </span>
             ) : (
-              <span className="font-medium text-[var(--sv-text-muted)] group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                Select candidate
+              <span className={`font-semibold transition-colors text-[var(--sv-text-muted)] group-hover:text-indigo-700 dark:group-hover:text-indigo-300`}>
+                Click to select candidate
               </span>
+            )}
+            {selected && (
+              <Sparkles className={`w-3.5 h-3.5 shrink-0 ${palette.softText}`} aria-hidden="true" />
             )}
           </div>
         </div>

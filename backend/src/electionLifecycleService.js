@@ -88,18 +88,26 @@ export const resolveStatusForUpdatedEndTime = ({ existing, nextEndTime, now = ne
   return currentStatus;
 };
 
+let lastSweepAt = 0;
+const MIN_SWEEP_INTERVAL_MS = 15_000;
+
 /**
  * Finds all active/paused elections whose UTC endTime has been reached and closes them atomically.
- * Deduplicates concurrent sweeps within the same process.
+ * Deduplicates concurrent sweeps within the same process and throttles passive request-time checks.
  */
 export const closeExpiredElections = async (
   prisma,
-  { now = new Date(), onElectionsClosed = null, reason = "scheduled_end" } = {}
+  { now = new Date(), onElectionsClosed = null, reason = "scheduled_end", force = false } = {}
 ) => {
   if (closureInFlight) return closureInFlight;
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  if (!force && lastSweepAt > 0 && nowMs - lastSweepAt < MIN_SWEEP_INTERVAL_MS) {
+    return [];
+  }
 
   const task = (async () => {
     const checkNow = now instanceof Date ? now : new Date(now);
+    lastSweepAt = nowMs;
     const openElections = await prisma.election.findMany({
       where: { status: { in: CLOSABLE_STATUSES } },
     });
@@ -173,7 +181,7 @@ export const startElectionClosureWorker = (
 
   const tick = async () => {
     try {
-      await closeExpiredElections(prisma, { onElectionsClosed });
+      await closeExpiredElections(prisma, { onElectionsClosed, force: true });
     } catch (err) {
       console.error("Election auto-closure sweep failed:", err?.message || err);
     }

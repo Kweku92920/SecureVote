@@ -35,7 +35,16 @@ const groupCandidatesByPosition = (candidates) => {
 
 export const buildPodiumResults = async (prisma, { positionId = null } = {}) => {
   const serverTime = new Date().toISOString();
-  const [rawPositions, voteGroups, allVoters, positionDocs, distinctVoteRows] = await Promise.all([
+  const [
+    rawPositions,
+    voteGroups,
+    totalRegisteredVoters,
+    totalVoters,
+    votersVoted,
+    positionDocs,
+    electionDistinctRows,
+    positionDistinctRows,
+  ] = await Promise.all([
     prisma.election.findMany({
       where: positionId ? { id: positionId } : undefined,
       orderBy: { createdAt: "asc" },
@@ -45,35 +54,30 @@ export const buildPodiumResults = async (prisma, { positionId = null } = {}) => 
       _count: { _all: true },
       _max: { candidateName: true },
     }),
-    prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
+    prisma.voter.count(),
+    prisma.voter.count({ where: { status: "Verified" } }),
+    prisma.voter.count({ where: { hasVoted: true } }),
     prisma.position.findMany({
       where: positionId ? { electionId: positionId } : undefined,
       orderBy: [{ order: "asc" }, { createdAt: "asc" }],
     }),
-    prisma.vote.findMany({ select: { voterId: true, electionId: true, position: true } }),
+    prisma.vote.countDistinctVotersByElection({
+      where: positionId ? { electionId: positionId } : undefined,
+    }),
+    prisma.vote.countDistinctVotersByPosition({
+      where: positionId ? { electionId: positionId } : undefined,
+    }),
   ]);
   const elections = await hydrateElectionsWithCandidates(prisma, rawPositions);
 
-  const totalRegisteredVoters = allVoters.length;
-  const totalVoters = allVoters.filter((v) => v.status === "Verified").length;
-  const votedVoterIds = new Set(distinctVoteRows.map((v) => v.voterId).filter(Boolean));
-  for (const v of allVoters) {
-    if (v.hasVoted) votedVoterIds.add(v.id);
+  const electionCountsById = new Map();
+  for (const row of electionDistinctRows || []) {
+    if (row.electionId) electionCountsById.set(row.electionId, Number(row.count || 0));
   }
-  const votersVoted = votedVoterIds.size;
-
-  const votersByElection = new Map();
-  const votersByPositionKey = new Map();
-  for (const row of distinctVoteRows) {
-    if (!row.voterId) continue;
-    if (row.electionId) {
-      if (!votersByElection.has(row.electionId)) votersByElection.set(row.electionId, new Set());
-      votersByElection.get(row.electionId).add(row.voterId);
-    }
+  const positionCountsByKey = new Map();
+  for (const row of positionDistinctRows || []) {
     if (row.electionId && row.position) {
-      const posKey = `${row.electionId}:${row.position}`;
-      if (!votersByPositionKey.has(posKey)) votersByPositionKey.set(posKey, new Set());
-      votersByPositionKey.get(posKey).add(row.voterId);
+      positionCountsByKey.set(`${row.electionId}:${row.position}`, Number(row.count || 0));
     }
   }
 
@@ -117,7 +121,7 @@ export const buildPodiumResults = async (prisma, { positionId = null } = {}) => 
       if (!used.has(title)) orderedTitles.push({ title, meta: null });
     }
 
-    const electionBallotsCast = votersByElection.get(election.id)?.size || 0;
+    const electionBallotsCast = electionCountsById.get(election.id) || 0;
 
     for (const { title: positionTitle, meta } of orderedTitles) {
       const candidates = positionGroups.get(positionTitle) || [];
@@ -133,7 +137,7 @@ export const buildPodiumResults = async (prisma, { positionId = null } = {}) => 
       const totalCandidateVotes = candidatesWithVotes.reduce((sum, c) => sum + c.votes, 0);
       const ranked = rankCandidates(candidatesWithVotes, totalCandidateVotes);
       const positionVotersVoted =
-        votersByPositionKey.get(`${election.id}:${positionTitle}`)?.size || 0;
+        positionCountsByKey.get(`${election.id}:${positionTitle}`) || 0;
       const votesCast = electionBallotsCast;
       const winner = ranked[0]?.votes > 0 ? ranked[0] : null;
       const runnersUp = ranked.slice(1, 1 + RUNNER_UP_COUNT).filter((c) => c.votes > 0);
@@ -181,7 +185,7 @@ export const buildPodiumResults = async (prisma, { positionId = null } = {}) => 
  */
 export const buildConfidentialPodiumResults = async (prisma, { positionId = null } = {}) => {
   const serverTime = new Date().toISOString();
-  const [elections, positionDocs, allVoters] = await Promise.all([
+  const [elections, positionDocs, totalRegisteredVoters, totalVoters, votersVoted] = await Promise.all([
     prisma.election.findMany({
       where: positionId ? { id: positionId } : undefined,
       orderBy: { createdAt: "asc" },
@@ -190,13 +194,11 @@ export const buildConfidentialPodiumResults = async (prisma, { positionId = null
       where: positionId ? { electionId: positionId } : undefined,
       orderBy: [{ order: "asc" }, { createdAt: "asc" }],
     }),
-    prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
+    prisma.voter.count(),
+    prisma.voter.count({ where: { status: "Verified" } }),
+    prisma.voter.count({ where: { status: "Verified", hasVoted: true } }),
   ]);
 
-  const totalRegisteredVoters = allVoters.length;
-  const verifiedVoters = allVoters.filter((v) => v.status === "Verified");
-  const totalVoters = verifiedVoters.length;
-  const votersVoted = verifiedVoters.filter((v) => Boolean(v.hasVoted)).length;
   const denominator = totalVoters || totalRegisteredVoters;
   const turnoutPct = denominator ? Number(((votersVoted / denominator) * 100).toFixed(1)) : 0;
 

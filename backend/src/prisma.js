@@ -19,6 +19,8 @@ const COLLECTIONS = {
   authorizedDevice: "AuthorizedDevice",
   reconciliationReport: "ReconciliationReport",
   submissionEvent: "SubmissionEvent",
+  voterImportJob: "VoterImportJob",
+  voterImportBatch: "VoterImportBatch",
 };
 
 const stripWrappingQuotes = (input) => {
@@ -214,11 +216,18 @@ const globalStore = (globalThis.__securevoteMongo ||= {
   uri: null,
 });
 
-const ensureIndexes = async (db) => {
-  if (globalStore.indexesReady) return;
+const ensureIndexes = async (db, { force = false } = {}) => {
+  if (globalStore.indexesReady && !force) return;
   await Promise.all([
     db.collection(COLLECTIONS.voter).createIndex({ phone: 1 }, { unique: true }),
     db.collection(COLLECTIONS.voter).createIndex({ secretCode: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.voter).createIndex({ createdAt: -1 }),
+    db.collection(COLLECTIONS.voter).createIndex({ status: 1, hasVoted: 1, createdAt: -1 }),
+    db.collection(COLLECTIONS.voter).createIndex({ status: 1, hasVoted: -1, votedAt: -1, name: 1 }),
+    db.collection(COLLECTIONS.voter).createIndex({ status: 1, accessRevoked: 1, hasVoted: 1 }),
+    db.collection(COLLECTIONS.voter).createIndex({ hasVoted: 1, accessRevoked: 1 }),
+    db.collection(COLLECTIONS.voter).createIndex({ hasVoted: 1, status: 1 }),
+    db.collection(COLLECTIONS.voter).createIndex({ name: 1 }),
     db.collection(COLLECTIONS.election).createIndex({ status: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.position).createIndex({ electionId: 1, title: 1 }, { unique: true }),
     db.collection(COLLECTIONS.position).createIndex({ electionId: 1, order: 1 }),
@@ -229,6 +238,7 @@ const ensureIndexes = async (db) => {
       .createIndex({ voterId: 1, electionId: 1, position: 1 }, { unique: true }),
     db.collection(COLLECTIONS.vote).createIndex({ electionId: 1, candidateId: 1 }),
     db.collection(COLLECTIONS.vote).createIndex({ electionId: 1, candidateId: 1, position: 1 }),
+    db.collection(COLLECTIONS.vote).createIndex({ electionId: 1, position: 1, voterId: 1 }),
     db.collection(COLLECTIONS.vote).createIndex({ voterId: 1, electionId: 1 }),
     db.collection(COLLECTIONS.admin).createIndex({ username: 1 }, { unique: true }),
     db.collection(COLLECTIONS.role).createIndex({ name: 1 }, { unique: true }),
@@ -238,6 +248,7 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.voterSession).createIndex({ voterId: 1 }, { unique: true }),
     db.collection(COLLECTIONS.voterSession).createIndex({ tokenHash: 1 }, { unique: true }),
     db.collection(COLLECTIONS.voterSession).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    db.collection(COLLECTIONS.voterSession).createIndex({ expiresAt: 1, voterId: 1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ createdAt: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ seq: -1 }),
     db.collection(COLLECTIONS.auditLog).createIndex({ event: 1, createdAt: -1 }),
@@ -260,6 +271,11 @@ const ensureIndexes = async (db) => {
     db.collection(COLLECTIONS.authorizedDevice).createIndex({ status: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.reconciliationReport).createIndex({ electionId: 1, generatedAt: -1 }),
     db.collection(COLLECTIONS.submissionEvent).createIndex({ outcome: 1, createdAt: -1 }),
+    db.collection(COLLECTIONS.voterImportJob).createIndex({ createdAt: -1 }),
+    db.collection(COLLECTIONS.voterImportJob).createIndex({ status: 1, updatedAt: -1 }),
+    db.collection(COLLECTIONS.voterImportBatch).createIndex({ jobId: 1, batchIndex: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.voterImportBatch).createIndex({ status: 1, nextAttemptAt: 1, createdAt: 1 }),
+    db.collection(COLLECTIONS.voterImportBatch).createIndex({ jobId: 1, status: 1 }),
   ]);
   globalStore.indexesReady = true;
 };
@@ -286,10 +302,13 @@ const getConnection = async () => {
 
   if (!globalStore.clientPromise) {
     let client;
-    const maxPoolSize = Math.max(10, Number(process.env.MONGO_MAX_POOL_SIZE) || 50);
+    const isServerless = process.env.VERCEL === "1";
+    const defaultMaxPool = isServerless ? 8 : 25;
+    const defaultMinPool = isServerless ? 1 : 2;
+    const maxPoolSize = Math.max(4, Number(process.env.MONGO_MAX_POOL_SIZE) || defaultMaxPool);
     const minPoolSize = Math.min(
       maxPoolSize,
-      Math.max(0, Number(process.env.MONGO_MIN_POOL_SIZE) || 5)
+      Math.max(0, Number(process.env.MONGO_MIN_POOL_SIZE) || defaultMinPool)
     );
     try {
       client = new MongoClient(uri, {
@@ -299,6 +318,7 @@ const getConnection = async () => {
         waitQueueTimeoutMS: 10_000,
         serverSelectionTimeoutMS: 8_000,
         connectTimeoutMS: 8_000,
+        socketTimeoutMS: 45_000,
         retryWrites: true,
         retryReads: true,
       });
@@ -322,8 +342,38 @@ const getConnection = async () => {
 
   const client = await globalStore.clientPromise;
   const db = client.db(globalStore.dbName);
-  await ensureIndexes(db);
+  // Avoid firing 40+ createIndex calls on every serverless cold start.
+  // Run `npm run db:indexes` during deploy, or set AUTO_CREATE_INDEXES=true to opt in.
+  const shouldAutoIndex =
+    process.env.AUTO_CREATE_INDEXES === "true" ||
+    (process.env.VERCEL !== "1" && process.env.AUTO_CREATE_INDEXES !== "false");
+  if (shouldAutoIndex && !globalStore.indexesReady) {
+    if (!globalStore.indexesPromise) {
+      globalStore.indexesPromise = ensureIndexes(db).catch((err) => {
+        globalStore.indexesPromise = null;
+        console.error("Background ensureIndexes failed:", err?.message || err);
+      });
+    }
+  }
   return { client, db };
+};
+
+export const ensureDatabaseIndexes = async ({ force = false } = {}) => {
+  const { db } = await getConnection();
+  await ensureIndexes(db, { force });
+  return true;
+};
+
+export const closeDatabaseConnection = async () => {
+  if (globalStore.clientPromise) {
+    const client = await globalStore.clientPromise;
+    await client.close();
+    globalStore.clientPromise = null;
+    globalStore.indexesReady = false;
+    globalStore.indexesPromise = null;
+    globalStore.transactionsSupported = null;
+    globalStore.uri = null;
+  }
 };
 
 const toObjectIdFilterValue = (value) => {
@@ -388,6 +438,13 @@ const toMongoFilter = (where) => {
   const filter = {};
   for (const [key, condition] of Object.entries(where)) {
     if (condition === undefined) continue;
+    if (key === "OR" && Array.isArray(condition)) {
+      const clauses = condition
+        .map((sub) => toMongoFilter(sub))
+        .filter((part) => Object.keys(part).length > 0);
+      if (clauses.length) filter.$or = clauses;
+      continue;
+    }
     const part = buildCondition(key, condition);
     if (!part) continue;
     Object.assign(filter, part);
@@ -458,9 +515,32 @@ const getCollection = async (name) => {
   return db.collection(COLLECTIONS[name]);
 };
 
+const toMongoProjection = (select) => {
+  if (!select || typeof select !== "object") return undefined;
+  const projection = {};
+  let hasField = false;
+  let wantsId = false;
+  for (const [key, enabled] of Object.entries(select)) {
+    if (!enabled) continue;
+    if (key === "id") {
+      wantsId = true;
+      projection._id = 1;
+      hasField = true;
+    } else {
+      projection[key] = 1;
+      hasField = true;
+    }
+  }
+  if (!hasField) return undefined;
+  if (!wantsId) projection._id = 0;
+  return projection;
+};
+
 const runQueryList = async (collectionName, { where, orderBy, skip, take, select } = {}) => {
   const col = await getCollection(collectionName);
-  let cursor = col.find(toMongoFilter(where));
+  const projection = toMongoProjection(select);
+  const findOpts = projection ? { projection } : undefined;
+  let cursor = col.find(toMongoFilter(where), findOpts);
   const sort = toMongoSort(orderBy);
   if (sort) cursor = cursor.sort(sort);
   if (typeof skip === "number" && skip > 0) cursor = cursor.skip(skip);
@@ -580,6 +660,60 @@ const makeCrudClient = (session = null) => {
         const voteCol = await getCollection("vote");
         await voteCol.deleteMany({ voterId: { $in: ids } }, opts);
         return { count: result.deletedCount };
+      },
+      bulkUpsert: async (rows = []) => {
+        if (!Array.isArray(rows) || rows.length === 0) {
+          return { insertedCount: 0, updatedCount: 0, errorCount: 0, errors: [] };
+        }
+        const col = await getCollection("voter");
+        const now = new Date();
+        const ops = rows.map((row) => ({
+          updateOne: {
+            filter: { phone: String(row.phone) },
+            update: {
+              $set: {
+                name: String(row.name),
+                status: row.status === "Verified" ? "Verified" : "Pending",
+                updatedAt: now,
+              },
+              $setOnInsert: {
+                phone: String(row.phone),
+                secretCode: String(row.secretCode),
+                hasVoted: false,
+                accessRevoked: false,
+                votedAt: null,
+                signedOffAt: null,
+                smsVerificationCode: null,
+                smsStatus: "not_sent",
+                smsSentAt: null,
+                smsError: null,
+                smsMessageId: null,
+                createdAt: now,
+              },
+            },
+            upsert: true,
+          },
+        }));
+        try {
+          const result = await col.bulkWrite(ops, { ordered: false, ...opts });
+          const insertedCount = result.upsertedCount || 0;
+          const updatedCount = result.matchedCount || 0;
+          return { insertedCount, updatedCount, errorCount: 0, errors: [] };
+        } catch (err) {
+          const res = err?.result;
+          if (res && Array.isArray(err?.writeErrors)) {
+            const insertedCount = res.nUpserted ?? res.upsertedCount ?? 0;
+            const updatedCount = res.nMatched ?? res.matchedCount ?? 0;
+            const errors = err.writeErrors.slice(0, 50).map((we) => ({
+              index: we.index,
+              phone: rows[we.index]?.phone || "",
+              code: we.code,
+              message: we.code === 11000 ? "Duplicate phone or access code conflict." : String(we.errmsg || "Write failed."),
+            }));
+            return { insertedCount, updatedCount, errorCount: err.writeErrors.length, errors };
+          }
+          throw mapMongoError(err);
+        }
       },
     },
 
@@ -891,6 +1025,73 @@ const makeCrudClient = (session = null) => {
           }
           return entry;
         });
+      },
+      countDistinctVoters: async ({ where } = {}) => {
+        const col = await getCollection("vote");
+        const match = { ...toMongoFilter(where), voterId: { $type: "string", $ne: "" } };
+        const rows = await col
+          .aggregate([{ $match: match }, { $group: { _id: "$voterId" } }, { $count: "total" }], {
+            allowDiskUse: true,
+            ...opts,
+          })
+          .toArray();
+        return Number(rows[0]?.total || 0);
+      },
+      countDistinctVotersByElection: async ({ where } = {}) => {
+        const col = await getCollection("vote");
+        const match = {
+          ...toMongoFilter(where),
+          electionId: { $type: "string", $ne: "" },
+          voterId: { $type: "string", $ne: "" },
+        };
+        const rows = await col
+          .aggregate(
+            [
+              { $match: match },
+              { $group: { _id: { electionId: "$electionId", voterId: "$voterId" } } },
+              { $group: { _id: "$_id.electionId", count: { $sum: 1 } } },
+            ],
+            { allowDiskUse: true, ...opts }
+          )
+          .toArray();
+        return rows.map((r) => ({ electionId: r._id, count: Number(r.count || 0) }));
+      },
+      countDistinctVotersByPosition: async ({ where } = {}) => {
+        const col = await getCollection("vote");
+        const match = {
+          ...toMongoFilter(where),
+          electionId: { $type: "string", $ne: "" },
+          position: { $type: "string", $ne: "" },
+          voterId: { $type: "string", $ne: "" },
+        };
+        const rows = await col
+          .aggregate(
+            [
+              { $match: match },
+              {
+                $group: {
+                  _id: {
+                    electionId: "$electionId",
+                    position: "$position",
+                    voterId: "$voterId",
+                  },
+                },
+              },
+              {
+                $group: {
+                  _id: { electionId: "$_id.electionId", position: "$_id.position" },
+                  count: { $sum: 1 },
+                },
+              },
+            ],
+            { allowDiskUse: true, ...opts }
+          )
+          .toArray();
+        return rows.map((r) => ({
+          electionId: r._id.electionId,
+          position: r._id.position,
+          count: Number(r.count || 0),
+        }));
       },
       updateMany: async ({ where, data } = {}) => {
         const col = await getCollection("vote");
@@ -1575,6 +1776,173 @@ const makeCrudClient = (session = null) => {
       },
     },
 
+    voterImportJob: {
+      findMany: async (args = {}) => runQueryList("voterImportJob", args),
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("voterImportJob");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      findFirst: async ({ where, orderBy, select } = {}) => {
+        const col = await getCollection("voterImportJob");
+        const options = { ...opts };
+        const sort = toMongoSort(orderBy);
+        if (sort) options.sort = sort;
+        const doc = await col.findOne(toMongoFilter(where), options);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("voterImportJob");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      create: async ({ data }) => {
+        const col = await getCollection("voterImportJob");
+        const now = new Date();
+        const doc = {
+          status: "uploading",
+          fileName: "voters.csv",
+          defaultStatus: "Verified",
+          totalExpected: 0,
+          totalBatches: 0,
+          receivedBatches: 0,
+          processedBatches: 0,
+          processedCount: 0,
+          insertedCount: 0,
+          updatedCount: 0,
+          skippedCount: 0,
+          duplicateCount: 0,
+          errorCount: 0,
+          errorsPreview: [],
+          lastError: null,
+          createdBy: "",
+          startedAt: null,
+          completedAt: null,
+          ...sanitizeDataForWrite(data),
+          createdAt: now,
+          updatedAt: now,
+        };
+        const result = await col.insertOne(doc, opts);
+        return serializeDoc({ _id: result.insertedId, ...doc });
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("voterImportJob");
+        const result = await col.findOneAndUpdate(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          { returnDocument: "after", ...opts }
+        );
+        const doc = result?.value !== undefined ? result.value : result;
+        if (!doc) throw createError("P2025", "Import job not found", 404);
+        return serializeDoc(doc);
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("voterImportJob");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+    },
+
+    voterImportBatch: {
+      findMany: async (args = {}) => runQueryList("voterImportBatch", args),
+      findUnique: async ({ where, select } = {}) => {
+        const col = await getCollection("voterImportBatch");
+        const doc = await col.findOne(toMongoFilter(where), opts);
+        return serializeDoc(doc, select);
+      },
+      count: async ({ where } = {}) => {
+        const col = await getCollection("voterImportBatch");
+        return col.countDocuments(toMongoFilter(where), opts);
+      },
+      upsert: async ({ where, update = {}, create = {} }) => {
+        const col = await getCollection("voterImportBatch");
+        const now = new Date();
+        const safeUpdate = sanitizeDataForWrite(update);
+        const safeCreate = {
+          status: "pending",
+          rows: [],
+          attempts: 0,
+          maxAttempts: 4,
+          nextAttemptAt: now,
+          lockedAt: null,
+          lockedBy: null,
+          insertedCount: 0,
+          updatedCount: 0,
+          skippedCount: 0,
+          duplicateCount: 0,
+          errorCount: 0,
+          errors: [],
+          lastError: null,
+          completedAt: null,
+          ...sanitizeDataForWrite(create),
+        };
+        const insertOnly = {};
+        for (const [k, v] of Object.entries(safeCreate)) {
+          if (!(k in safeUpdate)) insertOnly[k] = v;
+        }
+        const result = await col.findOneAndUpdate(
+          toMongoFilter(where),
+          {
+            $set: { ...safeUpdate, updatedAt: now },
+            $setOnInsert: { ...insertOnly, createdAt: now },
+          },
+          { upsert: true, returnDocument: "after", ...opts }
+        );
+        const doc = result?.value !== undefined ? result.value : result;
+        return serializeDoc(doc);
+      },
+      update: async ({ where, data }) => {
+        const col = await getCollection("voterImportBatch");
+        const result = await col.findOneAndUpdate(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          { returnDocument: "after", ...opts }
+        );
+        const doc = result?.value !== undefined ? result.value : result;
+        if (!doc) throw createError("P2025", "Import batch not found", 404);
+        return serializeDoc(doc);
+      },
+      updateMany: async ({ where, data } = {}) => {
+        const col = await getCollection("voterImportBatch");
+        const result = await col.updateMany(
+          toMongoFilter(where),
+          { $set: { ...sanitizeDataForWrite(data), updatedAt: new Date() } },
+          opts
+        );
+        return { count: result.modifiedCount };
+      },
+      deleteMany: async ({ where } = {}) => {
+        const col = await getCollection("voterImportBatch");
+        const result = await col.deleteMany(toMongoFilter(where), opts);
+        return { count: result.deletedCount };
+      },
+      claimNextBatch: async ({ workerId, now = new Date(), staleBefore, jobId } = {}) => {
+        const col = await getCollection("voterImportBatch");
+        const statusClause = staleBefore
+          ? {
+              $or: [
+                { status: "pending", nextAttemptAt: { $lte: now } },
+                { status: "processing", lockedAt: { $lte: staleBefore } },
+              ],
+            }
+          : { status: "pending", nextAttemptAt: { $lte: now } };
+        const filter = jobId ? { jobId: String(jobId), ...statusClause } : statusClause;
+        const result = await col.findOneAndUpdate(
+          filter,
+          {
+            $set: { status: "processing", lockedAt: now, lockedBy: workerId || "import-worker", updatedAt: now },
+            $inc: { attempts: 1 },
+          },
+          {
+            sort: { nextAttemptAt: 1, createdAt: 1, batchIndex: 1 },
+            returnDocument: "after",
+            ...opts,
+          }
+        );
+        const doc = result?.value !== undefined ? result.value : result;
+        return serializeDoc(doc);
+      },
+    },
+
     $transaction: async (input) => {
       if (Array.isArray(input)) {
         return Promise.all(input);
@@ -1643,6 +2011,7 @@ const MEMORY_UNIQUE_INDEXES = {
   smsJob: [["jobKey"]],
   setting: [["singleton"]],
   authorizedDevice: [["tokenHash"], ["enrollmentCodeHash"]],
+  voterImportBatch: [["jobId", "batchIndex"]],
 };
 
 const MEMORY_DEFAULT_FIELDS = {
@@ -1729,6 +2098,43 @@ const MEMORY_DEFAULT_FIELDS = {
   reconciliationReport: () => ({}),
   submissionEvent: () => ({
     electionIds: [],
+  }),
+  voterImportJob: () => ({
+    status: "uploading",
+    fileName: "voters.csv",
+    defaultStatus: "Verified",
+    totalExpected: 0,
+    totalBatches: 0,
+    receivedBatches: 0,
+    processedBatches: 0,
+    processedCount: 0,
+    insertedCount: 0,
+    updatedCount: 0,
+    skippedCount: 0,
+    duplicateCount: 0,
+    errorCount: 0,
+    errorsPreview: [],
+    lastError: null,
+    createdBy: "",
+    startedAt: null,
+    completedAt: null,
+  }),
+  voterImportBatch: () => ({
+    status: "pending",
+    rows: [],
+    attempts: 0,
+    maxAttempts: 4,
+    nextAttemptAt: new Date(),
+    lockedAt: null,
+    lockedBy: null,
+    insertedCount: 0,
+    updatedCount: 0,
+    skippedCount: 0,
+    duplicateCount: 0,
+    errorCount: 0,
+    errors: [],
+    lastError: null,
+    completedAt: null,
   }),
 };
 
@@ -1823,6 +2229,10 @@ const matchesWhere = (doc, where) => {
   if (!where || typeof where !== "object") return true;
   for (const [field, condition] of Object.entries(where)) {
     if (condition === undefined) continue;
+    if (field === "OR" && Array.isArray(condition)) {
+      if (!condition.some((sub) => matchesWhere(doc, sub))) return false;
+      continue;
+    }
     if (!matchesCondition(doc[field], condition)) return false;
   }
   return true;
@@ -2090,6 +2500,43 @@ const makeMemoryCrud = (store, name) => {
         return out;
       });
     },
+    ...(name === "vote"
+      ? {
+          countDistinctVoters: async ({ where } = {}) => {
+            const set = new Set();
+            for (const row of store.vote || []) {
+              if (row.voterId && matchesWhere(row, where)) set.add(row.voterId);
+            }
+            return set.size;
+          },
+          countDistinctVotersByElection: async ({ where } = {}) => {
+            const map = new Map();
+            for (const row of store.vote || []) {
+              if (!row.electionId || !row.voterId || !matchesWhere(row, where)) continue;
+              if (!map.has(row.electionId)) map.set(row.electionId, new Set());
+              map.get(row.electionId).add(row.voterId);
+            }
+            return Array.from(map.entries(), ([electionId, set]) => ({
+              electionId,
+              count: set.size,
+            }));
+          },
+          countDistinctVotersByPosition: async ({ where } = {}) => {
+            const map = new Map();
+            for (const row of store.vote || []) {
+              if (!row.electionId || !row.position || !row.voterId || !matchesWhere(row, where)) continue;
+              const key = `${row.electionId}\0${row.position}`;
+              if (!map.has(key)) map.set(key, { electionId: row.electionId, position: row.position, set: new Set() });
+              map.get(key).set.add(row.voterId);
+            }
+            return Array.from(map.values()).map((entry) => ({
+              electionId: entry.electionId,
+              position: entry.position,
+              count: entry.set.size,
+            }));
+          },
+        }
+      : {}),
   };
 };
 
@@ -2127,6 +2574,95 @@ const makeMemoryClient = () => {
     picked.status = "processing";
     picked.lockedAt = new Date(nowMs);
     picked.lockedBy = workerId || "worker";
+    picked.attempts = (picked.attempts || 0) + 1;
+    picked.updatedAt = new Date(nowMs);
+    return cloneValue(picked);
+  };
+  client.voter.bulkUpsert = async (rows = []) => {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { insertedCount: 0, updatedCount: 0, errorCount: 0, errors: [] };
+    }
+    const list = store.voter || (store.voter = []);
+    const byPhone = new Map();
+    const usedCodes = new Set();
+    for (let i = 0; i < list.length; i += 1) {
+      byPhone.set(list[i].phone, i);
+      if (list[i].secretCode) usedCodes.add(list[i].secretCode);
+    }
+    const now = new Date();
+    let insertedCount = 0;
+    let updatedCount = 0;
+    const errors = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      const phone = String(row.phone);
+      const name = String(row.name);
+      const status = row.status === "Verified" ? "Verified" : "Pending";
+      const existingIdx = byPhone.get(phone);
+      if (existingIdx !== undefined) {
+        list[existingIdx] = {
+          ...list[existingIdx],
+          name,
+          status,
+          updatedAt: now,
+        };
+        updatedCount += 1;
+      } else {
+        const secretCode = String(row.secretCode);
+        if (usedCodes.has(secretCode)) {
+          errors.push({
+            index: i,
+            phone,
+            code: 11000,
+            message: "Duplicate access code conflict.",
+          });
+          continue;
+        }
+        const doc = {
+          id: newHexId(),
+          ...MEMORY_DEFAULT_FIELDS.voter(),
+          name,
+          phone,
+          status,
+          secretCode,
+          createdAt: now,
+          updatedAt: now,
+        };
+        byPhone.set(phone, list.length);
+        usedCodes.add(secretCode);
+        list.push(doc);
+        insertedCount += 1;
+      }
+    }
+    return { insertedCount, updatedCount, errorCount: errors.length, errors };
+  };
+  client.voterImportBatch.claimNextBatch = async ({ workerId, now = new Date(), staleBefore, jobId } = {}) => {
+    const nowMs = now instanceof Date ? now.getTime() : Number(now);
+    const staleMs = staleBefore ? (staleBefore instanceof Date ? staleBefore.getTime() : Number(staleBefore)) : null;
+    const candidates = (store.voterImportBatch || [])
+      .filter((batch) => {
+        if (jobId && batch.jobId !== String(jobId)) return false;
+        if (batch.status === "pending") {
+          const nextMs = batch.nextAttemptAt instanceof Date ? batch.nextAttemptAt.getTime() : 0;
+          return nextMs <= nowMs;
+        }
+        if (staleMs !== null && batch.status === "processing") {
+          const lockedMs = batch.lockedAt instanceof Date ? batch.lockedAt.getTime() : 0;
+          return lockedMs <= staleMs;
+        }
+        return false;
+      })
+      .sort((a, b) => {
+        const na = a.nextAttemptAt instanceof Date ? a.nextAttemptAt.getTime() : 0;
+        const nb = b.nextAttemptAt instanceof Date ? b.nextAttemptAt.getTime() : 0;
+        if (na !== nb) return na - nb;
+        return (a.batchIndex || 0) - (b.batchIndex || 0);
+      });
+    const picked = candidates[0];
+    if (!picked) return null;
+    picked.status = "processing";
+    picked.lockedAt = new Date(nowMs);
+    picked.lockedBy = workerId || "import-worker";
     picked.attempts = (picked.attempts || 0) + 1;
     picked.updatedAt = new Date(nowMs);
     return cloneValue(picked);

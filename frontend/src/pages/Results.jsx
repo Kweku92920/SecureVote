@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Download,
@@ -143,6 +143,13 @@ export default function Results({ user }) {
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [verifyReceipt, setVerifyReceipt] = useState(null);
   const [copiedHash, setCopiedHash] = useState(false);
+  const [participationQuery, setParticipationQuery] = useState({
+    page: 1,
+    pageSize: 50,
+    filter: "all",
+    search: "",
+  });
+  const participationQueryRef = useRef(participationQuery);
 
   const openVerificationReceipt = async () => {
     setVerifyOpen(true);
@@ -171,20 +178,31 @@ export default function Results({ user }) {
     }
   };
 
+  const buildParticipationUrl = useCallback((q = participationQueryRef.current) => {
+    const params = new URLSearchParams();
+    params.set("page", String(q?.page || 1));
+    params.set("pageSize", String(q?.pageSize || 50));
+    params.set("filter", q?.filter || "all");
+    if (q?.search && q.search.trim()) {
+      params.set("search", q.search.trim());
+    }
+    return `/broadcast/participation?${params.toString()}`;
+  }, []);
+
   const fetchResultsBundle = useCallback(async () => {
     const modeInfo = await api.get("/broadcast/mode");
     const mode = modeInfo?.broadcastVisibilityMode === "confidential" ? "confidential" : "live_results";
     if (mode === "confidential") {
-      const participation = await api.get("/broadcast/participation");
+      const participation = await api.get(buildParticipationUrl());
       return { mode: "confidential", podium: [], participation };
     }
     const podium = await api.get("/results/podium");
     if (Array.isArray(podium) && podium.some((r) => r.broadcastVisibilityMode === "confidential")) {
-      const participation = await api.get("/broadcast/participation");
+      const participation = await api.get(buildParticipationUrl());
       return { mode: "confidential", podium: [], participation };
     }
     return { mode: "live_results", podium: Array.isArray(podium) ? podium : [], participation: null };
-  }, []);
+  }, [buildParticipationUrl]);
 
   const {
     data: resultsBundle,
@@ -196,6 +214,17 @@ export default function Results({ user }) {
     lastUpdated,
     refresh,
   } = useLivePolling(fetchResultsBundle, { intervalMs: pollIntervalMs, enabled: true });
+
+  const handleParticipationQueryChange = useCallback(
+    (next) => {
+      const prev = participationQueryRef.current;
+      const merged = typeof next === "function" ? next(prev) : { ...prev, ...next };
+      participationQueryRef.current = merged;
+      setParticipationQuery(merged);
+      refresh();
+    },
+    [refresh]
+  );
 
   const isConfidential = resultsBundle?.mode === "confidential";
   const participation = resultsBundle?.participation || null;
@@ -481,6 +510,8 @@ export default function Results({ user }) {
           <ConfidentialBroadcastView
             participation={participation}
             variant="console"
+            query={participationQuery}
+            onQueryChange={handleParticipationQueryChange}
           />
         </div>
       ) : filteredResults.length === 0 ? (

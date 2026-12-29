@@ -18,6 +18,8 @@ import {
   CloudUpload,
   Pencil,
   Trash2,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import StatCard from "../components/StatCard";
 import { api } from "../lib/api";
@@ -169,7 +171,17 @@ const SmsManagement = ({ user }) => {
   const [scheduleAt, setScheduleAt] = useState(getMinScheduleInput);
   const [audience, setAudience] = useState("verified");
   const [selectedVoterIds, setSelectedVoterIds] = useState([]);
+  const [selectedHasCodeMap, setSelectedHasCodeMap] = useState({});
   const [voterSearch, setVoterSearch] = useState("");
+  const [debouncedVoterSearch, setDebouncedVoterSearch] = useState("");
+  const [voterPage, setVoterPage] = useState(1);
+  const [voterPageSize] = useState(25);
+  const [votersPagination, setVotersPagination] = useState({
+    total: 0,
+    page: 1,
+    pageSize: 25,
+    totalPages: 1,
+  });
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [includeAccessCode, setIncludeAccessCode] = useState(false);
@@ -346,12 +358,29 @@ const SmsManagement = ({ user }) => {
     }
   }, []);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const trimmed = voterSearch.trim();
+      setDebouncedVoterSearch((prev) => {
+        if (prev !== trimmed) setVoterPage(1);
+        return trimmed;
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [voterSearch]);
+
   const loadOverview = useCallback(
     async ({ silent = false } = {}) => {
       try {
         if (silent) setRefreshing(true);
         else setLoading(true);
-        const data = await api.get("/sms/overview");
+        const params = new URLSearchParams();
+        params.set("page", String(voterPage));
+        params.set("pageSize", String(voterPageSize));
+        if (debouncedVoterSearch) {
+          params.set("search", debouncedVoterSearch);
+        }
+        const data = await api.get(`/sms/overview?${params.toString()}`);
         setSmsConfigured(Boolean(data.smsConfigured));
         setSmsProvider(data.smsProvider || null);
         setWebhookSecretConfigured(Boolean(data.webhookSecretConfigured));
@@ -367,7 +396,18 @@ const SmsManagement = ({ user }) => {
             verifiedNotVotedWithActiveCode: 0,
           }
         );
-        setVoters(Array.isArray(data.voters) ? data.voters : []);
+        const nextVoters = Array.isArray(data.voters) ? data.voters : [];
+        setVoters(nextVoters);
+        if (data.votersPagination && typeof data.votersPagination.total === "number") {
+          setVotersPagination(data.votersPagination);
+        } else {
+          setVotersPagination({
+            total: nextVoters.length,
+            page: 1,
+            pageSize: voterPageSize,
+            totalPages: 1,
+          });
+        }
         setBroadcasts(Array.isArray(data.broadcasts) ? data.broadcasts : []);
         setDeliveryLogs(Array.isArray(data.deliveryLogs) ? data.deliveryLogs : []);
       } catch (error) {
@@ -377,7 +417,7 @@ const SmsManagement = ({ user }) => {
         setRefreshing(false);
       }
     },
-    []
+    [voterPage, voterPageSize, debouncedVoterSearch]
   );
 
   useEffect(() => {
@@ -390,16 +430,6 @@ const SmsManagement = ({ user }) => {
     }
   }, [smsConfigured, smsProvider, loadBalance]);
 
-  const filteredVoters = useMemo(() => {
-    const q = voterSearch.trim().toLowerCase();
-    if (!q) return voters;
-    return voters.filter(
-      (v) =>
-        String(v.name || "").toLowerCase().includes(q) ||
-        String(v.phone || "").toLowerCase().includes(q)
-    );
-  }, [voters, voterSearch]);
-
   const selectedCount = selectedVoterIds.length;
   const targetCount =
     audience === "selected"
@@ -410,14 +440,16 @@ const SmsManagement = ({ user }) => {
 
   const eligibleCodeCount = useMemo(() => {
     if (audience === "selected") {
-      const selectedSet = new Set(selectedVoterIds);
-      return voters.filter((v) => selectedSet.has(v.id) && Boolean(v.hasActiveCode)).length;
+      return selectedVoterIds.reduce(
+        (count, id) => count + (selectedHasCodeMap[id] ? 1 : 0),
+        0
+      );
     }
     if (audience === "verified_not_voted") {
       return Number(audienceCounts.verifiedNotVotedWithActiveCode || 0);
     }
     return Number(audienceCounts.verifiedWithActiveCode || 0);
-  }, [audience, audienceCounts, selectedVoterIds, voters]);
+  }, [audience, audienceCounts, selectedVoterIds, selectedHasCodeMap]);
 
   const previewText = useMemo(() => {
     const base = (message.trim() || "Your message to voters will appear here.")
@@ -441,18 +473,32 @@ const SmsManagement = ({ user }) => {
     );
   }, [broadcasts]);
 
-  const toggleVoterSelection = (id) => {
+  const toggleVoterSelection = (voter) => {
     setSelectedVoterIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(voter.id) ? prev.filter((item) => item !== voter.id) : [...prev, voter.id]
     );
+    setSelectedHasCodeMap((prev) => ({
+      ...prev,
+      [voter.id]: Boolean(voter.hasActiveCode),
+    }));
   };
 
-  const selectAllFiltered = () => {
-    const filteredIds = filteredVoters.map((v) => v.id);
-    setSelectedVoterIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+  const selectAllOnPage = () => {
+    const pageIds = voters.map((v) => v.id);
+    setSelectedVoterIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+    setSelectedHasCodeMap((prev) => {
+      const next = { ...prev };
+      for (const v of voters) {
+        next[v.id] = Boolean(v.hasActiveCode);
+      }
+      return next;
+    });
   };
 
-  const clearSelection = () => setSelectedVoterIds([]);
+  const clearSelection = () => {
+    setSelectedVoterIds([]);
+    setSelectedHasCodeMap({});
+  };
 
   const handleCopyWebhook = async () => {
     try {
@@ -812,10 +858,10 @@ const SmsManagement = ({ user }) => {
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={selectAllFiltered}
+                        onClick={selectAllOnPage}
                         className="text-[12px] font-bold text-[var(--sv-accent)] hover:underline"
                       >
-                        Select shown
+                        Select page
                       </button>
                       {selectedCount > 0 && (
                         <button
@@ -829,13 +875,13 @@ const SmsManagement = ({ user }) => {
                     </div>
                   </div>
 
-                  <div className="max-h-44 overflow-y-auto divide-y divide-[var(--sv-border)] rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface)]">
-                    {filteredVoters.length === 0 ? (
+                  <div className="max-h-56 overflow-y-auto divide-y divide-[var(--sv-border)] rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface)]">
+                    {voters.length === 0 ? (
                       <p className="p-3 text-[12.5px] text-[var(--sv-text-muted)] text-center">
                         No voters match your search.
                       </p>
                     ) : (
-                      filteredVoters.map((voter) => {
+                      voters.map((voter) => {
                         const checked = selectedVoterIds.includes(voter.id);
                         return (
                           <label
@@ -846,7 +892,7 @@ const SmsManagement = ({ user }) => {
                               <input
                                 type="checkbox"
                                 checked={checked}
-                                onChange={() => toggleVoterSelection(voter.id)}
+                                onChange={() => toggleVoterSelection(voter)}
                                 className="w-4 h-4 rounded border-[var(--sv-border)] accent-indigo-600 shrink-0"
                               />
                               <div className="min-w-0">
@@ -873,6 +919,55 @@ const SmsManagement = ({ user }) => {
                       })
                     )}
                   </div>
+
+                  {votersPagination.total > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--sv-text-muted)] pt-1">
+                      <span className="tabular-nums">
+                        Showing{" "}
+                        <strong className="text-[var(--sv-text)] font-semibold">
+                          {votersPagination.total === 0
+                            ? 0
+                            : (votersPagination.page - 1) * votersPagination.pageSize + 1}
+                          –
+                          {Math.min(
+                            votersPagination.page * votersPagination.pageSize,
+                            votersPagination.total
+                          )}
+                        </strong>{" "}
+                        of{" "}
+                        <strong className="text-[var(--sv-text)] font-semibold">
+                          {votersPagination.total.toLocaleString()}
+                        </strong>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="tabular-nums mr-1">
+                          Page {votersPagination.page} / {Math.max(votersPagination.totalPages, 1)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={votersPagination.page <= 1}
+                          onClick={() => setVoterPage((p) => Math.max(p - 1, 1))}
+                          aria-label="Previous voters page"
+                          className="inline-flex items-center gap-0.5 h-7 px-2 rounded-lg border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] font-semibold hover:bg-[var(--sv-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                          Prev
+                        </button>
+                        <button
+                          type="button"
+                          disabled={votersPagination.page >= Math.max(votersPagination.totalPages, 1)}
+                          onClick={() =>
+                            setVoterPage((p) => Math.min(p + 1, Math.max(votersPagination.totalPages, 1)))
+                          }
+                          aria-label="Next voters page"
+                          className="inline-flex items-center gap-0.5 h-7 px-2 rounded-lg border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] font-semibold hover:bg-[var(--sv-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                        >
+                          Next
+                          <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

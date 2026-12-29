@@ -1,6 +1,7 @@
 import React from "react";
 import {
   AlertCircle,
+  Check,
   Loader2,
   Lock,
   RefreshCw,
@@ -10,11 +11,12 @@ import {
 import Modal from "../ui/Modal";
 import Button from "../ui/Button";
 import CandidateAvatar from "../ui/CandidateAvatar";
+import { getAccentPalette } from "../ui/status";
 import { useLanguage } from "../../context/LanguageContext";
 
 /**
- * Professional final confirmation dialog before casting a ballot.
- * Handles confirmation review, live processing verification, and retryable errors cleanly.
+ * Colour-coordinated final confirmation dialog before casting a ballot.
+ * Matches the voting booth & ballot review palette seamlessly across states.
  */
 const VoterConfirmationModal = ({
   open,
@@ -145,46 +147,56 @@ const VoterConfirmationModal = ({
           </div>
         )}
 
-        {/* Compact Hairline Summary */}
-        <ul className="rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)] divide-y divide-[var(--sv-border)] overflow-hidden">
-          {selectedSummary.map(({ position, candidate, colorIndex }, idx) => (
-            <li
-              key={position.positionId}
-              className="px-3.5 py-3 flex items-center justify-between gap-3 text-start"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <CandidateAvatar
-                  src={candidate?.photoUrl}
-                  name={candidate?.name}
-                  size="sm"
-                  variant="neutral"
-                  colorIndex={colorIndex}
-                />
-                <div className="min-w-0">
-                  <p className="text-[11.5px] font-medium text-[var(--sv-text-muted)] truncate">
-                    {position.title}
-                  </p>
-                  <p className="text-[14px] font-bold text-[var(--sv-text)] truncate">
-                    {candidate?.name || "—"}
-                  </p>
+        {/* Coloured Summary Cards */}
+        <ul className="space-y-2.5">
+          {selectedSummary.map(({ position, candidate, colorIndex }, idx) => {
+            const palette = getAccentPalette(colorIndex ?? idx);
+            return (
+              <li
+                key={position.positionId}
+                className={`p-3 rounded-[14px] border flex items-center justify-between gap-3 text-start ${palette.softBg} ${palette.border}`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    className={`w-6 h-6 rounded-[7px] bg-gradient-to-br ${palette.bar} text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums`}
+                  >
+                    {idx + 1}
+                  </span>
+                  <CandidateAvatar
+                    src={candidate?.photoUrl}
+                    name={candidate?.name}
+                    size="sm"
+                    variant="accent"
+                    colorIndex={colorIndex ?? idx}
+                  />
+                  <div className="min-w-0">
+                    <p className={`text-[11.5px] font-semibold truncate ${palette.softText}`}>
+                      {position.title}
+                    </p>
+                    <p className="text-[14px] font-bold text-[var(--sv-text)] truncate">
+                      {candidate?.name || "—"}
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              {submissionState !== "processing" && (
-                <button
-                  type="button"
-                  onClick={() => onEditPosition(idx)}
-                  className="text-[12px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline shrink-0 cursor-pointer"
-                >
-                  {t("change")}
-                </button>
-              )}
-            </li>
-          ))}
+                {submissionState !== "processing" ? (
+                  <button
+                    type="button"
+                    onClick={() => onEditPosition(idx)}
+                    className={`text-[12px] font-semibold px-2.5 py-1 rounded-[7px] bg-white/80 dark:bg-slate-900/60 border ${palette.border} ${palette.softText} hover:brightness-95 transition-all shrink-0 cursor-pointer`}
+                  >
+                    {t("change")}
+                  </button>
+                ) : (
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                )}
+              </li>
+            );
+          })}
         </ul>
 
         {submissionState === "idle" && (
-          <div className="flex items-center gap-2 text-[12.5px] text-[var(--sv-text-muted)]">
+          <div className="p-3 rounded-[10px] border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 flex items-center gap-2 text-[12.5px] font-medium text-emerald-800 dark:text-emerald-200">
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
             <span>Ballot secrecy is strictly enforced upon submission.</span>
           </div>

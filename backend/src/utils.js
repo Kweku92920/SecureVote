@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+
 export const normalizeStatus = (value) => {
   if (!value) return "draft";
   return String(value).trim().toLowerCase();
@@ -6,7 +8,7 @@ export const normalizeStatus = (value) => {
 export const generateVoterCode = () => {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const segment = (length) =>
-    Array.from({ length }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+    Array.from({ length }, () => chars[randomInt(0, chars.length)]).join("");
   return `VOT-${segment(4)}-${segment(4)}`;
 };
 

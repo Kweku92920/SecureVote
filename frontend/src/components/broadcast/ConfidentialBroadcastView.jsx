@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Search,
   UserCheck,
@@ -35,17 +37,56 @@ const FILTER_OPTIONS = [
   { key: "not_voted", label: "Not Yet Voted" },
 ];
 
+const PAGE_SIZE_OPTIONS = [25, 50, 100];
+
 const ConfidentialBroadcastView = ({
   participation,
   variant = "broadcast",
+  query,
+  onQueryChange,
 }) => {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const isControlled = Boolean(query && typeof onQueryChange === "function");
+  const [localQuery, setLocalQuery] = useState({
+    page: 1,
+    pageSize: 50,
+    filter: "all",
+    search: "",
+  });
+
+  const activeQuery = isControlled ? query : localQuery;
+  const updateQuery = (patch) => {
+    const next = { ...activeQuery, ...patch };
+    if (isControlled) {
+      onQueryChange(next);
+    } else {
+      setLocalQuery(next);
+    }
+  };
+
+  const [searchDraft, setSearchDraft] = useState(activeQuery.search || "");
+
+  useEffect(() => {
+    setSearchDraft(activeQuery.search || "");
+  }, [activeQuery.search]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const trimmed = searchDraft.trim();
+      if (trimmed !== (activeQuery.search || "")) {
+        updateQuery({ search: trimmed, page: 1 });
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchDraft]);
 
   const voters = useMemo(
     () => (Array.isArray(participation?.voters) ? participation.voters : []),
     [participation]
   );
+
+  const serverPagination = participation?.pagination || null;
+  const hasServerPagination = Boolean(serverPagination && typeof serverPagination.total === "number");
 
   const eligibleVoters =
     typeof participation?.eligibleVoters === "number"
@@ -64,15 +105,37 @@ const ConfidentialBroadcastView = ({
       ? Number(((ballotsCast / eligibleVoters) * 100).toFixed(1))
       : 0;
 
-  const filteredVoters = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+  const statusFilter = activeQuery.filter || "all";
+  const pageSize = activeQuery.pageSize || 50;
+
+  // When server pagination is present, rows are already filtered/sorted/paginated on the server.
+  const localFiltered = useMemo(() => {
+    if (hasServerPagination) return voters;
+    const q = (activeQuery.search || "").trim().toLowerCase();
     return voters.filter((voter) => {
       if (statusFilter === "voted" && !voter.hasVoted) return false;
       if (statusFilter === "not_voted" && voter.hasVoted) return false;
-      if (!query) return true;
-      return String(voter.name || "").toLowerCase().includes(query);
+      if (!q) return true;
+      return String(voter.name || "").toLowerCase().includes(q);
     });
-  }, [voters, searchQuery, statusFilter]);
+  }, [hasServerPagination, voters, activeQuery.search, statusFilter]);
+
+  const totalMatching = hasServerPagination ? serverPagination.total : localFiltered.length;
+  const totalPages = hasServerPagination
+    ? Math.max(serverPagination.totalPages || 1, 1)
+    : Math.max(Math.ceil(localFiltered.length / pageSize), 1);
+  const currentPage = hasServerPagination
+    ? Math.min(Math.max(serverPagination.page || activeQuery.page || 1, 1), totalPages)
+    : Math.min(Math.max(activeQuery.page || 1, 1), totalPages);
+
+  const displayedVoters = useMemo(() => {
+    if (hasServerPagination) return voters;
+    const start = (currentPage - 1) * pageSize;
+    return localFiltered.slice(start, start + pageSize);
+  }, [hasServerPagination, voters, localFiltered, currentPage, pageSize]);
+
+  const rangeStart = totalMatching === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const rangeEnd = totalMatching === 0 ? 0 : Math.min(rangeStart + displayedVoters.length - 1, totalMatching);
 
   const filterCounts = useMemo(
     () => ({
@@ -234,7 +297,7 @@ const ConfidentialBroadcastView = ({
         </div>
       </div>
 
-      {/* Live Verified Voters Participation Table */}
+      {/* Live Verified Voters Participation Table (Server-Side Paginated) */}
       <section className={`rounded-[22px] overflow-hidden ${surfaceClass}`}>
         <div className="px-4 sm:px-6 py-4 border-b border-slate-200/80 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="min-w-0">
@@ -245,7 +308,7 @@ const ConfidentialBroadcastView = ({
               </h2>
             </div>
             <p className="text-[12px] sm:text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {eligibleVoters} verified · {ballotsCast} voted · {remainingBallots} not yet voted
+              {eligibleVoters.toLocaleString()} verified · {ballotsCast.toLocaleString()} voted · {remainingBallots.toLocaleString()} not yet voted
             </p>
           </div>
 
@@ -258,16 +321,19 @@ const ConfidentialBroadcastView = ({
               />
               <input
                 type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                value={searchDraft}
+                onChange={(e) => setSearchDraft(e.target.value)}
                 placeholder="Search verified voter..."
                 aria-label="Search verified voters"
                 className="w-full h-9 pl-8 pr-8 rounded-xl text-[13px] font-medium bg-slate-100/85 dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/12 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/35"
               />
-              {searchQuery && (
+              {searchDraft && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
+                  onClick={() => {
+                    setSearchDraft("");
+                    updateQuery({ search: "", page: 1 });
+                  }}
                   aria-label="Clear search"
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white"
                 >
@@ -290,7 +356,7 @@ const ConfidentialBroadcastView = ({
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setStatusFilter(opt.key)}
+                    onClick={() => updateQuery({ filter: opt.key, page: 1 })}
                     className={`flex-1 sm:flex-initial px-2.5 sm:px-3 py-1 rounded-lg text-[12px] font-semibold transition-all duration-150 whitespace-nowrap tabular-nums ${
                       active
                         ? "bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-sm"
@@ -298,7 +364,7 @@ const ConfidentialBroadcastView = ({
                     }`}
                   >
                     {opt.label}{" "}
-                    <span className="opacity-70">{filterCounts[opt.key]}</span>
+                    <span className="opacity-70">{filterCounts[opt.key].toLocaleString()}</span>
                   </button>
                 );
               })}
@@ -306,16 +372,16 @@ const ConfidentialBroadcastView = ({
           </div>
         </div>
 
-        {filteredVoters.length === 0 ? (
+        {displayedVoters.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <Users className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-600 mb-2.5" aria-hidden="true" />
             <p className="text-[14px] font-semibold text-slate-700 dark:text-slate-200">
-              {voters.length === 0
+              {eligibleVoters === 0
                 ? "No verified voters registered yet"
                 : "No voters match your current filter"}
             </p>
             <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-1">
-              {voters.length === 0
+              {eligibleVoters === 0
                 ? "Verified voters will appear here automatically as soon as they are added and approved."
                 : "Try clearing the search box or switching to All voters."}
             </p>
@@ -333,17 +399,12 @@ const ConfidentialBroadcastView = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                  {filteredVoters.map((voter) => {
+                  {displayedVoters.map((voter) => {
                     const initial = String(voter.name || "?").trim().charAt(0).toUpperCase();
                     return (
-                      <motion.tr
+                      <tr
                         key={voter.id}
-                        layout="position"
-                        initial={false}
-                        animate={{
-                          backgroundColor: "transparent",
-                        }}
-                        className={`transition-colors duration-200 ${
+                        className={`transition-colors duration-150 ${
                           voter.hasVoted
                             ? "hover:bg-emerald-50/50 dark:hover:bg-emerald-500/[0.06]"
                             : "hover:bg-slate-50/70 dark:hover:bg-white/[0.03]"
@@ -382,7 +443,7 @@ const ConfidentialBroadcastView = ({
                         <td className="py-3 pl-4 pr-6 text-right text-[13px] font-medium text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
                           {voter.hasVoted ? formatSubmittedAt(voter.votedAt) : "—"}
                         </td>
-                      </motion.tr>
+                      </tr>
                     );
                   })}
                 </tbody>
@@ -391,7 +452,7 @@ const ConfidentialBroadcastView = ({
 
             {/* Mobile Card List (< 640px) — zero horizontal scrolling */}
             <ul className="sm:hidden divide-y divide-slate-100 dark:divide-white/[0.07]">
-              {filteredVoters.map((voter) => {
+              {displayedVoters.map((voter) => {
                 const initial = String(voter.name || "?").trim().charAt(0).toUpperCase();
                 return (
                   <li
@@ -435,6 +496,57 @@ const ConfidentialBroadcastView = ({
             </ul>
           </div>
         )}
+
+        {/* Pagination Footer */}
+        <div className="px-4 sm:px-6 py-3 border-t border-slate-200/80 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[12.5px] text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-3 tabular-nums">
+            <span>
+              Showing <strong className="text-slate-900 dark:text-white font-semibold">{rangeStart.toLocaleString()}–{rangeEnd.toLocaleString()}</strong> of{" "}
+              <strong className="text-slate-900 dark:text-white font-semibold">{totalMatching.toLocaleString()}</strong>
+            </span>
+            <label className="inline-flex items-center gap-1.5">
+              <span className="text-[12px]">Rows:</span>
+              <select
+                aria-label="Rows per page"
+                value={pageSize}
+                onChange={(e) => updateQuery({ pageSize: Number(e.target.value), page: 1 })}
+                className="h-7 px-2 rounded-lg bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/12 text-slate-800 dark:text-slate-200 text-[12px] font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/35"
+              >
+                {PAGE_SIZE_OPTIONS.map((size) => (
+                  <option key={size} value={size} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-2 self-end sm:self-auto">
+            <span className="tabular-nums text-[12px] mr-1">
+              Page <strong className="text-slate-900 dark:text-white">{currentPage}</strong> of {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={currentPage <= 1}
+              onClick={() => updateQuery({ page: Math.max(currentPage - 1, 1) })}
+              aria-label="Previous page"
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 font-semibold text-[12px] hover:bg-slate-50 dark:hover:bg-white/12 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              Prev
+            </button>
+            <button
+              type="button"
+              disabled={currentPage >= totalPages}
+              onClick={() => updateQuery({ page: Math.min(currentPage + 1, totalPages) })}
+              aria-label="Next page"
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 font-semibold text-[12px] hover:bg-slate-50 dark:hover:bg-white/12 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              Next
+              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
       </section>
     </div>
   );

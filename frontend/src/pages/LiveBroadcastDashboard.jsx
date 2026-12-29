@@ -44,6 +44,8 @@ const LiveBroadcastDashboard = ({ user }) => {
     broadcastVisibilityMode,
     isConfidential,
     participation,
+    participationQuery,
+    setParticipationQuery,
     switchingMode,
     switchBroadcastMode,
     loading,
@@ -354,7 +356,12 @@ const LiveBroadcastDashboard = ({ user }) => {
 
             <main className="relative z-10 flex-1 px-3 sm:px-6 lg:px-10 py-3 sm:py-4">
               <div className="max-w-[1440px] mx-auto w-full">
-                <ConfidentialBroadcastView participation={participation} variant="broadcast" />
+                <ConfidentialBroadcastView
+                  participation={participation}
+                  variant="broadcast"
+                  query={participationQuery}
+                  onQueryChange={setParticipationQuery}
+                />
               </div>
             </main>
           </>

@@ -52,7 +52,7 @@ import {
   invalidateRolesCache,
   listRoles,
 } from "./roleService.js";
-import { cached, cacheDelByPrefix } from "./cacheService.js";
+import { cached, cacheDelByPrefix, closeCache } from "./cacheService.js";
 import {
   createCandidate,
   importCandidates,
@@ -70,6 +70,21 @@ import {
   drainSmsQueue,
   getSmsQueueStats,
 } from "./smsQueueService.js";
+import {
+  IMPORT_BATCH_SIZE_MAX,
+  createImportJob,
+  drainVoterImportWorker,
+  enqueueImportBatch,
+  finalizeImportJob,
+  processPendingImportBatches,
+  retryFailedImportJob,
+  runFastDirectVoterImport,
+  serializeImportJob,
+  startVoterImportWorker,
+  stopVoterImportWorker,
+  syncImportJobStats,
+  triggerVoterImportTick,
+} from "./voterImportService.js";
 import {
   GENESIS_HASH,
   chainAuditBatch,
@@ -528,31 +543,19 @@ const requireAuthorizedDevice = asyncHandler(async (req, res, next) => {
 });
 
 const getElectionVoteCounts = async () => {
-  const entries = await cached("elections:vote-counts", async () => {
-    const rows = await prisma.vote.findMany({
-      select: { electionId: true, voterId: true },
-    });
-    const byElection = new Map();
-    for (const row of rows) {
-      if (!row.electionId || !row.voterId) continue;
-      if (!byElection.has(row.electionId)) byElection.set(row.electionId, new Set());
-      byElection.get(row.electionId).add(row.voterId);
-    }
-    return Array.from(byElection.entries(), ([electionId, voterSet]) => [
-      electionId,
-      voterSet.size,
-    ]);
-  });
+  const entries = await cached(
+    "elections:vote-counts",
+    async () => {
+      const grouped = await prisma.vote.countDistinctVotersByElection();
+      return (grouped || []).map((row) => [row.electionId, Number(row.count || 0)]);
+    },
+    5
+  );
   return new Map(entries);
 };
 
-const countDistinctElectionVoters = async (electionId) => {
-  const rows = await prisma.vote.findMany({
-    where: { electionId },
-    select: { voterId: true },
-  });
-  return new Set(rows.map((row) => row.voterId).filter(Boolean)).size;
-};
+const countDistinctElectionVoters = async (electionId) =>
+  prisma.vote.countDistinctVoters({ where: { electionId } });
 
 const getPagination = (req, { defaultLimit = 25, maxLimit = 100 } = {}) => {
   const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
@@ -1325,42 +1328,50 @@ const enforceElectionClosures = async (now = new Date()) =>
 
 app.get("/api/dashboard", requirePermission("dashboard:view"), asyncHandler(async (_req, res) => {
   await enforceElectionClosures();
-  const [rawElections, allVoters, voteVoterRows, alerts, positionsCount] = await Promise.all([
-    prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
-    prisma.vote.findMany({ select: { voterId: true } }),
-    prisma.auditLog.count({ where: { event: { contains: "Duplicate" } } }),
-    prisma.position.count(),
-  ]);
-  const elections = await hydrateElectionsWithCandidates(prisma, rawElections);
-  const counts = await getElectionVoteCounts();
+  const payload = await cached(
+    "dashboard:summary",
+    async () => {
+      const [
+        rawElections,
+        registeredVoters,
+        verifiedVoters,
+        votersWhoVoted,
+        alerts,
+        positionsCount,
+        counts,
+      ] = await Promise.all([
+        prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
+        prisma.voter.count(),
+        prisma.voter.count({ where: { status: "Verified" } }),
+        prisma.voter.count({ where: { hasVoted: true } }),
+        prisma.auditLog.count({ where: { event: { contains: "Duplicate" } } }),
+        prisma.position.count(),
+        getElectionVoteCounts(),
+      ]);
+      const elections = await hydrateElectionsWithCandidates(prisma, rawElections);
+      const votersNotVoted = Math.max(registeredVoters - votersWhoVoted, 0);
+      const turnoutPct = registeredVoters
+        ? Number(((votersWhoVoted / registeredVoters) * 100).toFixed(1))
+        : 0;
 
-  const registeredVoters = allVoters.length;
-  const verifiedVoters = allVoters.filter((v) => v.status === "Verified").length;
-  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
-  for (const v of allVoters) {
-    if (v.hasVoted) votedIds.add(v.id);
-  }
-  const votersWhoVoted = votedIds.size;
-  const votersNotVoted = Math.max(registeredVoters - votersWhoVoted, 0);
-  const turnoutPct = registeredVoters
-    ? Number(((votersWhoVoted / registeredVoters) * 100).toFixed(1))
-    : 0;
-
-  res.json({
-    stats: {
-      activeElections: elections.filter((election) => election.status === "active").length,
-      totalVotes: votersWhoVoted,
-      registeredVoters,
-      verifiedVoters,
-      votersWhoVoted,
-      votersNotVoted,
-      turnoutPct,
-      positionsCount,
-      fraudAlerts: alerts,
+      return {
+        stats: {
+          activeElections: elections.filter((election) => election.status === "active").length,
+          totalVotes: votersWhoVoted,
+          registeredVoters,
+          verifiedVoters,
+          votersWhoVoted,
+          votersNotVoted,
+          turnoutPct,
+          positionsCount,
+          fraudAlerts: alerts,
+        },
+        elections: elections.map((election) => toElectionSummary(election, counts.get(election.id) || 0)),
+      };
     },
-    elections: elections.map((election) => toElectionSummary(election, counts.get(election.id) || 0)),
-  });
+    5
+  );
+  res.json(payload);
 }));
 
 // ─── Roles & Permissions API ────────────────────────────────────────────────
@@ -2571,36 +2582,73 @@ app.delete("/api/elections/:id", requirePermission("elections:delete"), asyncHan
   res.status(204).end();
 }));
 
-app.get("/api/voters/participation", requirePermission("voters:view"), asyncHandler(async (_req, res) => {
-  const [voters, voteVoterRows] = await Promise.all([
-    prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.vote.findMany({ select: { voterId: true } }),
-  ]);
-  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
-  const enriched = voters.map((v) => ({
-    ...v,
-    hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
-  }));
-  const totalRegisteredVoters = enriched.length;
-  const verifiedVoters = enriched.filter((v) => v.status === "Verified").length;
-  const voted = enriched.filter((v) => v.hasVoted);
-  const notVoted = enriched.filter((v) => !v.hasVoted);
-  const smsSentCount = enriched.filter((v) => v.smsStatus === "sent").length;
+// Zero-DB-query lightweight SMS configuration status for UI banners/toolbars
+app.get("/api/voters/sms-status", requirePermission("voters:view"), asyncHandler(async (_req, res) => {
   const smsConfig = getSmsConfigStatus();
+  res.json({
+    smsConfigured: smsConfig.configured,
+    smsProvider: smsConfig.provider,
+  });
+}));
+
+app.get("/api/voters/participation", requirePermission("voters:view"), asyncHandler(async (req, res) => {
+  const summaryOnly = req.query.summaryOnly === "1" || req.query.summaryOnly === "true";
+  const listLimit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 200);
+  const [totalRegisteredVoters, verifiedVoters, votedCount, smsSentCount] = await Promise.all([
+    prisma.voter.count(),
+    prisma.voter.count({ where: { status: "Verified" } }),
+    prisma.voter.count({ where: { hasVoted: true } }),
+    prisma.voter.count({ where: { smsStatus: "sent" } }),
+  ]);
+  const notVotedCount = Math.max(totalRegisteredVoters - votedCount, 0);
+  const smsConfig = getSmsConfigStatus();
+
+  const [voted, notVoted] = summaryOnly
+    ? [[], []]
+    : await Promise.all([
+        prisma.voter.findMany({
+          where: { hasVoted: true },
+          orderBy: { votedAt: "desc" },
+          take: listLimit,
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            status: true,
+            hasVoted: true,
+            votedAt: true,
+            smsStatus: true,
+          },
+        }),
+        prisma.voter.findMany({
+          where: { hasVoted: false },
+          orderBy: { createdAt: "desc" },
+          take: listLimit,
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            status: true,
+            hasVoted: true,
+            smsStatus: true,
+          },
+        }),
+      ]);
 
   res.json({
     totalRegisteredVoters,
     verifiedVoters,
-    votedCount: voted.length,
-    notVotedCount: notVoted.length,
+    votedCount,
+    notVotedCount,
     turnoutPct: totalRegisteredVoters
-      ? Number(((voted.length / totalRegisteredVoters) * 100).toFixed(1))
+      ? Number(((votedCount / totalRegisteredVoters) * 100).toFixed(1))
       : 0,
     smsConfigured: smsConfig.configured,
     smsProvider: smsConfig.provider,
     smsSentCount,
     voted,
     notVoted,
+    truncated: !summaryOnly && (votedCount > listLimit || notVotedCount > listLimit),
   });
 }));
 
@@ -2608,28 +2656,27 @@ app.post("/api/voters/send-verification-sms", requirePermission("voters:verify_s
   const mode = typeof req.body?.mode === "string" ? req.body.mode.trim() : "selected";
   const force = Boolean(req.body?.force);
   const rawIds = Array.isArray(req.body?.voterIds)
-    ? req.body.voterIds.map((id) => String(id || "").trim()).filter(Boolean)
+    ? req.body.voterIds.map((id) => String(id || "").trim()).filter(Boolean).slice(0, 200)
     : [];
 
-  const [voters, voteVoterRows] = await Promise.all([
-    prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.vote.findMany({ select: { voterId: true } }),
-  ]);
-  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
-  const isVoted = (v) => Boolean(v.hasVoted || votedIds.has(v.id));
-
-  let targets = [];
+  let targetWhere = null;
   if (mode === "all_voted_signed_off") {
-    targets = voters.filter((v) => isVoted(v) && (v.accessRevoked || v.signedOffAt));
+    targetWhere = { hasVoted: true, accessRevoked: true };
   } else if (mode === "all_voted") {
-    targets = voters.filter((v) => isVoted(v));
+    targetWhere = { hasVoted: true };
   } else {
     if (!rawIds.length) {
       return res.status(400).json({ message: "Select at least one voter to send verification SMS." });
     }
-    const idSet = new Set(rawIds);
-    targets = voters.filter((v) => idSet.has(v.id));
+    targetWhere = { id: { in: rawIds } };
   }
+
+  const targets = await prisma.voter.findMany({
+    where: targetWhere,
+    orderBy: { createdAt: "desc" },
+    take: 200,
+    select: { id: true, phone: true },
+  });
 
   if (!targets.length) {
     return res.status(400).json({ message: "No eligible voters matched for SMS verification." });
@@ -2678,26 +2725,52 @@ app.post("/api/voters/send-verification-sms", requirePermission("voters:verify_s
   });
 }));
 
-app.get("/api/voters", requirePermission("voters:view", "cards:view"), asyncHandler(async (req, res) => {
-  const participation = typeof req.query.participation === "string" ? req.query.participation.trim().toLowerCase() : "all";
-  const [voters, voteVoterRows, activeSessions] = await Promise.all([
-    prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.vote.findMany({ select: { voterId: true } }),
-    prisma.voterSession.findMany({
-      where: { expiresAt: { gt: new Date() } },
-      select: { voterId: true, expiresAt: true },
-    }),
+const invalidateVoterCaches = async () => {
+  await Promise.all([
+    cacheDelByPrefix("voters:"),
+    cacheDelByPrefix("broadcast:"),
+    cacheDelByPrefix("podium:"),
+    cacheDelByPrefix("dashboard:"),
+    cacheDelByPrefix("results:"),
+    cacheDelByPrefix("sms:"),
   ]);
-  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
+};
+
+const getVoterStatsCached = async () =>
+  cached(
+    "voters:stats",
+    async () => {
+      const [total, voted, verified, pending] = await Promise.all([
+        prisma.voter.count(),
+        prisma.voter.count({ where: { hasVoted: true } }),
+        prisma.voter.count({ where: { status: "Verified" } }),
+        prisma.voter.count({ where: { status: "Pending" } }),
+      ]);
+      const notVoted = Math.max(total - voted, 0);
+      const turnoutPct = total ? Number(((voted / total) * 100).toFixed(1)) : 0;
+      return { total, voted, notVoted, turnoutPct, verified, pending };
+    },
+    5
+  );
+
+const buildEnrichedVoterList = async (voters, voteVoterIdSet = null) => {
+  if (!voters.length) return [];
+  const pageIds = voters.map((v) => v.id).filter(Boolean);
+  const activeSessions = pageIds.length
+    ? await prisma.voterSession.findMany({
+        where: { voterId: { in: pageIds }, expiresAt: { gt: new Date() } },
+        select: { voterId: true, expiresAt: true },
+      })
+    : [];
   const sessionByVoterId = new Map();
   for (const s of activeSessions) {
     if (s.voterId) sessionByVoterId.set(s.voterId, s.expiresAt);
   }
-  const enriched = voters.map((v) => {
+  return voters.map((v) => {
     const activeExpiresAt = sessionByVoterId.get(v.id) || null;
     return {
       ...v,
-      hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
+      hasVoted: Boolean(v.hasVoted || voteVoterIdSet?.has(v.id)),
       hasActiveSession: Boolean(activeExpiresAt),
       activeSessionExpiresAt: activeExpiresAt ? new Date(activeExpiresAt).toISOString() : null,
       smsStatus: v.smsStatus || "not_sent",
@@ -2708,30 +2781,121 @@ app.get("/api/voters", requirePermission("voters:view", "cards:view"), asyncHand
       signedOffAt: v.signedOffAt || null,
     };
   });
+};
 
-  if (participation === "voted") {
+app.get("/api/voters", requirePermission("voters:view", "cards:view"), asyncHandler(async (req, res) => {
+  const wantsPaginated =
+    req.query.paginated === "1" ||
+    req.query.paginated === "true" ||
+    req.query.page !== undefined ||
+    req.query.pageSize !== undefined;
+
+  const filter = typeof req.query.filter === "string"
+    ? req.query.filter.trim().toLowerCase()
+    : typeof req.query.participation === "string"
+      ? req.query.participation.trim().toLowerCase()
+      : "all";
+
+  if (wantsPaginated) {
+    const pageSize = Math.min(Math.max(Number(req.query.pageSize) || 25, 1), 150);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
+    const allowedSort = new Set(["name", "phone", "status", "createdAt"]);
+    const sortBy = typeof req.query.sortBy === "string" && allowedSort.has(req.query.sortBy)
+      ? req.query.sortBy
+      : "createdAt";
+    const sortDir = String(req.query.sortDir || "desc").toLowerCase() === "asc" ? "asc" : "desc";
+
+    const where = {};
+    if (filter === "voted") where.hasVoted = true;
+    else if (filter === "not_voted") where.hasVoted = false;
+    else if (filter === "verified") where.status = "Verified";
+    else if (filter === "pending") where.status = "Pending";
+
+    if (search) {
+      where.OR = [
+        { name: { contains: search } },
+        { phone: { contains: search } },
+        { secretCode: { contains: search } },
+        { smsVerificationCode: { contains: search } },
+      ];
+    }
+
+    const [total, stats] = await Promise.all([
+      prisma.voter.count({ where }),
+      getVoterStatsCached(),
+    ]);
+    const totalPages = Math.max(Math.ceil(total / pageSize), 1);
+    const safePage = Math.min(page, totalPages);
+    const skip = (safePage - 1) * pageSize;
+
+    const voters = await prisma.voter.findMany({
+      where,
+      orderBy: { [sortBy]: sortDir },
+      skip,
+      take: pageSize,
+    });
+    const items = await buildEnrichedVoterList(voters);
+    return res.json({
+      items,
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+      stats,
+    });
+  }
+
+  // Backward-compatible array response for callers without pagination (e.g. printable voter cards)
+  const [voters, voteVoterRows] = await Promise.all([
+    prisma.voter.findMany({ orderBy: { createdAt: "desc" } }),
+    prisma.vote.findMany({ select: { voterId: true } }),
+  ]);
+  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
+  const enriched = await buildEnrichedVoterList(voters, votedIds);
+
+  if (filter === "voted") {
     return res.json(enriched.filter((v) => v.hasVoted));
   }
-  if (participation === "not_voted") {
+  if (filter === "not_voted") {
     return res.json(enriched.filter((v) => !v.hasVoted));
   }
   res.json(enriched);
 }));
 
+const getSmsAudienceCountsCached = async () =>
+  cached(
+    "sms:audience-counts",
+    async () => {
+      const [
+        totalVoters,
+        verified,
+        verifiedNotVoted,
+        verifiedWithActiveCode,
+        verifiedNotVotedWithActiveCode,
+      ] = await Promise.all([
+        prisma.voter.count(),
+        prisma.voter.count({ where: { status: "Verified" } }),
+        prisma.voter.count({ where: { status: "Verified", hasVoted: false } }),
+        prisma.voter.count({ where: { status: "Verified", accessRevoked: false } }),
+        prisma.voter.count({ where: { status: "Verified", accessRevoked: false, hasVoted: false } }),
+      ]);
+      return {
+        totalVoters,
+        verified,
+        verifiedNotVoted,
+        verifiedWithActiveCode,
+        verifiedNotVotedWithActiveCode,
+      };
+    },
+    5
+  );
+
 app.get("/api/sms/broadcasts", requirePermission("sms:view", "sms:broadcast"), asyncHandler(async (_req, res) => {
-  const [verifiedVoters, voteVoterRows, broadcasts] = await Promise.all([
-    prisma.voter.findMany({
-      where: { status: "Verified" },
-      select: { id: true, status: true, hasVoted: true, accessRevoked: true, secretCode: true },
-    }),
-    prisma.vote.findMany({ select: { voterId: true } }),
+  const [audienceCounts, broadcasts] = await Promise.all([
+    getSmsAudienceCountsCached(),
     prisma.smsBroadcast.findMany({ orderBy: { createdAt: "desc" }, take: 25 }),
   ]);
-  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
-  const verifiedCount = verifiedVoters.length;
-  const verifiedNotVoted = verifiedVoters.filter((v) => !(v.hasVoted || votedIds.has(v.id)));
-  const verifiedWithActiveCode = verifiedVoters.filter((v) => Boolean(getVerifiedVoterActiveCode(v))).length;
-  const verifiedNotVotedWithActiveCode = verifiedNotVoted.filter((v) => Boolean(getVerifiedVoterActiveCode(v))).length;
   const smsConfig = getSmsConfigStatus();
 
   res.json({
@@ -2739,40 +2903,66 @@ app.get("/api/sms/broadcasts", requirePermission("sms:view", "sms:broadcast"), a
     smsProvider: smsConfig.provider,
     webhookSecretConfigured: Boolean(smsConfig.webhookSecretConfigured),
     audienceCounts: {
-      verified: verifiedCount,
-      verifiedNotVoted: verifiedNotVoted.length,
-      verifiedWithActiveCode,
-      verifiedNotVotedWithActiveCode,
+      verified: audienceCounts.verified,
+      verifiedNotVoted: audienceCounts.verifiedNotVoted,
+      verifiedWithActiveCode: audienceCounts.verifiedWithActiveCode,
+      verifiedNotVotedWithActiveCode: audienceCounts.verifiedNotVotedWithActiveCode,
     },
     broadcasts,
   });
 }));
 
-app.get("/api/sms/overview", requirePermission("sms:view", "sms:broadcast"), asyncHandler(async (_req, res) => {
-  const [allVoters, voteVoterRows, broadcasts, deliveryLogs, smsSettings] = await Promise.all([
-    prisma.voter.findMany({
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        name: true,
-        phone: true,
-        status: true,
-        hasVoted: true,
-        accessRevoked: true,
-        secretCode: true,
-        smsStatus: true,
-      },
-    }),
-    prisma.vote.findMany({ select: { voterId: true } }),
+app.get("/api/sms/overview", requirePermission("sms:view", "sms:broadcast"), asyncHandler(async (req, res) => {
+  const pageSize = Math.min(Math.max(Number(req.query.pageSize) || 25, 1), 100);
+  const page = Math.max(Number(req.query.page) || 1, 1);
+  const filter = typeof req.query.filter === "string" ? req.query.filter.trim().toLowerCase() : "all";
+  const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
+
+  const where = {};
+  if (filter === "verified") where.status = "Verified";
+  else if (filter === "verified_not_voted") {
+    where.status = "Verified";
+    where.hasVoted = false;
+  } else if (filter === "pending") where.status = "Pending";
+  else if (filter === "voted") where.hasVoted = true;
+
+  if (search) {
+    where.OR = [
+      { name: { contains: search } },
+      { phone: { contains: search } },
+    ];
+  }
+
+  const [audienceCounts, voterTotal, broadcasts, deliveryLogs, smsSettings] = await Promise.all([
+    getSmsAudienceCountsCached(),
+    prisma.voter.count({ where }),
     prisma.smsBroadcast.findMany({ orderBy: { createdAt: "desc" }, take: 40 }),
     prisma.smsDeliveryLog.findMany({ orderBy: { createdAt: "desc" }, take: 80 }),
     getSmsSettings(),
   ]);
 
-  const votedIds = new Set(voteVoterRows.map((v) => v.voterId).filter(Boolean));
-  const voters = allVoters.map(({ secretCode, ...v }) => ({
+  const totalPages = Math.max(Math.ceil(voterTotal / pageSize), 1);
+  const safePage = Math.min(page, totalPages);
+  const pageVoters = await prisma.voter.findMany({
+    where,
+    orderBy: { createdAt: "desc" },
+    skip: (safePage - 1) * pageSize,
+    take: pageSize,
+    select: {
+      id: true,
+      name: true,
+      phone: true,
+      status: true,
+      hasVoted: true,
+      accessRevoked: true,
+      secretCode: true,
+      smsStatus: true,
+    },
+  });
+
+  const voters = pageVoters.map(({ secretCode, ...v }) => ({
     ...v,
-    hasVoted: Boolean(v.hasVoted || votedIds.has(v.id)),
+    hasVoted: Boolean(v.hasVoted),
     hasActiveCode: Boolean(
       getVerifiedVoterActiveCode({
         status: v.status,
@@ -2782,10 +2972,6 @@ app.get("/api/sms/overview", requirePermission("sms:view", "sms:broadcast"), asy
     ),
     smsStatus: v.smsStatus || "not_sent",
   }));
-  const verifiedVoters = voters.filter((v) => v.status === "Verified");
-  const verifiedNotVoted = verifiedVoters.filter((v) => !v.hasVoted);
-  const verifiedWithActiveCode = verifiedVoters.filter((v) => v.hasActiveCode).length;
-  const verifiedNotVotedWithActiveCode = verifiedNotVoted.filter((v) => v.hasActiveCode).length;
   const smsConfig = getSmsConfigStatus();
 
   res.json({
@@ -2795,14 +2981,14 @@ app.get("/api/sms/overview", requirePermission("sms:view", "sms:broadcast"), asy
     senderId: smsSettings.smsSenderId,
     phoneBook: smsSettings.arkeselPhoneBook,
     webhookPath: "/api/webhooks/arkesel",
-    audienceCounts: {
-      totalVoters: voters.length,
-      verified: verifiedVoters.length,
-      verifiedNotVoted: verifiedNotVoted.length,
-      verifiedWithActiveCode,
-      verifiedNotVotedWithActiveCode,
-    },
+    audienceCounts,
     voters,
+    votersPagination: {
+      total: voterTotal,
+      page: safePage,
+      pageSize,
+      totalPages,
+    },
     broadcasts,
     deliveryLogs,
   });
@@ -2840,17 +3026,15 @@ app.post("/api/sms/contacts/sync", requirePermission("sms:configure"), asyncHand
     typeof req.body?.phoneBook === "string" ? req.body.phoneBook : smsSettings.arkeselPhoneBook
   );
   const rawIds = Array.isArray(req.body?.voterIds)
-    ? req.body.voterIds.map((id) => String(id || "").trim()).filter(Boolean)
+    ? req.body.voterIds.map((id) => String(id || "").trim()).filter(Boolean).slice(0, 500)
     : [];
 
-  const allVoters = await prisma.voter.findMany({
-    where: rawIds.length ? undefined : { status: "Verified" },
+  const targets = await prisma.voter.findMany({
+    where: rawIds.length ? { id: { in: rawIds } } : { status: "Verified" },
     orderBy: { createdAt: "desc" },
+    take: 500,
     select: { id: true, name: true, phone: true, status: true },
   });
-
-  const selectedSet = new Set(rawIds);
-  const targets = (rawIds.length ? allVoters.filter((v) => selectedSet.has(v.id)) : allVoters).slice(0, 500);
   if (!targets.length) {
     return res.status(400).json({ message: "No voters matched to sync to Arkesel." });
   }
@@ -3070,44 +3254,161 @@ app.post("/api/voters", requirePermission("voters:create"), asyncHandler(async (
   const voter = await prisma.voter.create({
     data: { name: name.trim(), phone: phone.trim(), status, secretCode: generateVoterCode(), accessRevoked: false },
   });
+  await invalidateVoterCaches();
   await logAudit("Added voter", `${voter.name} was registered`);
   res.status(201).json(voter);
 }));
 
-app.post("/api/voters/import", requirePermission("voters:import"), asyncHandler(async (req, res) => {
-  const voters = Array.isArray(req.body.voters) ? req.body.voters : [];
-  const valid = voters
-    .map((v) => ({
-      name: String(v.name || "").trim(),
-      phone: String(v.phone || "").trim(),
-      status: String(v.status || "Pending").trim().toLowerCase() === "verified" ? "Verified" : "Pending",
-    }))
-    .filter((v) => v.name && v.phone);
+// Durable Background Voter Import Jobs (supports controlled 500-1,000 row batches, progress polling, retries, and serverless ticks)
+app.get("/api/voters/import/jobs", requirePermission("voters:import", "voters:view"), asyncHandler(async (_req, res) => {
+  const jobs = await prisma.voterImportJob.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 15,
+  });
+  res.json(jobs.map(serializeImportJob));
+}));
 
-  const results = [];
-  const chunkSize = 40;
-  for (let offset = 0; offset < valid.length; offset += chunkSize) {
-    const slice = valid.slice(offset, offset + chunkSize);
-    const batch = await prisma.$transaction(
-      slice.map((v) =>
-        prisma.voter.upsert({
-          where: { phone: v.phone },
-          update: { name: v.name, status: v.status },
-          create: {
-            name: v.name,
-            phone: v.phone,
-            status: v.status,
-            secretCode: generateVoterCode(),
-            accessRevoked: false,
-          },
-        })
-      )
-    );
-    results.push(...batch);
+app.post("/api/voters/import/jobs", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const fileName = typeof req.body?.fileName === "string" ? req.body.fileName.trim() : "voters.csv";
+  const defaultStatus = String(req.body?.defaultStatus || "Verified").trim().toLowerCase() === "pending"
+    ? "Pending"
+    : "Verified";
+  const totalExpected = Math.max(0, Math.min(Number(req.body?.totalExpected) || 0, 500_000));
+  const job = await createImportJob(prisma, {
+    fileName,
+    defaultStatus,
+    totalExpected,
+    createdBy: req.adminUser?.username || "admin",
+  });
+  res.status(201).json(serializeImportJob(job));
+}));
+
+app.get("/api/voters/import/jobs/:jobId", requirePermission("voters:import", "voters:view"), asyncHandler(async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  const job = await prisma.voterImportJob.findUnique({ where: { id: jobId } });
+  if (!job) return res.status(404).json({ message: "Import job not found." });
+
+  // Serverless environments (e.g. Vercel) do not guarantee background timers stay alive across requests.
+  // Allow polling to safely drain one pending batch if work remains queued.
+  if (process.env.VERCEL === "1" && (job.status === "queued" || job.status === "processing")) {
+    await processPendingImportBatches(prisma, {
+      jobId,
+      maxBatches: 1,
+      onCacheInvalidate: invalidateVoterCaches,
+      onAudit: logAudit,
+    });
   }
 
-  await logAudit("Imported voters", `${results.length} voter records imported`);
-  res.status(201).json(results);
+  const latest = await syncImportJobStats(prisma, jobId, { onAudit: logAudit });
+  res.json(serializeImportJob(latest || job));
+}));
+
+app.post("/api/voters/import/jobs/:jobId/batches", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  const batchIndex = Number(req.body?.batchIndex);
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+  if (!rows.length || rows.length > IMPORT_BATCH_SIZE_MAX) {
+    return res.status(400).json({
+      message: `Each batch must contain between 1 and ${IMPORT_BATCH_SIZE_MAX} voter rows.`,
+    });
+  }
+
+  const result = await enqueueImportBatch(prisma, { jobId, batchIndex, rows });
+  // Process immediately on serverless or kick background worker on long-lived Node servers.
+  if (process.env.VERCEL !== "1") {
+    triggerVoterImportTick();
+  }
+  res.status(202).json({
+    ok: true,
+    jobId,
+    batchIndex,
+    duplicate: Boolean(result.duplicate),
+    status: result.batch?.status || "pending",
+  });
+}));
+
+app.post("/api/voters/import/jobs/:jobId/finalize", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  const totalBatches = Number(req.body?.totalBatches);
+  const totalExpected = Number(req.body?.totalExpected);
+  const job = await finalizeImportJob(
+    prisma,
+    jobId,
+    { totalBatches, totalExpected },
+    { onAudit: logAudit }
+  );
+
+  if (process.env.VERCEL === "1") {
+    await processPendingImportBatches(prisma, {
+      jobId,
+      maxBatches: 2,
+      onCacheInvalidate: invalidateVoterCaches,
+      onAudit: logAudit,
+    });
+    const updated = await syncImportJobStats(prisma, jobId, { onAudit: logAudit });
+    return res.json(serializeImportJob(updated || job));
+  }
+
+  triggerVoterImportTick();
+  res.json(serializeImportJob(job));
+}));
+
+app.post("/api/voters/import/jobs/:jobId/tick", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  const job = await prisma.voterImportJob.findUnique({ where: { id: jobId } });
+  if (!job) return res.status(404).json({ message: "Import job not found." });
+
+  await processPendingImportBatches(prisma, {
+    jobId,
+    maxBatches: 2,
+    onCacheInvalidate: invalidateVoterCaches,
+    onAudit: logAudit,
+  });
+  const latest = await syncImportJobStats(prisma, jobId, { onAudit: logAudit });
+  res.json(serializeImportJob(latest || job));
+}));
+
+app.post("/api/voters/import/jobs/:jobId/retry", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  const job = await retryFailedImportJob(prisma, jobId);
+  if (process.env.VERCEL === "1") {
+    await processPendingImportBatches(prisma, {
+      jobId,
+      maxBatches: 2,
+      onCacheInvalidate: invalidateVoterCaches,
+      onAudit: logAudit,
+    });
+    const latest = await syncImportJobStats(prisma, jobId, { onAudit: logAudit });
+    return res.json(serializeImportJob(latest || job));
+  }
+  triggerVoterImportTick();
+  res.json(serializeImportJob(job));
+}));
+
+// Fast bulkWrite direct import (preserves backward compatibility for API callers)
+app.post("/api/voters/import", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const voters = Array.isArray(req.body.voters) ? req.body.voters : [];
+  if (!voters.length) {
+    return res.status(400).json({ message: "No voter records provided." });
+  }
+  if (voters.length > 50_000) {
+    return res.status(400).json({
+      message: "Large imports exceeding 50,000 rows must use the chunked import job endpoints.",
+    });
+  }
+  const defaultStatus = String(req.body?.defaultStatus || "Pending").trim().toLowerCase() === "verified"
+    ? "Verified"
+    : "Pending";
+  const summary = await runFastDirectVoterImport(prisma, voters, {
+    defaultStatus,
+    onCacheInvalidate: invalidateVoterCaches,
+  });
+
+  await logAudit(
+    "Imported voters",
+    `${summary.insertedCount} added, ${summary.updatedCount} updated, ${summary.duplicateCount} duplicates, ${summary.errorCount} errors`
+  );
+  res.status(201).json(summary);
 }));
 
 app.post("/api/voters/:id/revoke-session", requirePermission("voters:approve", "voters:regenerate"), asyncHandler(async (req, res) => {
@@ -3174,6 +3475,7 @@ app.patch("/api/voters/:id", requirePermission("voters:edit", "voters:approve"),
     await revokeAllSessionsForVoter(prisma, req.params.id);
   }
   await logAudit("Updated voter", `${updated.name} record updated`);
+  await invalidateVoterCaches();
   res.json(
     status !== "Verified"
       ? { ...updated, hasActiveSession: false, activeSessionExpiresAt: null }
@@ -3193,6 +3495,7 @@ app.post("/api/voters/bulk-update", requirePermission("voters:approve"), asyncHa
   if (status !== "Verified") {
     await revokeAllSessionsForVoters(prisma, ids);
   }
+  await invalidateVoterCaches();
   await logAudit("Updated voters", `${result.count} voter records set to ${status}`);
   res.json({ updated: result.count, status });
 }));
@@ -3211,6 +3514,7 @@ app.post("/api/voters/bulk-delete", requirePermission("voters:delete"), asyncHan
 
   const result = await prisma.voter.deleteMany({ where: { id: { in: ids } } });
   await revokeAllSessionsForVoters(prisma, ids);
+  await invalidateVoterCaches();
   await logAudit("Deleted voters", `${result.count} voter records deleted by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
@@ -3222,6 +3526,7 @@ app.post("/api/voters/delete-all", requirePermission("voters:delete"), asyncHand
 
   const result = await prisma.voter.deleteMany({ where: {} });
   await prisma.voterSession.deleteMany({ where: {} }).catch(() => {});
+  await invalidateVoterCaches();
   await logAudit("Deleted all voters", `${result.count} voter records deleted by ${req.adminUser.username}`);
   res.json({ deleted: result.count });
 }));
@@ -3229,6 +3534,7 @@ app.post("/api/voters/delete-all", requirePermission("voters:delete"), asyncHand
 app.delete("/api/voters/:id", requirePermission("voters:delete"), asyncHandler(async (req, res) => {
   await prisma.voter.delete({ where: { id: req.params.id } });
   await revokeAllSessionsForVoter(prisma, req.params.id);
+  await invalidateVoterCaches();
   await logAudit("Deleted voter", `voter ${req.params.id} by ${req.adminUser.username}`);
   res.status(204).end();
 }));
@@ -3241,61 +3547,63 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
   const isConfidential = broadcastVisibilityMode === "confidential";
 
   if (isConfidential) {
-    const [rawElections, allVoters] = await Promise.all([
-      prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
-      prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
-    ]);
-    const totalRegisteredVoters = allVoters.length;
-    const verifiedVoters = allVoters.filter((v) => v.status === "Verified");
-    const totalVoters = verifiedVoters.length;
-    const votersVoted = verifiedVoters.filter((v) => Boolean(v.hasVoted)).length;
-    const denominator = totalVoters || totalRegisteredVoters;
-    const turnoutPct = denominator ? Number(((votersVoted / denominator) * 100).toFixed(1)) : 0;
+    const payload = await cached(
+      "results:confidential",
+      async () => {
+        const [rawElections, totalRegisteredVoters, totalVoters, votersVoted] = await Promise.all([
+          prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
+          prisma.voter.count(),
+          prisma.voter.count({ where: { status: "Verified" } }),
+          prisma.voter.count({ where: { status: "Verified", hasVoted: true } }),
+        ]);
+        const denominator = totalVoters || totalRegisteredVoters;
+        const turnoutPct = denominator ? Number(((votersVoted / denominator) * 100).toFixed(1)) : 0;
 
-    return res.json(
-      rawElections.map((election) => ({
-        id: election.id,
-        title: election.title,
-        description: election.description,
-        status: election.status,
-        startTime: election.startTime || null,
-        endTime: election.endTime || null,
-        endedAt: election.endedAt || null,
-        createdAt: election.createdAt || null,
-        broadcastVisibilityMode: "confidential",
-        totalRegisteredVoters,
-        totalVoters,
-        votersVoted,
-        electionBallotsCast: votersVoted,
-        positionVotesCast: 0,
-        votesCast: votersVoted,
-        turnoutPct,
-        candidates: [],
-      }))
+        return rawElections.map((election) => ({
+          id: election.id,
+          title: election.title,
+          description: election.description,
+          status: election.status,
+          startTime: election.startTime || null,
+          endTime: election.endTime || null,
+          endedAt: election.endedAt || null,
+          createdAt: election.createdAt || null,
+          broadcastVisibilityMode: "confidential",
+          totalRegisteredVoters,
+          totalVoters,
+          votersVoted,
+          electionBallotsCast: votersVoted,
+          positionVotesCast: 0,
+          votesCast: votersVoted,
+          turnoutPct,
+          candidates: [],
+        }));
+      },
+      3
     );
+    return res.json(payload);
   }
 
   const voterId = typeof req.query.voterId === "string" ? req.query.voterId : null;
 
-  const [rawElections, allVoters, voteGroups, allVoteVoterRows, voterElectionRows] = await Promise.all([
-    prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.voter.findMany({ select: { id: true, status: true, hasVoted: true } }),
-    prisma.vote.groupBy({
-      by: ["electionId", "candidateId"],
-      _count: { _all: true },
-    }),
-    prisma.vote.findMany({ select: { voterId: true, electionId: true } }),
-    voterId
-      ? prisma.vote.findMany({
-          where: { voterId },
-          select: { electionId: true },
-        })
-      : Promise.resolve([]),
-  ]);
+  const [rawElections, totalRegisteredVoters, totalVoters, voteGroups, electionDistinctRows, voterElectionRows] =
+    await Promise.all([
+      prisma.election.findMany({ orderBy: { createdAt: "desc" } }),
+      prisma.voter.count(),
+      prisma.voter.count({ where: { status: "Verified" } }),
+      prisma.vote.groupBy({
+        by: ["electionId", "candidateId"],
+        _count: { _all: true },
+      }),
+      prisma.vote.countDistinctVotersByElection(),
+      voterId
+        ? prisma.vote.findMany({
+            where: { voterId },
+            select: { electionId: true },
+          })
+        : Promise.resolve([]),
+    ]);
   const elections = await hydrateElectionsWithCandidates(prisma, rawElections);
-
-  const totalRegisteredVoters = allVoters.length;
-  const totalVoters = allVoters.filter((v) => v.status === "Verified").length;
 
   const countsByElection = new Map();
   for (const row of voteGroups) {
@@ -3303,10 +3611,9 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
     countsByElection.get(row.electionId).set(row.candidateId, row._count._all);
   }
 
-  const votersByElection = new Map();
-  for (const row of allVoteVoterRows) {
-    if (!votersByElection.has(row.electionId)) votersByElection.set(row.electionId, new Set());
-    if (row.voterId) votersByElection.get(row.electionId).add(row.voterId);
+  const votersByElectionCount = new Map();
+  for (const row of electionDistinctRows || []) {
+    if (row.electionId) votersByElectionCount.set(row.electionId, Number(row.count || 0));
   }
 
   const votedElectionIds = new Set(voterElectionRows.map((v) => v.electionId));
@@ -3332,7 +3639,7 @@ app.get("/api/results", requirePermission("results:view", "results:export"), asy
           positionTotalVotes > 0 ? Number(((candidate.votes / positionTotalVotes) * 100).toFixed(1)) : 0,
       };
     });
-    const votersVoted = votersByElection.get(election.id)?.size || 0;
+    const votersVoted = votersByElectionCount.get(election.id) || 0;
     const denominator = totalRegisteredVoters || totalVoters;
 
     return {
@@ -3429,17 +3736,22 @@ app.get("/api/results/podium", requirePermission("results:view", "results:broadc
   const settings = await getSystemSettings();
   const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
   const positionId = typeof req.query.positionId === "string" ? req.query.positionId : null;
-  if (broadcastVisibilityMode === "confidential") {
-    const redacted = await buildConfidentialPodiumResults(prisma, { positionId });
-    return res.json(redacted);
-  }
-  const podium = await buildPodiumResults(prisma, { positionId });
-  res.json(
-    podium.map((row) => ({
-      ...row,
-      broadcastVisibilityMode: "live_results",
-    }))
+  const cacheKey = `podium:${broadcastVisibilityMode}:${positionId || "all"}`;
+  const payload = await cached(
+    cacheKey,
+    async () => {
+      if (broadcastVisibilityMode === "confidential") {
+        return buildConfidentialPodiumResults(prisma, { positionId });
+      }
+      const podium = await buildPodiumResults(prisma, { positionId });
+      return podium.map((row) => ({
+        ...row,
+        broadcastVisibilityMode: "live_results",
+      }));
+    },
+    3
   );
+  res.json(payload);
 }));
 
 app.get(
@@ -3511,7 +3823,13 @@ app.put(
       update: { broadcastVisibilityMode: rawMode },
       create: { broadcastVisibilityMode: rawMode },
     });
-    await Promise.all([invalidateSettingsCache(), cacheDelByPrefix("results:")]);
+    await Promise.all([
+      invalidateSettingsCache(),
+      cacheDelByPrefix("results:"),
+      cacheDelByPrefix("podium:"),
+      cacheDelByPrefix("broadcast:"),
+      cacheDelByPrefix("dashboard:"),
+    ]);
 
     if (prevMode !== rawMode) {
       await logAudit(
@@ -3540,92 +3858,120 @@ app.put(
 app.get(
   "/api/broadcast/participation",
   requirePermission("results:participation", "results:view", "results:broadcast", "dashboard:view"),
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
     res.setHeader("Cache-Control", "no-store, private");
     const now = new Date();
     await enforceElectionClosures(now);
 
+    const pageSize = Math.min(Math.max(Number(req.query.pageSize) || 50, 1), 150);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const filter = typeof req.query.filter === "string" ? req.query.filter.trim().toLowerCase() : "all";
+    const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
+
+    const summary = await cached(
+      "broadcast:participation:summary",
+      async () => {
+        const [settings, eligibleVoters, ballotsCast, elections] = await Promise.all([
+          getSystemSettings(),
+          prisma.voter.count({ where: { status: "Verified" } }),
+          prisma.voter.count({ where: { status: "Verified", hasVoted: true } }),
+          prisma.election.findMany({
+            select: {
+              id: true,
+              title: true,
+              status: true,
+              startTime: true,
+              endTime: true,
+              endedAt: true,
+              createdAt: true,
+            },
+            orderBy: { createdAt: "desc" },
+          }),
+        ]);
+        const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
+        const remainingBallots = Math.max(eligibleVoters - ballotsCast, 0);
+        const turnoutPct = eligibleVoters > 0 ? Number(((ballotsCast / eligibleVoters) * 100).toFixed(1)) : 0;
+
+        const activeWithEnd = elections
+          .filter((e) => e.status === "active" && e.endTime)
+          .sort((a, b) => new Date(a.endTime).getTime() - new Date(b.endTime).getTime());
+        const primaryElection =
+          activeWithEnd[0] ||
+          elections.find((e) => e.status === "active") ||
+          elections.find((e) => e.status === "paused") ||
+          elections.find((e) => e.status === "ended") ||
+          elections[0] ||
+          null;
+
+        return {
+          broadcastVisibilityMode,
+          isConfidential: broadcastVisibilityMode === "confidential",
+          eligibleVoters,
+          ballotsCast,
+          remainingBallots,
+          turnoutPct,
+          election: primaryElection
+            ? {
+                id: primaryElection.id,
+                title: primaryElection.title,
+                status: primaryElection.status,
+                startTime: primaryElection.startTime ? new Date(primaryElection.startTime).toISOString() : null,
+                endTime: primaryElection.endTime ? new Date(primaryElection.endTime).toISOString() : null,
+                endedAt: primaryElection.endedAt ? new Date(primaryElection.endedAt).toISOString() : null,
+              }
+            : null,
+        };
+      },
+      3
+    );
+
     // Strictly query verified voters' participation status and timestamp ONLY.
     // Never touch vote selections, candidates, positions, emails, phones, or secret codes.
-    const [settings, verifiedVoters, elections] = await Promise.all([
-      getSystemSettings(),
-      prisma.voter.findMany({
-        where: { status: "Verified" },
-        select: { id: true, name: true, hasVoted: true, votedAt: true },
-      }),
-      prisma.election.findMany({
-        select: {
-          id: true,
-          title: true,
-          status: true,
-          startTime: true,
-          endTime: true,
-          endedAt: true,
-          createdAt: true,
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
+    const where = { status: "Verified" };
+    if (filter === "voted") where.hasVoted = true;
+    else if (filter === "not_voted") where.hasVoted = false;
+    if (search) where.name = { contains: search };
 
-    const broadcastVisibilityMode = normalizeBroadcastVisibilityMode(settings?.broadcastVisibilityMode);
+    const matchingTotal =
+      !search && filter === "all"
+        ? summary.eligibleVoters
+        : !search && filter === "voted"
+          ? summary.ballotsCast
+          : !search && filter === "not_voted"
+            ? summary.remainingBallots
+            : await prisma.voter.count({ where });
 
-    const voters = verifiedVoters
-      .map((voter) => {
-        const hasVoted = Boolean(voter.hasVoted);
-        return {
-          id: voter.id,
-          name: voter.name,
-          hasVoted,
-          statusLabel: hasVoted ? "Voted" : "Not Yet Voted",
-          votedAt: hasVoted && voter.votedAt ? new Date(voter.votedAt).toISOString() : null,
-        };
-      })
-      .sort((a, b) => {
-        if (a.hasVoted !== b.hasVoted) return a.hasVoted ? -1 : 1;
-        if (a.hasVoted && b.hasVoted) {
-          const ta = a.votedAt ? new Date(a.votedAt).getTime() : 0;
-          const tb = b.votedAt ? new Date(b.votedAt).getTime() : 0;
-          if (tb !== ta) return tb - ta;
-        }
-        return String(a.name || "").localeCompare(String(b.name || ""));
-      });
+    const totalPages = Math.max(Math.ceil(matchingTotal / pageSize), 1);
+    const safePage = Math.min(page, totalPages);
+    const pageRows = await prisma.voter.findMany({
+      where,
+      orderBy: [{ hasVoted: "desc" }, { votedAt: "desc" }, { name: "asc" }],
+      skip: (safePage - 1) * pageSize,
+      take: pageSize,
+      select: { id: true, name: true, hasVoted: true, votedAt: true },
+    });
 
-    const eligibleVoters = voters.length;
-    const ballotsCast = voters.filter((v) => v.hasVoted).length;
-    const remainingBallots = Math.max(eligibleVoters - ballotsCast, 0);
-    const turnoutPct = eligibleVoters > 0 ? Number(((ballotsCast / eligibleVoters) * 100).toFixed(1)) : 0;
-
-    // Pick primary election schedule for the broadcast countdown / ELECTION ENDED state
-    const activeWithEnd = elections
-      .filter((e) => e.status === "active" && e.endTime)
-      .sort((a, b) => new Date(a.endTime).getTime() - new Date(b.endTime).getTime());
-    const primaryElection =
-      activeWithEnd[0] ||
-      elections.find((e) => e.status === "active") ||
-      elections.find((e) => e.status === "paused") ||
-      elections.find((e) => e.status === "ended") ||
-      elections[0] ||
-      null;
+    const voters = pageRows.map((voter) => {
+      const hasVoted = Boolean(voter.hasVoted);
+      return {
+        id: voter.id,
+        name: voter.name,
+        hasVoted,
+        statusLabel: hasVoted ? "Voted" : "Not Yet Voted",
+        votedAt: hasVoted && voter.votedAt ? new Date(voter.votedAt).toISOString() : null,
+      };
+    });
 
     res.json({
-      broadcastVisibilityMode,
-      isConfidential: broadcastVisibilityMode === "confidential",
+      ...summary,
       serverTime: now.toISOString(),
-      eligibleVoters,
-      ballotsCast,
-      remainingBallots,
-      turnoutPct,
-      election: primaryElection
-        ? {
-            id: primaryElection.id,
-            title: primaryElection.title,
-            status: primaryElection.status,
-            startTime: primaryElection.startTime ? new Date(primaryElection.startTime).toISOString() : null,
-            endTime: primaryElection.endTime ? new Date(primaryElection.endTime).toISOString() : null,
-            endedAt: primaryElection.endedAt ? new Date(primaryElection.endedAt).toISOString() : null,
-          }
-        : null,
       voters,
+      pagination: {
+        total: matchingTotal,
+        page: safePage,
+        pageSize,
+        totalPages,
+      },
     });
   })
 );
@@ -3790,8 +4136,10 @@ app.post("/api/ballots/submit", requireAuthorizedDevice, asyncHandler(async (req
       });
     }
 
-    await cacheDelByPrefix("elections:");
-    await cacheDelByPrefix("results:");
+    await Promise.all([
+      cacheDelByPrefix("elections:"),
+      invalidateVoterCaches(),
+    ]);
     logAudit("Submitted full ballot", `${result.positionsSubmitted} position votes recorded`);
 
     const trigger = revokeAfterSubmit ? "ballot_submit_sign_off" : "ballot_submit";
@@ -3919,8 +4267,10 @@ app.post("/api/votes", requireAuthorizedDevice, requireVoterSession, asyncHandle
     throw error;
   }
 
-  await cacheDelByPrefix("elections:");
-  await cacheDelByPrefix("results:");
+  await Promise.all([
+    cacheDelByPrefix("elections:"),
+    invalidateVoterCaches(),
+  ]);
   logAudit("Cast vote", `vote - ${election.title}`);
 
   if (voter.smsStatus !== "sent") {
@@ -4023,7 +4373,12 @@ app.put("/api/settings", requirePermission("settings:manage"), asyncHandler(asyn
   const broadcastModeChanged =
     safeUpdate.broadcastVisibilityMode !== undefined && prevBroadcastMode !== nextBroadcastMode;
   if (broadcastModeChanged) {
-    await cacheDelByPrefix("results:");
+    await Promise.all([
+      cacheDelByPrefix("results:"),
+      cacheDelByPrefix("podium:"),
+      cacheDelByPrefix("broadcast:"),
+      cacheDelByPrefix("dashboard:"),
+    ]);
   }
   const payload = await serializeSettingsResponse(settings);
 
@@ -4519,11 +4874,20 @@ export { app, flushAuditLogs, resetAuditChainCache, isMandatoryAuditEvent, getSm
 
 if (process.env.VERCEL !== "1") {
   startSmsQueueWorker(prisma, runSmsJobHandler, { intervalMs: 1500, concurrency: 3 });
+  startVoterImportWorker(prisma, {
+    intervalMs: 1500,
+    onCacheInvalidate: invalidateVoterCaches,
+    onAudit: logAudit,
+  });
   startElectionClosureWorker(prisma, { intervalMs: 5000, onElectionsClosed: handleAutoClosedElections });
   const shutdownFlush = () => {
     stopElectionClosureWorker();
-    drainSmsQueue({ timeoutMs: 4000 })
-      .then(() => flushAuditLogs())
+    stopVoterImportWorker();
+    Promise.all([
+      drainSmsQueue({ timeoutMs: 4000 }),
+      drainVoterImportWorker({ timeoutMs: 4000 }),
+    ])
+      .then(() => Promise.all([flushAuditLogs(), closeCache()]))
       .finally(() => process.exit(0));
   };
   process.once("SIGTERM", shutdownFlush);

@@ -1,0 +1,53 @@
+# Persistent hosting blueprint for SecureVote Express API + background workers.
+# IMPORTANT: Set `region` to match your MongoDB Atlas cluster region to minimize query latency
+# (for example: frankfurt, oregon, ohio, virginia, or singapore).
+# Vercel deployment configs (`vercel.json`, `api/index.js`) remain intact if you prefer keeping
+# the static frontend on Vercel and pointing `VITE_API_BASE_URL` at this persistent backend.
+
+services:
+  - type: web
+    name: securevote-api
+    runtime: node
+    # Match this region to your MongoDB Atlas cluster region
+    region: frankfurt
+    plan: standard
+    buildCommand: npm ci && npm run build
+    # Ensure database indexes once per deploy before starting the server
+    preDeployCommand: npm run db:indexes
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGO_MAX_POOL_SIZE
+        value: "25"
+      - key: MONGO_MIN_POOL_SIZE
+        value: "2"
+      - key: AUTO_CREATE_INDEXES
+        value: "false"
+      # Provide secrets in the hosting dashboard (never commit real values)
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: securevote-cache
+          property: connectionString
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: ARKESEL_API_KEY
+        sync: false
+      - key: ARKESEL_SENDER_ID
+        sync: false
+      - key: ARKESEL_WEBHOOK_SECRET
+        sync: false
+
+  - type: redis
+    name: securevote-cache
+    region: frankfurt
+    plan: starter
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []
