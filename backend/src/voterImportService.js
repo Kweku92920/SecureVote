@@ -5,12 +5,15 @@
  * - Processes batches of 500-1,000 records using a single MongoDB bulkWrite per batch.
  * - Persists every job and batch to the database (survives restarts and serverless invocations).
  * - Idempotent per (jobId, batchIndex) so retries never duplicate or corrupt records.
- * - Yields cooperatively between validation chunks and batches so login, voting,
- *   live results, dashboards, and SMS processing remain responsive.
- * - Clears raw batch payloads after completion to reclaim memory and database space.
+ * - Supports safe, multi-instance Stop (pause/resume) and permanent Cancel:
+ *   - Uses authoritative DB flags plus optional shared Redis fast-path signaling.
+ *   - Never corrupts or deletes previously imported voter records.
+ *   - Finishes any in-flight atomic bulkUpsert cleanly and prevents all subsequent batches.
+ *   - Clears raw batch payloads after completion or cancellation to free memory and DB space.
  */
 
 import { randomUUID } from "node:crypto";
+import { cacheDelByPrefix, cacheGet, cacheSet } from "./cacheService.js";
 import { generateVoterCode } from "./utils.js";
 
 export const IMPORT_BATCH_SIZE_DEFAULT = 500;
@@ -21,6 +24,7 @@ const DEFAULT_MAX_ATTEMPTS = 4;
 const BASE_BACKOFF_MS = 2_000;
 const MAX_BACKOFF_MS = 60_000;
 const MAX_ERROR_PREVIEW = 50;
+const CONTROL_CACHE_TTL_SECONDS = 3600;
 
 let workerTimer = null;
 let workerRunning = false;
@@ -31,11 +35,18 @@ let configuredCallbacks = {};
 const workerId = `voter-import-${process.pid}-${randomUUID().slice(0, 8)}`;
 
 const yieldEventLoop = () => new Promise((resolve) => setImmediate(resolve));
+const controlCacheKey = (jobId) => `import:control:${String(jobId)}`;
 
 const computeBackoffMs = (attempts) => {
   const exp = Math.max(0, (Number(attempts) || 1) - 1);
   return Math.min(BASE_BACKOFF_MS * 2 ** exp, MAX_BACKOFF_MS);
 };
+
+export const isTerminalImportStatus = (status) =>
+  status === "completed" ||
+  status === "completed_with_errors" ||
+  status === "failed" ||
+  status === "cancelled";
 
 export const normalizeVoterPhone = (raw) => {
   const str = String(raw ?? "").trim();
@@ -64,6 +75,41 @@ const generateUniqueBatchCode = (usedCodes) => {
   const fallback = generateVoterCode();
   usedCodes.add(fallback);
   return fallback;
+};
+
+const getJobControlSignal = async (prisma, jobId) => {
+  if (!jobId) return null;
+  const cachedSignal = await cacheGet(controlCacheKey(jobId)).catch(() => null);
+  if (cachedSignal === "cancel" || cachedSignal === "stop") {
+    return cachedSignal;
+  }
+  const job = await prisma.voterImportJob.findUnique({
+    where: { id: String(jobId) },
+    select: { status: true, stopRequested: true, cancelRequested: true },
+  });
+  if (!job) return "cancel";
+  if (job.status === "cancelled" || job.cancelRequested) return "cancel";
+  if (job.status === "stopped" || job.stopRequested) return "stop";
+  return null;
+};
+
+const getHaltedJobIds = async (prisma) => {
+  try {
+    const halted = await prisma.voterImportJob.findMany({
+      where: {
+        OR: [
+          { status: "stopped" },
+          { status: "cancelled" },
+          { stopRequested: true },
+          { cancelRequested: true },
+        ],
+      },
+      select: { id: true },
+    });
+    return halted.map((j) => j.id).filter(Boolean);
+  } catch {
+    return [];
+  }
 };
 
 export const prepareImportBatchRows = async (rawRows = [], defaultStatus = "Verified") => {
@@ -126,8 +172,14 @@ export const serializeImportJob = (job) => {
   const processedBatches = Number(job.processedBatches) || 0;
   const totalExpected = Number(job.totalExpected) || 0;
   const processedCount = Number(job.processedCount) || 0;
+  const processingBatches = Number(job.processingBatches) || 0;
+  const cancelledBatches = Number(job.cancelledBatches) || 0;
+  const stopRequested = Boolean(job.stopRequested);
+  const cancelRequested = Boolean(job.cancelRequested);
+  const status = job.status;
+
   const progressPct =
-    job.status === "completed" || job.status === "completed_with_errors"
+    status === "completed" || status === "completed_with_errors"
       ? 100
       : totalExpected > 0
         ? Math.min(99, Math.round((processedCount / totalExpected) * 100))
@@ -135,15 +187,19 @@ export const serializeImportJob = (job) => {
           ? Math.min(99, Math.round((processedBatches / totalBatches) * 100))
           : 0;
 
+  const isRunningState = status === "uploading" || status === "queued" || status === "processing";
+
   return {
     id: job.id,
-    status: job.status,
+    status,
     fileName: job.fileName || "voters.csv",
     defaultStatus: job.defaultStatus || "Verified",
     totalExpected,
     totalBatches,
     receivedBatches: Number(job.receivedBatches) || 0,
     processedBatches,
+    processingBatches,
+    cancelledBatches,
     processedCount,
     insertedCount: Number(job.insertedCount) || 0,
     updatedCount: Number(job.updatedCount) || 0,
@@ -153,7 +209,20 @@ export const serializeImportJob = (job) => {
     errorsPreview: Array.isArray(job.errorsPreview) ? job.errorsPreview.slice(0, MAX_ERROR_PREVIEW) : [],
     lastError: job.lastError || null,
     progressPct,
-    canRetry: job.status === "failed" || job.status === "completed_with_errors",
+    stopRequested,
+    cancelRequested,
+    isStopping: Boolean((stopRequested || status === "stopped") && processingBatches > 0 && !cancelRequested),
+    isCancelling: Boolean((cancelRequested || status === "cancelled") && processingBatches > 0),
+    canStop: isRunningState && !stopRequested && !cancelRequested,
+    canResume: status === "stopped" && !cancelRequested,
+    canCancel: (isRunningState || status === "stopped") && !cancelRequested,
+    canRetry: (status === "failed" || status === "completed_with_errors") && !cancelRequested,
+    stoppedBy: job.stoppedBy || null,
+    stoppedAt: job.stoppedAt || null,
+    cancelledBy: job.cancelledBy || null,
+    cancelledAt: job.cancelledAt || null,
+    resumedBy: job.resumedBy || null,
+    resumedAt: job.resumedAt || null,
     createdBy: job.createdBy || "",
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
@@ -175,6 +244,8 @@ export const createImportJob = async (
       fileName: safeName,
       defaultStatus: safeStatus,
       totalExpected: safeTotal,
+      stopRequested: false,
+      cancelRequested: false,
       createdBy: String(createdBy || "").slice(0, 120),
     },
   });
@@ -203,6 +274,8 @@ export const syncImportJobStats = async (prisma, jobId, { onAudit } = {}) => {
   let completedBatches = 0;
   let failedBatches = 0;
   let processingBatches = 0;
+  let pendingBatches = 0;
+  let cancelledBatches = 0;
   let insertedCount = 0;
   let updatedCount = 0;
   let skippedCount = 0;
@@ -232,6 +305,10 @@ export const syncImportJobStats = async (prisma, jobId, { onAudit } = {}) => {
       failedBatches += 1;
     } else if (b.status === "processing") {
       processingBatches += 1;
+    } else if (b.status === "cancelled") {
+      cancelledBatches += 1;
+    } else {
+      pendingBatches += 1;
     }
   }
 
@@ -242,8 +319,54 @@ export const syncImportJobStats = async (prisma, jobId, { onAudit } = {}) => {
   let nextStatus = job.status;
   let completedAt = job.completedAt || null;
   let startedAt = job.startedAt || null;
+  let stopRequested = Boolean(job.stopRequested);
+  let cancelRequested = Boolean(job.cancelRequested);
 
-  if (job.status !== "uploading") {
+  // Sticky terminal cancellation — never allow a cancelled job to transition back to active or completed.
+  if (job.status === "cancelled" || cancelRequested) {
+    nextStatus = "cancelled";
+    cancelRequested = true;
+    stopRequested = false;
+    completedAt = completedAt || job.cancelledAt || new Date();
+
+    if (pendingBatches > 0 || failedBatches > 0) {
+      await prisma.voterImportBatch.updateMany({
+        where: { jobId: String(jobId), status: { in: ["pending", "failed"] } },
+        data: {
+          status: "cancelled",
+          rows: [],
+          lockedAt: null,
+          lockedBy: null,
+          completedAt: new Date(),
+        },
+      });
+      cancelledBatches += pendingBatches + failedBatches;
+      pendingBatches = 0;
+      failedBatches = 0;
+    }
+  } else if (job.status === "stopped" || stopRequested) {
+    // If all expected batches actually finished right as stop took effect, record accurately as completed.
+    if (
+      processingBatches === 0 &&
+      pendingBatches === 0 &&
+      expectedBatches > 0 &&
+      processedBatches >= expectedBatches
+    ) {
+      if (failedBatches > 0 && completedBatches === 0) {
+        nextStatus = "failed";
+      } else if (failedBatches > 0 || errorCount > 0) {
+        nextStatus = "completed_with_errors";
+      } else {
+        nextStatus = "completed";
+      }
+      stopRequested = false;
+      completedAt = completedAt || new Date();
+    } else {
+      nextStatus = "stopped";
+      stopRequested = true;
+      completedAt = null;
+    }
+  } else if (job.status !== "uploading") {
     if (expectedBatches === 0) {
       nextStatus = "completed";
       completedAt = completedAt || new Date();
@@ -275,8 +398,12 @@ export const syncImportJobStats = async (prisma, jobId, { onAudit } = {}) => {
     where: { id: jobId },
     data: {
       status: nextStatus,
+      stopRequested,
+      cancelRequested,
       receivedBatches,
       processedBatches,
+      processingBatches,
+      cancelledBatches,
       processedCount,
       insertedCount,
       updatedCount,
@@ -322,6 +449,18 @@ export const enqueueImportBatch = async (
   if (!job) {
     throw Object.assign(new Error("Import job not found."), { status: 404 });
   }
+  if (job.status === "cancelled" || job.cancelRequested) {
+    throw Object.assign(
+      new Error("This import job has been cancelled and cannot accept new batches."),
+      { status: 409 }
+    );
+  }
+  if (job.status === "stopped" || job.stopRequested) {
+    throw Object.assign(
+      new Error("This import job is stopped. Resume it before uploading more batches."),
+      { status: 409 }
+    );
+  }
 
   const existing = await prisma.voterImportBatch.findUnique({
     where: { jobId: String(jobId), batchIndex: safeIdx },
@@ -330,7 +469,8 @@ export const enqueueImportBatch = async (
     existing &&
     (existing.status === "pending" ||
       existing.status === "completed" ||
-      existing.status === "processing")
+      existing.status === "processing" ||
+      existing.status === "cancelled")
   ) {
     return { batch: existing, duplicate: true };
   }
@@ -388,6 +528,27 @@ export const finalizeImportJob = async (
   );
   const finalExpected = Math.max(0, Number(totalExpected) || Number(job.totalExpected) || 0);
 
+  // Never revive a cancelled or stopped job during late finalize calls.
+  if (job.status === "cancelled" || job.cancelRequested) {
+    await prisma.voterImportBatch.updateMany({
+      where: { jobId: String(jobId), status: { in: ["pending", "failed"] } },
+      data: { status: "cancelled", rows: [], lockedAt: null, lockedBy: null, completedAt: new Date() },
+    });
+    return syncImportJobStats(prisma, String(jobId), { onAudit });
+  }
+
+  if (job.status === "stopped" || job.stopRequested) {
+    await prisma.voterImportJob.update({
+      where: { id: String(jobId) },
+      data: {
+        totalBatches: finalBatches,
+        receivedBatches: receivedCount,
+        totalExpected: finalExpected,
+      },
+    });
+    return syncImportJobStats(prisma, String(jobId), { onAudit });
+  }
+
   await prisma.voterImportJob.update({
     where: { id: String(jobId) },
     data: {
@@ -403,12 +564,210 @@ export const finalizeImportJob = async (
   return syncImportJobStats(prisma, String(jobId), { onAudit });
 };
 
-export const retryFailedImportJob = async (prisma, jobId) => {
-  const job = await prisma.voterImportJob.findUnique({ where: { id: jobId } });
+/**
+ * Pause/stop a running or queued import cleanly across all server instances.
+ * Any batch currently mid-bulkUpsert finishes safely; no further batches are claimed.
+ */
+export const stopImportJob = async (
+  prisma,
+  jobId,
+  { stoppedBy = "admin", onAudit } = {}
+) => {
+  const safeJobId = String(jobId || "").trim();
+  const job = await prisma.voterImportJob.findUnique({ where: { id: safeJobId } });
   if (!job) throw Object.assign(new Error("Import job not found."), { status: 404 });
 
+  if (job.status === "cancelled" || job.cancelRequested) {
+    throw Object.assign(new Error("This import job has already been cancelled."), { status: 409 });
+  }
+  if (isTerminalImportStatus(job.status)) {
+    return syncImportJobStats(prisma, safeJobId, { onAudit });
+  }
+
+  const now = new Date();
+  const actor = String(stoppedBy || "admin").slice(0, 120);
+
+  // Immediately broadcast stop signal via shared Redis (if configured) before persisting to DB.
+  await cacheSet(controlCacheKey(safeJobId), "stop", CONTROL_CACHE_TTL_SECONDS).catch(() => {});
+
+  const alreadyStopped = job.status === "stopped" && job.stopRequested;
+  await prisma.voterImportJob.update({
+    where: { id: safeJobId },
+    data: {
+      status: "stopped",
+      stopRequested: true,
+      stoppedBy: job.stoppedBy && alreadyStopped ? job.stoppedBy : actor,
+      stoppedAt: job.stoppedAt && alreadyStopped ? job.stoppedAt : now,
+      completedAt: null,
+    },
+  });
+
+  const synced = await syncImportJobStats(prisma, safeJobId, { onAudit });
+
+  if (!alreadyStopped && typeof onAudit === "function") {
+    await onAudit(
+      "Stopped voter import",
+      `Job "${synced?.fileName || job.fileName}" stopped by ${actor} at ${now.toISOString()} (${synced?.insertedCount || 0} added, ${synced?.updatedCount || 0} updated, ${synced?.processedBatches || 0}/${synced?.totalBatches || synced?.receivedBatches || 0} batches processed)`,
+      { mandatory: true }
+    ).catch(() => {});
+  }
+
+  return synced;
+};
+
+/**
+ * Resume a previously stopped (paused) import safely without duplicating records.
+ * Cancelled imports can never be resumed.
+ */
+export const resumeImportJob = async (
+  prisma,
+  jobId,
+  { resumedBy = "admin", onAudit } = {}
+) => {
+  const safeJobId = String(jobId || "").trim();
+  const job = await prisma.voterImportJob.findUnique({ where: { id: safeJobId } });
+  if (!job) throw Object.assign(new Error("Import job not found."), { status: 404 });
+
+  if (job.status === "cancelled" || job.cancelRequested) {
+    throw Object.assign(
+      new Error("Cancelled imports cannot be resumed. Start a new import instead."),
+      { status: 409 }
+    );
+  }
+  if (isTerminalImportStatus(job.status)) {
+    throw Object.assign(
+      new Error(`Import job is already ${job.status} and cannot be resumed.`),
+      { status: 409 }
+    );
+  }
+
+  const now = new Date();
+  const actor = String(resumedBy || "admin").slice(0, 120);
+
+  await cacheDelByPrefix(controlCacheKey(safeJobId)).catch(() => {});
+
+  // Reset any pending batch nextAttemptAt so the worker picks it up right away.
   await prisma.voterImportBatch.updateMany({
-    where: { jobId: String(jobId), status: "failed" },
+    where: { jobId: safeJobId, status: "pending" },
+    data: {
+      nextAttemptAt: now,
+      lockedAt: null,
+      lockedBy: null,
+    },
+  });
+
+  await prisma.voterImportJob.update({
+    where: { id: safeJobId },
+    data: {
+      status: "queued",
+      stopRequested: false,
+      resumedBy: actor,
+      resumedAt: now,
+      completedAt: null,
+    },
+  });
+
+  const synced = await syncImportJobStats(prisma, safeJobId, { onAudit });
+
+  if (typeof onAudit === "function") {
+    await onAudit(
+      "Resumed voter import",
+      `Job "${synced?.fileName || job.fileName}" resumed by ${actor} at ${now.toISOString()} (${synced?.processedBatches || 0}/${synced?.totalBatches || synced?.receivedBatches || 0} batches already complete)`,
+      { mandatory: true }
+    ).catch(() => {});
+  }
+
+  return synced;
+};
+
+/**
+ * Permanently cancel an import job across all server instances.
+ * Remaining pending/failed batches are marked cancelled and their payloads cleared.
+ * Successfully imported voters are NEVER deleted.
+ */
+export const cancelImportJob = async (
+  prisma,
+  jobId,
+  { cancelledBy = "admin", onAudit } = {}
+) => {
+  const safeJobId = String(jobId || "").trim();
+  const job = await prisma.voterImportJob.findUnique({ where: { id: safeJobId } });
+  if (!job) throw Object.assign(new Error("Import job not found."), { status: 404 });
+
+  if (job.status === "cancelled" && job.cancelRequested) {
+    return syncImportJobStats(prisma, safeJobId, { onAudit });
+  }
+  if (
+    job.status === "completed" ||
+    job.status === "completed_with_errors" ||
+    job.status === "failed"
+  ) {
+    throw Object.assign(
+      new Error(`Import job has already finished (${job.status}) and cannot be cancelled.`),
+      { status: 409 }
+    );
+  }
+
+  const now = new Date();
+  const actor = String(cancelledBy || "admin").slice(0, 120);
+
+  // Broadcast cancel immediately to all server instances & workers via shared Redis.
+  await cacheSet(controlCacheKey(safeJobId), "cancel", CONTROL_CACHE_TTL_SECONDS).catch(() => {});
+
+  // Set sticky cancelled state in the database FIRST so no worker can claim new batches.
+  await prisma.voterImportJob.update({
+    where: { id: safeJobId },
+    data: {
+      status: "cancelled",
+      cancelRequested: true,
+      stopRequested: false,
+      cancelledBy: actor,
+      cancelledAt: now,
+      completedAt: now,
+    },
+  });
+
+  // Cancel all remaining pending/failed batches and release their raw CSV payloads immediately.
+  const cancelledResult = await prisma.voterImportBatch.updateMany({
+    where: { jobId: safeJobId, status: { in: ["pending", "failed"] } },
+    data: {
+      status: "cancelled",
+      rows: [],
+      lockedAt: null,
+      lockedBy: null,
+      completedAt: now,
+    },
+  });
+
+  const synced = await syncImportJobStats(prisma, safeJobId, { onAudit });
+
+  if (typeof onAudit === "function") {
+    await onAudit(
+      "Cancelled voter import",
+      `Job "${synced?.fileName || job.fileName}" permanently cancelled by ${actor} at ${now.toISOString()} (${synced?.insertedCount || 0} added, ${synced?.updatedCount || 0} updated preserved; ${cancelledResult?.count || 0} remaining batches cancelled)`,
+      { mandatory: true }
+    ).catch(() => {});
+  }
+
+  return synced;
+};
+
+export const retryFailedImportJob = async (prisma, jobId, { onAudit } = {}) => {
+  const safeJobId = String(jobId || "").trim();
+  const job = await prisma.voterImportJob.findUnique({ where: { id: safeJobId } });
+  if (!job) throw Object.assign(new Error("Import job not found."), { status: 404 });
+
+  if (job.status === "cancelled" || job.cancelRequested) {
+    throw Object.assign(
+      new Error("Cancelled imports cannot be retried or resumed. Start a new import instead."),
+      { status: 409 }
+    );
+  }
+
+  await cacheDelByPrefix(controlCacheKey(safeJobId)).catch(() => {});
+
+  await prisma.voterImportBatch.updateMany({
+    where: { jobId: safeJobId, status: "failed" },
     data: {
       status: "pending",
       attempts: 0,
@@ -420,18 +779,53 @@ export const retryFailedImportJob = async (prisma, jobId) => {
   });
 
   await prisma.voterImportJob.update({
-    where: { id: String(jobId) },
+    where: { id: safeJobId },
     data: {
       status: "queued",
+      stopRequested: false,
       completedAt: null,
       lastError: null,
     },
   });
 
-  return syncImportJobStats(prisma, String(jobId));
+  return syncImportJobStats(prisma, safeJobId, { onAudit });
+};
+
+const releaseHaltedBatch = async (prisma, batch, signal, { onAudit } = {}) => {
+  if (signal === "cancel") {
+    await prisma.voterImportBatch.update({
+      where: { id: batch.id },
+      data: {
+        status: "cancelled",
+        rows: [],
+        lockedAt: null,
+        lockedBy: null,
+        completedAt: new Date(),
+      },
+    });
+  } else {
+    await prisma.voterImportBatch.update({
+      where: { id: batch.id },
+      data: {
+        status: "pending",
+        attempts: Math.max((Number(batch.attempts) || 1) - 1, 0),
+        nextAttemptAt: new Date(),
+        lockedAt: null,
+        lockedBy: null,
+      },
+    });
+  }
+  await syncImportJobStats(prisma, batch.jobId, { onAudit });
+  return { status: signal === "cancel" ? "cancelled" : "stopped" };
 };
 
 const runSingleBatch = async (prisma, batch, { onCacheInvalidate, onAudit } = {}) => {
+  // Check stop/cancel signal immediately after claim before parsing rows.
+  const preSignal = await getJobControlSignal(prisma, batch.jobId);
+  if (preSignal) {
+    return releaseHaltedBatch(prisma, batch, preSignal, { onAudit });
+  }
+
   const job = await prisma.voterImportJob.findUnique({
     where: { id: batch.jobId },
     select: { id: true, defaultStatus: true },
@@ -444,6 +838,12 @@ const runSingleBatch = async (prisma, batch, { onCacheInvalidate, onAudit } = {}
       await prepareImportBatchRows(rawRows, defaultStatus);
 
     await yieldEventLoop();
+
+    // Double-check stop/cancel right before committing the batch write.
+    const midSignal = await getJobControlSignal(prisma, batch.jobId);
+    if (midSignal) {
+      return releaseHaltedBatch(prisma, batch, midSignal, { onAudit });
+    }
 
     let insertedCount = 0;
     let updatedCount = 0;
@@ -492,6 +892,12 @@ const runSingleBatch = async (prisma, batch, { onCacheInvalidate, onAudit } = {}
     await syncImportJobStats(prisma, batch.jobId, { onAudit });
     return { status: "completed", insertedCount, updatedCount, skippedCount, duplicateCount, errorCount: writeErrorCount };
   } catch (err) {
+    // Respect cancellation/stop if it happened during the failed attempt.
+    const postSignal = await getJobControlSignal(prisma, batch.jobId);
+    if (postSignal) {
+      return releaseHaltedBatch(prisma, batch, postSignal, { onAudit });
+    }
+
     const attempts = Number(batch.attempts) || 1;
     const maxAttempts = Number(batch.maxAttempts) || DEFAULT_MAX_ATTEMPTS;
     const exhausted = attempts >= maxAttempts;
@@ -525,7 +931,15 @@ export const processPendingImportBatches = async (
   } = {}
 ) => {
   if (!prisma?.voterImportBatch || !prisma?.voter?.bulkUpsert) {
-    return { processed: 0, completed: 0, failed: 0, retried: 0 };
+    return { processed: 0, completed: 0, failed: 0, retried: 0, halted: 0 };
+  }
+
+  // If targeting a specific job, bail out immediately if stopped or cancelled.
+  if (jobId) {
+    const signal = await getJobControlSignal(prisma, jobId);
+    if (signal) {
+      return { processed: 0, completed: 0, failed: 0, retried: 0, halted: 1 };
+    }
   }
 
   const limit = Math.max(1, Math.min(Number(maxBatches) || 4, 20));
@@ -535,13 +949,26 @@ export const processPendingImportBatches = async (
   let completed = 0;
   let failed = 0;
   let retried = 0;
+  let halted = 0;
 
   while (processed < limit && !workerShuttingDown) {
+    let excludeJobIds = [];
+    if (jobId) {
+      const signal = await getJobControlSignal(prisma, jobId);
+      if (signal) {
+        halted += 1;
+        break;
+      }
+    } else {
+      excludeJobIds = await getHaltedJobIds(prisma);
+    }
+
     const batch = await prisma.voterImportBatch.claimNextBatch({
       workerId,
       now: new Date(),
       staleBefore,
       jobId,
+      excludeJobIds,
     });
     if (!batch) break;
 
@@ -549,12 +976,17 @@ export const processPendingImportBatches = async (
     const outcome = await runSingleBatch(prisma, batch, { onCacheInvalidate, onAudit });
     if (outcome.status === "completed") completed += 1;
     else if (outcome.status === "failed") failed += 1;
-    else retried += 1;
+    else if (outcome.status === "cancelled" || outcome.status === "stopped") {
+      halted += 1;
+      if (jobId) break;
+    } else {
+      retried += 1;
+    }
 
     await yieldEventLoop();
   }
 
-  return { processed, completed, failed, retried };
+  return { processed, completed, failed, retried, halted };
 };
 
 export const triggerVoterImportTick = () => {

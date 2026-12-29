@@ -72,15 +72,18 @@ import {
 } from "./smsQueueService.js";
 import {
   IMPORT_BATCH_SIZE_MAX,
+  cancelImportJob,
   createImportJob,
   drainVoterImportWorker,
   enqueueImportBatch,
   finalizeImportJob,
   processPendingImportBatches,
+  resumeImportJob,
   retryFailedImportJob,
   runFastDirectVoterImport,
   serializeImportJob,
   startVoterImportWorker,
+  stopImportJob,
   stopVoterImportWorker,
   syncImportJobStats,
   triggerVoterImportTick,
@@ -366,6 +369,9 @@ const MANDATORY_AUDIT_EVENTS = new Set([
   "Created role",
   "Updated role",
   "Deleted role",
+  "Stopped voter import",
+  "Resumed voter import",
+  "Cancelled voter import",
 ]);
 
 const isMandatoryAuditEvent = (event, meta = null) => {
@@ -3358,6 +3364,16 @@ app.post("/api/voters/import/jobs/:jobId/tick", requirePermission("voters:import
   const job = await prisma.voterImportJob.findUnique({ where: { id: jobId } });
   if (!job) return res.status(404).json({ message: "Import job not found." });
 
+  if (
+    job.status === "stopped" ||
+    job.stopRequested ||
+    job.status === "cancelled" ||
+    job.cancelRequested
+  ) {
+    const latest = await syncImportJobStats(prisma, jobId, { onAudit: logAudit });
+    return res.json(serializeImportJob(latest || job));
+  }
+
   await processPendingImportBatches(prisma, {
     jobId,
     maxBatches: 2,
@@ -3368,9 +3384,49 @@ app.post("/api/voters/import/jobs/:jobId/tick", requirePermission("voters:import
   res.json(serializeImportJob(latest || job));
 }));
 
+app.post("/api/voters/import/jobs/:jobId/stop", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  const stopped = await stopImportJob(prisma, jobId, {
+    stoppedBy: req.adminUser?.username || "admin",
+    onAudit: logAudit,
+  });
+  await invalidateVoterCaches();
+  res.json(serializeImportJob(stopped));
+}));
+
+app.post("/api/voters/import/jobs/:jobId/resume", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  const resumed = await resumeImportJob(prisma, jobId, {
+    resumedBy: req.adminUser?.username || "admin",
+    onAudit: logAudit,
+  });
+  if (process.env.VERCEL === "1") {
+    await processPendingImportBatches(prisma, {
+      jobId,
+      maxBatches: 2,
+      onCacheInvalidate: invalidateVoterCaches,
+      onAudit: logAudit,
+    });
+    const latest = await syncImportJobStats(prisma, jobId, { onAudit: logAudit });
+    return res.json(serializeImportJob(latest || resumed));
+  }
+  triggerVoterImportTick();
+  res.json(serializeImportJob(resumed));
+}));
+
+app.post("/api/voters/import/jobs/:jobId/cancel", requirePermission("voters:import"), asyncHandler(async (req, res) => {
+  const jobId = String(req.params.jobId || "").trim();
+  const cancelled = await cancelImportJob(prisma, jobId, {
+    cancelledBy: req.adminUser?.username || "admin",
+    onAudit: logAudit,
+  });
+  await invalidateVoterCaches();
+  res.json(serializeImportJob(cancelled));
+}));
+
 app.post("/api/voters/import/jobs/:jobId/retry", requirePermission("voters:import"), asyncHandler(async (req, res) => {
   const jobId = String(req.params.jobId || "").trim();
-  const job = await retryFailedImportJob(prisma, jobId);
+  const job = await retryFailedImportJob(prisma, jobId, { onAudit: logAudit });
   if (process.env.VERCEL === "1") {
     await processPendingImportBatches(prisma, {
       jobId,
@@ -4852,6 +4908,10 @@ app.use((error, _req, res, _next) => {
   }
   if (error.code === "P2003") {
     return res.status(400).json({ message: "Related record could not be found." });
+  }
+  const explicitStatus = Number(error?.status || error?.statusCode);
+  if (Number.isInteger(explicitStatus) && explicitStatus >= 400 && explicitStatus < 500) {
+    return res.status(explicitStatus).json({ message: error.message || "Request rejected." });
   }
   console.error(error);
   res.status(500).json({ message: "Server error. Please try again." });

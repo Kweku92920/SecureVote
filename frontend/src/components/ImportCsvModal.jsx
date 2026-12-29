@@ -9,9 +9,13 @@ import {
   RotateCcw,
   FileSpreadsheet,
   ArrowRight,
+  PauseCircle,
+  Play,
+  Ban,
 } from "lucide-react";
 import { Badge, Button, FieldError, Modal } from "./ui";
 import { api } from "../lib/api";
+import { useConfirm } from "../context/ConfirmContext";
 
 const CHUNK_BYTES = 256 * 1024; // 256 KB streaming slices
 const IMPORT_BATCH_SIZE = 500; // Controlled 500-row bulkWrite batches
@@ -95,7 +99,8 @@ const uploadBatchWithRetry = async (jobId, batchIndex, rows, isAborted) => {
     } catch (err) {
       lastError = err;
       const msg = String(err?.message || "");
-      const isClientRejection = /between 1 and|not found|invalid|unauthorized|forbidden/i.test(msg);
+      const isClientRejection =
+        /between 1 and|not found|invalid|unauthorized|forbidden|cancelled|stopped/i.test(msg);
       if (isClientRejection) throw err;
       attempt += 1;
       if (attempt < MAX_UPLOAD_RETRIES) {
@@ -108,10 +113,26 @@ const uploadBatchWithRetry = async (jobId, batchIndex, rows, isAborted) => {
 
 const formatCount = (val) => Number(val || 0).toLocaleString();
 
+const formatTimestamp = (value) => {
+  if (!value) return "";
+  try {
+    return new Date(value).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+};
+
 const STATUS_META = {
   uploading: { label: "Uploading", tone: "indigo" },
   queued: { label: "Queued", tone: "indigo" },
   processing: { label: "Processing", tone: "cyan" },
+  stopped: { label: "Stopped", tone: "warning" },
+  cancelled: { label: "Cancelled", tone: "danger" },
   completed: { label: "Completed", tone: "success" },
   completed_with_errors: { label: "Completed with issues", tone: "warning" },
   failed: { label: "Failed", tone: "danger" },
@@ -120,7 +141,15 @@ const STATUS_META = {
 const isTerminalStatus = (status) =>
   status === "completed" ||
   status === "completed_with_errors" ||
-  status === "failed";
+  status === "failed" ||
+  status === "cancelled";
+
+const shouldPollJob = (job) => {
+  if (!job?.id) return false;
+  if (job.isStopping || job.isCancelling) return true;
+  if (job.status === "stopped" || isTerminalStatus(job.status)) return false;
+  return job.status === "uploading" || job.status === "queued" || job.status === "processing";
+};
 
 const ImportCsvModal = ({
   isOpen,
@@ -130,6 +159,7 @@ const ImportCsvModal = ({
   onJobUpdated,
   onJobComplete,
 }) => {
+  const confirm = useConfirm();
   const [autoVerify, setAutoVerify] = useState(true);
   const [dragActive, setDragActive] = useState(false);
   const [phase, setPhase] = useState("idle"); // idle | uploading | tracking
@@ -143,9 +173,13 @@ const ImportCsvModal = ({
   });
   const [job, setJob] = useState(null);
   const [retrying, setRetrying] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState("");
   const fileRef = useRef(null);
-  const abortRef = useRef(false);
+  const abortModeRef = useRef(null); // null | "stop" | "cancel"
+  const activeJobIdRef = useRef("");
   const notifiedDoneRef = useRef("");
   const stalledPollsRef = useRef(0);
   const lastProgressRef = useRef({ processedBatches: -1, processedCount: -1 });
@@ -154,6 +188,10 @@ const ImportCsvModal = ({
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
+
+  useEffect(() => {
+    activeJobIdRef.current = job?.id || "";
+  }, [job?.id]);
 
   // Reset or attach initialJob whenever modal opens/closes
   useEffect(() => {
@@ -184,9 +222,12 @@ const ImportCsvModal = ({
     }
   }, [isOpen, initialJob]);
 
-  // Poll durable job while modal is open and job is actively running
+  // Poll durable job while modal is open and job is actively running or settling after stop/cancel
+  const pollActive = isOpen && phase === "tracking" && shouldPollJob(job);
+  const pollJobId = job?.id || "";
+
   useEffect(() => {
-    if (!isOpen || phase !== "tracking" || !job?.id || isTerminalStatus(job.status)) {
+    if (!pollActive || !pollJobId) {
       return undefined;
     }
 
@@ -195,7 +236,7 @@ const ImportCsvModal = ({
 
     const poll = async () => {
       try {
-        let nextJob = await api.get(`/voters/import/jobs/${job.id}`);
+        let nextJob = await api.get(`/voters/import/jobs/${pollJobId}`);
         if (cancelled) return;
 
         const prev = lastProgressRef.current;
@@ -209,12 +250,16 @@ const ImportCsvModal = ({
             processedBatches: nextJob.processedBatches,
             processedCount: nextJob.processedCount,
           };
-        } else if (nextJob.status === "queued" || nextJob.status === "processing") {
+        } else if (
+          (nextJob.status === "queued" || nextJob.status === "processing") &&
+          !nextJob.stopRequested &&
+          !nextJob.cancelRequested
+        ) {
           stalledPollsRef.current += 1;
           if (stalledPollsRef.current >= 2) {
             stalledPollsRef.current = 0;
             nextJob = await api
-              .post(`/voters/import/jobs/${job.id}/tick`, {})
+              .post(`/voters/import/jobs/${pollJobId}/tick`, {})
               .catch(() => nextJob);
           }
         }
@@ -223,11 +268,14 @@ const ImportCsvModal = ({
         setJob(nextJob);
         onJobUpdated?.(nextJob);
 
-        if (isTerminalStatus(nextJob.status)) {
+        if (isTerminalStatus(nextJob.status) && !nextJob.isCancelling) {
           if (notifiedDoneRef.current !== nextJob.id) {
             notifiedDoneRef.current = nextJob.id;
             onJobComplete?.(nextJob);
           }
+          return;
+        }
+        if (nextJob.status === "stopped" && !nextJob.isStopping) {
           return;
         }
       } catch (err) {
@@ -245,12 +293,12 @@ const ImportCsvModal = ({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [isOpen, phase, job?.id, job?.status, onJobUpdated, onJobComplete]);
+  }, [pollActive, pollJobId, onJobUpdated, onJobComplete]);
 
   const startStreamingImport = async (file) => {
     if (!file) return;
     setError("");
-    abortRef.current = false;
+    abortModeRef.current = null;
     notifiedDoneRef.current = "";
     stalledPollsRef.current = 0;
     lastProgressRef.current = { processedBatches: -1, processedCount: -1 };
@@ -281,19 +329,26 @@ const ImportCsvModal = ({
     let isFirstChunk = true;
 
     const flushBatch = async () => {
-      if (!batchBuffer.length) return;
+      if (!batchBuffer.length || abortModeRef.current) return;
       if (!createdJob) {
         createdJob = await api.post("/voters/import/jobs", {
           fileName,
           defaultStatus: defaultStatusLabel,
           totalExpected: 0,
         });
+        activeJobIdRef.current = createdJob.id;
         setJob(createdJob);
         onJobStarted?.(createdJob);
       }
+      if (abortModeRef.current) return;
       const rowsToSend = batchBuffer;
       batchBuffer = [];
-      await uploadBatchWithRetry(createdJob.id, batchIndex, rowsToSend, () => abortRef.current);
+      await uploadBatchWithRetry(
+        createdJob.id,
+        batchIndex,
+        rowsToSend,
+        () => Boolean(abortModeRef.current)
+      );
       batchIndex += 1;
       uploadedRows += rowsToSend.length;
       setUploadStats({
@@ -307,6 +362,7 @@ const ImportCsvModal = ({
     };
 
     const processLine = async (rawLine) => {
+      if (abortModeRef.current) return;
       const line = rawLine.trim();
       if (!line) return;
       const cells = splitCsvLine(line);
@@ -327,7 +383,7 @@ const ImportCsvModal = ({
 
     try {
       while (offset < fileSize) {
-        if (abortRef.current) break;
+        if (abortModeRef.current) break;
         const slice = file.slice(offset, offset + CHUNK_BYTES);
         const buf = await slice.arrayBuffer();
         offset += buf.byteLength || CHUNK_BYTES;
@@ -343,7 +399,7 @@ const ImportCsvModal = ({
         carry = lines.pop() || "";
 
         for (let i = 0; i < lines.length; i += 1) {
-          if (abortRef.current) break;
+          if (abortModeRef.current) break;
           await processLine(lines[i]);
         }
 
@@ -356,22 +412,20 @@ const ImportCsvModal = ({
           skippedLocal,
         });
 
-        // Yield to keep the browser responsive during large CSV parsing
         await delay(0);
       }
 
-      if (!abortRef.current) {
+      if (!abortModeRef.current) {
         const tail = decoder.decode();
         const finalLine = carry + tail;
         if (finalLine.trim()) {
           await processLine(finalLine);
         }
         await flushBatch();
-      } else if (createdJob && batchBuffer.length) {
+      } else {
         batchBuffer = [];
       }
 
-      // Release parser buffers immediately
       carry = "";
       batchBuffer = [];
       decoder = null;
@@ -379,10 +433,44 @@ const ImportCsvModal = ({
       if (!createdJob) {
         setPhase("idle");
         setError(
-          abortRef.current
-            ? "Upload cancelled before any valid records were queued."
-            : "No valid voter rows found. Include columns: name, phone."
+          abortModeRef.current === "cancel"
+            ? "Import cancelled before any voter records were uploaded."
+            : abortModeRef.current === "stop"
+              ? "Import stopped before any voter records were uploaded."
+              : "No valid voter rows found. Include columns: name, phone."
         );
+        return;
+      }
+
+      const mode = abortModeRef.current;
+      if (mode === "cancel") {
+        const cancelledJob = await api.post(`/voters/import/jobs/${createdJob.id}/cancel`, {});
+        setJob(cancelledJob);
+        onJobUpdated?.(cancelledJob);
+        setPhase("tracking");
+        if (!cancelledJob.isCancelling && notifiedDoneRef.current !== cancelledJob.id) {
+          notifiedDoneRef.current = cancelledJob.id;
+          onJobComplete?.(cancelledJob);
+        }
+        return;
+      }
+
+      if (mode === "stop") {
+        const stoppedJob = await api.post(`/voters/import/jobs/${createdJob.id}/stop`, {});
+        await api
+          .post(`/voters/import/jobs/${createdJob.id}/finalize`, {
+            totalBatches: batchIndex,
+            totalExpected: uploadedRows,
+          })
+          .then((finalized) => {
+            setJob(finalized);
+            onJobUpdated?.(finalized);
+          })
+          .catch(() => {
+            setJob(stoppedJob);
+            onJobUpdated?.(stoppedJob);
+          });
+        setPhase("tracking");
         return;
       }
 
@@ -395,29 +483,50 @@ const ImportCsvModal = ({
       onJobUpdated?.(finalized);
       setPhase("tracking");
 
-      if (abortRef.current) {
-        setError(
-          `Upload stopped early. Processing the ${formatCount(uploadedRows)} voter records already queued.`
-        );
-      }
-
       if (isTerminalStatus(finalized.status) && notifiedDoneRef.current !== finalized.id) {
         notifiedDoneRef.current = finalized.id;
         onJobComplete?.(finalized);
       }
     } catch (err) {
       batchBuffer = [];
-      if (createdJob && batchIndex > 0) {
-        try {
-          const partial = await api.post(`/voters/import/jobs/${createdJob.id}/finalize`, {
-            totalBatches: batchIndex,
-            totalExpected: uploadedRows,
-          });
-          setJob(partial);
-          onJobUpdated?.(partial);
+      const mode = abortModeRef.current;
+      if (createdJob) {
+        if (mode === "cancel") {
+          const cancelledJob = await api
+            .post(`/voters/import/jobs/${createdJob.id}/cancel`, {})
+            .catch(() => null);
+          if (cancelledJob) {
+            setJob(cancelledJob);
+            onJobUpdated?.(cancelledJob);
+          }
           setPhase("tracking");
-        } catch {
+          return;
+        }
+        if (mode === "stop") {
+          const stoppedJob = await api
+            .post(`/voters/import/jobs/${createdJob.id}/stop`, {})
+            .catch(() => null);
+          if (stoppedJob) {
+            setJob(stoppedJob);
+            onJobUpdated?.(stoppedJob);
+          }
           setPhase("tracking");
+          return;
+        }
+        if (batchIndex > 0) {
+          try {
+            const partial = await api.post(`/voters/import/jobs/${createdJob.id}/finalize`, {
+              totalBatches: batchIndex,
+              totalExpected: uploadedRows,
+            });
+            setJob(partial);
+            onJobUpdated?.(partial);
+            setPhase("tracking");
+          } catch {
+            setPhase("tracking");
+          }
+        } else {
+          setPhase("idle");
         }
       } else {
         setPhase("idle");
@@ -425,6 +534,84 @@ const ImportCsvModal = ({
       setError(err?.message || "Could not import CSV file.");
     } finally {
       if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const handleStopImport = async () => {
+    if (stopping || cancelling) return;
+    const targetId = activeJobIdRef.current || job?.id;
+
+    if (phase === "uploading") {
+      abortModeRef.current = "stop";
+      if (!targetId) return;
+    }
+
+    if (!targetId) return;
+    try {
+      setStopping(true);
+      setError("");
+      const updated = await api.post(`/voters/import/jobs/${targetId}/stop`, {});
+      setJob(updated);
+      onJobUpdated?.(updated);
+    } catch (err) {
+      setError(err?.message || "Unable to stop import.");
+    } finally {
+      setStopping(false);
+    }
+  };
+
+  const handleResumeImport = async () => {
+    if (!job?.id || resuming || cancelling) return;
+    try {
+      setResuming(true);
+      setError("");
+      notifiedDoneRef.current = "";
+      stalledPollsRef.current = 0;
+      const updated = await api.post(`/voters/import/jobs/${job.id}/resume`, {});
+      setJob(updated);
+      onJobUpdated?.(updated);
+      setPhase("tracking");
+    } catch (err) {
+      setError(err?.message || "Unable to resume import.");
+    } finally {
+      setResuming(false);
+    }
+  };
+
+  const handleCancelImport = async () => {
+    if (cancelling) return;
+    const targetId = activeJobIdRef.current || job?.id;
+    const confirmed = await confirm({
+      title: "Cancel voter import?",
+      message:
+        "This will permanently stop the import and cancel all remaining batches. Voters that have already been imported will be kept safely and will not be deleted. Cancelled imports cannot be resumed.",
+      confirmText: "Cancel import",
+      cancelText: "Keep running",
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    if (phase === "uploading") {
+      abortModeRef.current = "cancel";
+      if (!targetId) return;
+    }
+
+    if (!targetId) return;
+    try {
+      setCancelling(true);
+      setError("");
+      const updated = await api.post(`/voters/import/jobs/${targetId}/cancel`, {});
+      setJob(updated);
+      onJobUpdated?.(updated);
+      setPhase("tracking");
+      if (!updated.isCancelling && notifiedDoneRef.current !== updated.id) {
+        notifiedDoneRef.current = updated.id;
+        onJobComplete?.(updated);
+      }
+    } catch (err) {
+      setError(err?.message || "Unable to cancel import.");
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -446,12 +633,8 @@ const ImportCsvModal = ({
     }
   };
 
-  const handleStopUpload = () => {
-    abortRef.current = true;
-  };
-
   const handleReset = () => {
-    abortRef.current = false;
+    abortModeRef.current = null;
     setError("");
     setJob(null);
     setPhase("idle");
@@ -500,6 +683,8 @@ const ImportCsvModal = ({
   const processingPct = Number(job?.progressPct || 0);
   const meta = STATUS_META[job?.status] || STATUS_META.queued;
   const finished = job && isTerminalStatus(job.status);
+  const isStopped = job?.status === "stopped";
+  const isCancelled = job?.status === "cancelled";
 
   return (
     <Modal
@@ -518,19 +703,72 @@ const ImportCsvModal = ({
       footer={
         phase === "uploading" ? (
           <>
-            <span className="text-[12.5px] text-[var(--sv-text-muted)] sm:mr-auto">
-              Keep this window open while uploading file chunks.
+            <span className="text-[12px] text-[var(--sv-text-muted)] sm:mr-auto">
+              You can stop or cancel safely at any time.
             </span>
-            <Button variant="danger" size="sm" onClick={handleStopUpload}>
-              Stop upload
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={stopping}
+              disabled={cancelling}
+              onClick={handleStopImport}
+            >
+              <PauseCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              Stop Import
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              loading={cancelling}
+              disabled={stopping}
+              onClick={handleCancelImport}
+            >
+              <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+              Cancel Import
             </Button>
           </>
         ) : phase === "tracking" ? (
-          <>
-            {finished && (
+          <div className="flex flex-wrap items-center justify-end gap-2 w-full">
+            {(finished || isStopped) && (
               <Button variant="ghost" size="sm" onClick={handleReset} className="sm:mr-auto">
                 <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                 Import another file
+              </Button>
+            )}
+            {job?.canStop && (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={stopping}
+                disabled={cancelling}
+                onClick={handleStopImport}
+              >
+                <PauseCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                Stop Import
+              </Button>
+            )}
+            {job?.canResume && (
+              <Button
+                variant="primary"
+                size="sm"
+                loading={resuming}
+                disabled={cancelling}
+                onClick={handleResumeImport}
+              >
+                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                Resume Import
+              </Button>
+            )}
+            {job?.canCancel && (
+              <Button
+                variant="danger"
+                size="sm"
+                loading={cancelling}
+                disabled={stopping || resuming}
+                onClick={handleCancelImport}
+              >
+                <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                Cancel Import
               </Button>
             )}
             {job?.canRetry && (
@@ -544,15 +782,15 @@ const ImportCsvModal = ({
                 Retry failed batches
               </Button>
             )}
-            <Button variant={finished ? "primary" : "secondary"} onClick={onClose}>
-              {finished ? "Done" : (
+            <Button variant={finished ? "primary" : "secondary"} size="sm" onClick={onClose}>
+              {finished || isStopped ? "Done" : (
                 <>
                   Run in background
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </>
               )}
             </Button>
-          </>
+          </div>
         ) : (
           <>
             <Button variant="ghost" size="sm" onClick={downloadSample} className="sm:mr-auto">
@@ -682,15 +920,19 @@ const ImportCsvModal = ({
                     className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${
                       job.status === "completed"
                         ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                        : job.status === "completed_with_errors"
+                        : job.status === "completed_with_errors" || job.status === "stopped"
                           ? "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
-                          : job.status === "failed"
+                          : job.status === "failed" || job.status === "cancelled"
                             ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
                             : "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
                     }`}
                   >
                     {job.status === "completed" ? (
                       <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                    ) : job.status === "stopped" ? (
+                      <PauseCircle className="w-5 h-5" aria-hidden="true" />
+                    ) : job.status === "cancelled" ? (
+                      <Ban className="w-5 h-5" aria-hidden="true" />
                     ) : job.status === "completed_with_errors" ? (
                       <AlertTriangle className="w-5 h-5" aria-hidden="true" />
                     ) : job.status === "failed" ? (
@@ -710,6 +952,9 @@ const ImportCsvModal = ({
                     <p className="text-[12px] text-[var(--sv-text-muted)] tabular-nums mt-0.5">
                       Batches {formatCount(job.processedBatches)} of{" "}
                       {formatCount(job.totalBatches || job.receivedBatches)}
+                      {job.cancelledBatches > 0
+                        ? ` · ${formatCount(job.cancelledBatches)} cancelled`
+                        : ""}
                       {job.totalExpected > 0
                         ? ` · ${formatCount(job.processedCount)} / ${formatCount(job.totalExpected)} processed`
                         : ""}
@@ -728,14 +973,40 @@ const ImportCsvModal = ({
                 className={`w-full h-2.5 overflow-hidden rounded-full appearance-none [&::-webkit-progress-bar]:bg-[var(--sv-surface)] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:transition-all [&::-moz-progress-bar]:rounded-full ${
                   job.status === "completed"
                     ? "[&::-webkit-progress-value]:bg-emerald-500 [&::-moz-progress-bar]:bg-emerald-500"
-                    : job.status === "completed_with_errors"
+                    : job.status === "completed_with_errors" || job.status === "stopped"
                       ? "[&::-webkit-progress-value]:bg-amber-500 [&::-moz-progress-bar]:bg-amber-500"
-                      : job.status === "failed"
+                      : job.status === "failed" || job.status === "cancelled"
                         ? "[&::-webkit-progress-value]:bg-red-500 [&::-moz-progress-bar]:bg-red-500"
                         : "[&::-webkit-progress-value]:bg-indigo-600 [&::-moz-progress-bar]:bg-indigo-600"
                 }`}
               />
             </div>
+
+            {isStopped && (
+              <div className="rounded-[10px] border border-amber-200 dark:border-amber-900 bg-amber-50/75 dark:bg-amber-950/30 px-3.5 py-2.5 text-[12.5px] text-amber-800 dark:text-amber-200 space-y-0.5">
+                <p className="font-semibold">
+                  {job.isStopping
+                    ? "Stopping safely after the current batch finishes…"
+                    : `Import stopped${job.stoppedBy ? ` by ${job.stoppedBy}` : ""}${job.stoppedAt ? ` · ${formatTimestamp(job.stoppedAt)}` : ""}`}
+                </p>
+                <p className="text-[12px] opacity-90">
+                  All {formatCount(Number(job.insertedCount || 0) + Number(job.updatedCount || 0))} imported or updated voter records are preserved. You can resume remaining batches without duplicates, or permanently cancel this import.
+                </p>
+              </div>
+            )}
+
+            {isCancelled && (
+              <div className="rounded-[10px] border border-red-200 dark:border-red-900 bg-red-50/75 dark:bg-red-950/30 px-3.5 py-2.5 text-[12.5px] text-red-800 dark:text-red-200 space-y-0.5">
+                <p className="font-semibold">
+                  {job.isCancelling
+                    ? "Cancelling safely after the current batch settles…"
+                    : `Import permanently cancelled${job.cancelledBy ? ` by ${job.cancelledBy}` : ""}${job.cancelledAt ? ` · ${formatTimestamp(job.cancelledAt)}` : ""}`}
+                </p>
+                <p className="text-[12px] opacity-90">
+                  {formatCount(Number(job.insertedCount || 0) + Number(job.updatedCount || 0))} already imported/updated voter records were kept safely. Remaining batches have been cancelled and will not run automatically.
+                </p>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               <div className="rounded-[10px] border border-emerald-200/80 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/25 p-2.5 text-center">
@@ -813,9 +1084,9 @@ const ImportCsvModal = ({
               </div>
             )}
 
-            {!finished && (
+            {!finished && !isStopped && (
               <p className="text-[12px] text-[var(--sv-text-muted)]">
-                Processing runs safely in the background. You can close this window and continue managing the election while batches finish.
+                Processing runs safely in the background. You can stop or cancel this import here or from the Voters page at any time.
               </p>
             )}
           </div>

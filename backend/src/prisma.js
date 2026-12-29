@@ -1814,6 +1814,14 @@ const makeCrudClient = (session = null) => {
           errorCount: 0,
           errorsPreview: [],
           lastError: null,
+          stopRequested: false,
+          cancelRequested: false,
+          stoppedBy: null,
+          stoppedAt: null,
+          cancelledBy: null,
+          cancelledAt: null,
+          resumedBy: null,
+          resumedAt: null,
           createdBy: "",
           startedAt: null,
           completedAt: null,
@@ -1915,7 +1923,7 @@ const makeCrudClient = (session = null) => {
         const result = await col.deleteMany(toMongoFilter(where), opts);
         return { count: result.deletedCount };
       },
-      claimNextBatch: async ({ workerId, now = new Date(), staleBefore, jobId } = {}) => {
+      claimNextBatch: async ({ workerId, now = new Date(), staleBefore, jobId, excludeJobIds = [] } = {}) => {
         const col = await getCollection("voterImportBatch");
         const statusClause = staleBefore
           ? {
@@ -1925,7 +1933,11 @@ const makeCrudClient = (session = null) => {
               ],
             }
           : { status: "pending", nextAttemptAt: { $lte: now } };
-        const filter = jobId ? { jobId: String(jobId), ...statusClause } : statusClause;
+        const filter = jobId
+          ? { jobId: String(jobId), ...statusClause }
+          : Array.isArray(excludeJobIds) && excludeJobIds.length > 0
+            ? { jobId: { $nin: excludeJobIds.map(String) }, ...statusClause }
+            : statusClause;
         const result = await col.findOneAndUpdate(
           filter,
           {
@@ -2115,6 +2127,14 @@ const MEMORY_DEFAULT_FIELDS = {
     errorCount: 0,
     errorsPreview: [],
     lastError: null,
+    stopRequested: false,
+    cancelRequested: false,
+    stoppedBy: null,
+    stoppedAt: null,
+    cancelledBy: null,
+    cancelledAt: null,
+    resumedBy: null,
+    resumedAt: null,
     createdBy: "",
     startedAt: null,
     completedAt: null,
@@ -2636,12 +2656,14 @@ const makeMemoryClient = () => {
     }
     return { insertedCount, updatedCount, errorCount: errors.length, errors };
   };
-  client.voterImportBatch.claimNextBatch = async ({ workerId, now = new Date(), staleBefore, jobId } = {}) => {
+  client.voterImportBatch.claimNextBatch = async ({ workerId, now = new Date(), staleBefore, jobId, excludeJobIds = [] } = {}) => {
     const nowMs = now instanceof Date ? now.getTime() : Number(now);
     const staleMs = staleBefore ? (staleBefore instanceof Date ? staleBefore.getTime() : Number(staleBefore)) : null;
+    const excluded = new Set(Array.isArray(excludeJobIds) ? excludeJobIds.map(String) : []);
     const candidates = (store.voterImportBatch || [])
       .filter((batch) => {
         if (jobId && batch.jobId !== String(jobId)) return false;
+        if (!jobId && excluded.size > 0 && excluded.has(String(batch.jobId))) return false;
         if (batch.status === "pending") {
           const nextMs = batch.nextAttemptAt instanceof Date ? batch.nextAttemptAt.getTime() : 0;
           return nextMs <= nowMs;

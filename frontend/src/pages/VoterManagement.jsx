@@ -21,6 +21,9 @@ import {
   AlertTriangle,
   XCircle,
   RotateCcw,
+  PauseCircle,
+  Play,
+  Ban,
   X,
 } from "lucide-react";
 import VoterRow from "../components/VoterRow";
@@ -38,14 +41,23 @@ const DEFAULT_STATS = { total: 0, voted: 0, notVoted: 0, turnoutPct: 0, verified
 const DISMISSED_JOB_KEY = "sv_dismissed_import_job_id";
 
 const isJobActive = (job) =>
-  Boolean(job && (job.status === "uploading" || job.status === "queued" || job.status === "processing"));
+  Boolean(
+    job &&
+      (job.status === "uploading" ||
+        job.status === "queued" ||
+        job.status === "processing" ||
+        job.isStopping ||
+        job.isCancelling)
+  );
 
 const isJobDone = (job) =>
   Boolean(
     job &&
       (job.status === "completed" ||
         job.status === "completed_with_errors" ||
-        job.status === "failed")
+        job.status === "failed" ||
+        job.status === "cancelled") &&
+      !job.isCancelling
   );
 
 const VoterManagement = ({ user }) => {
@@ -77,6 +89,9 @@ const VoterManagement = ({ user }) => {
   const [importModalJob, setImportModalJob] = useState(null);
   const [activeJob, setActiveJob] = useState(null);
   const [retryingJob, setRetryingJob] = useState(false);
+  const [stoppingJob, setStoppingJob] = useState(false);
+  const [resumingJob, setResumingJob] = useState(false);
+  const [cancellingJob, setCancellingJob] = useState(false);
   const [voters, setVoters] = useState([]);
   const [totalMatching, setTotalMatching] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -171,9 +186,11 @@ const VoterManagement = ({ user }) => {
             return "";
           }
         })();
-        const running = jobs.find(isJobActive);
-        if (running) {
-          setActiveJob(running);
+        const runningOrStopped = jobs.find(
+          (j) => isJobActive(j) || (j.status === "stopped" && j.id !== dismissedId)
+        );
+        if (runningOrStopped) {
+          setActiveJob(runningOrStopped);
           return;
         }
         const newest = jobs[0];
@@ -215,7 +232,11 @@ const VoterManagement = ({ user }) => {
             processedBatches: nextJob.processedBatches,
             processedCount: nextJob.processedCount,
           };
-        } else if (nextJob.status === "queued" || nextJob.status === "processing") {
+        } else if (
+          (nextJob.status === "queued" || nextJob.status === "processing") &&
+          !nextJob.stopRequested &&
+          !nextJob.cancelRequested
+        ) {
           stalledPollsRef.current += 1;
           if (stalledPollsRef.current >= 2 && canImport) {
             stalledPollsRef.current = 0;
@@ -237,9 +258,17 @@ const VoterManagement = ({ user }) => {
             toast.warning(
               `Import finished with issues: ${nextJob.insertedCount.toLocaleString()} added, ${nextJob.errorCount.toLocaleString()} errors.`
             );
+          } else if (nextJob.status === "cancelled") {
+            toast.info(
+              `Import cancelled. ${Number(nextJob.insertedCount || 0).toLocaleString()} added voter records were preserved.`
+            );
           } else {
             toast.error("Background voter import failed. Click Retry to resume.");
           }
+          return;
+        }
+        if (nextJob.status === "stopped" && !nextJob.isStopping) {
+          await loadVoters({ silent: true });
           return;
         }
       } catch {
@@ -284,12 +313,76 @@ const VoterManagement = ({ user }) => {
         toast.warning(
           `Import finished with issues: ${job.insertedCount.toLocaleString()} added, ${job.errorCount.toLocaleString()} errors.`
         );
+      } else if (job.status === "cancelled") {
+        toast.info(
+          `Import cancelled. ${Number(job.insertedCount || 0).toLocaleString()} added voter records were preserved.`
+        );
       } else if (job.status === "failed") {
         toast.error("Voter import failed. You can retry failed batches.");
       }
     },
     [loadVoters]
   );
+
+  const handleStopBannerJob = async () => {
+    if (!activeJob?.id || stoppingJob || cancellingJob) return;
+    try {
+      setStoppingJob(true);
+      const updated = await api.post(`/voters/import/jobs/${activeJob.id}/stop`, {});
+      setActiveJob(updated);
+      await loadVoters({ silent: true });
+      toast.info(
+        updated.isStopping
+          ? "Stopping import safely after the current batch finishes."
+          : "Voter import stopped. Imported records are preserved."
+      );
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setStoppingJob(false);
+    }
+  };
+
+  const handleResumeBannerJob = async () => {
+    if (!activeJob?.id || resumingJob || cancellingJob) return;
+    try {
+      setResumingJob(true);
+      const updated = await api.post(`/voters/import/jobs/${activeJob.id}/resume`, {});
+      stalledPollsRef.current = 0;
+      setActiveJob(updated);
+      toast.info("Resuming voter import.");
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setResumingJob(false);
+    }
+  };
+
+  const handleCancelBannerJob = async () => {
+    if (!activeJob?.id || cancellingJob) return;
+    const confirmed = await confirm({
+      title: "Cancel voter import?",
+      message:
+        "This will permanently stop the import and cancel all remaining batches. Voters that have already been imported will be kept safely and will not be deleted. Cancelled imports cannot be resumed.",
+      confirmText: "Cancel import",
+      cancelText: "Keep running",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      setCancellingJob(true);
+      const updated = await api.post(`/voters/import/jobs/${activeJob.id}/cancel`, {});
+      setActiveJob(updated);
+      await loadVoters({ silent: true });
+      toast.info(
+        `Import cancelled. ${Number(updated.insertedCount || 0).toLocaleString()} added voter records were preserved.`
+      );
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setCancellingJob(false);
+    }
+  };
 
   const handleRetryBannerJob = async () => {
     if (!activeJob?.id || retryingJob) return;
@@ -634,9 +727,9 @@ const VoterManagement = ({ user }) => {
           className={`rounded-[14px] border p-4 space-y-2.5 ${
             activeJob.status === "completed"
               ? "border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/25"
-              : activeJob.status === "completed_with_errors"
+              : activeJob.status === "completed_with_errors" || activeJob.status === "stopped"
                 ? "border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/25"
-                : activeJob.status === "failed"
+                : activeJob.status === "failed" || activeJob.status === "cancelled"
                   ? "border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/25"
                   : "border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/25"
           }`}
@@ -645,6 +738,10 @@ const VoterManagement = ({ user }) => {
             <div className="flex items-center gap-2.5 min-w-0">
               {activeJob.status === "completed" ? (
                 <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+              ) : activeJob.status === "stopped" ? (
+                <PauseCircle className="w-4.5 h-4.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+              ) : activeJob.status === "cancelled" ? (
+                <Ban className="w-4.5 h-4.5 text-red-600 dark:text-red-400 shrink-0" aria-hidden="true" />
               ) : activeJob.status === "completed_with_errors" ? (
                 <AlertTriangle className="w-4.5 h-4.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
               ) : activeJob.status === "failed" ? (
@@ -661,9 +758,9 @@ const VoterManagement = ({ user }) => {
                     tone={
                       activeJob.status === "completed"
                         ? "success"
-                        : activeJob.status === "completed_with_errors"
+                        : activeJob.status === "completed_with_errors" || activeJob.status === "stopped"
                           ? "warning"
-                          : activeJob.status === "failed"
+                          : activeJob.status === "failed" || activeJob.status === "cancelled"
                             ? "danger"
                             : "indigo"
                     }
@@ -672,9 +769,17 @@ const VoterManagement = ({ user }) => {
                       ? "Completed"
                       : activeJob.status === "completed_with_errors"
                         ? "Completed with issues"
-                        : activeJob.status === "failed"
-                          ? "Failed"
-                          : `${activeJob.progressPct || 0}%`}
+                        : activeJob.status === "stopped"
+                          ? activeJob.isStopping
+                            ? "Stopping…"
+                            : "Stopped"
+                          : activeJob.status === "cancelled"
+                            ? activeJob.isCancelling
+                              ? "Cancelling…"
+                              : "Cancelled"
+                            : activeJob.status === "failed"
+                              ? "Failed"
+                              : `${activeJob.progressPct || 0}%`}
                   </Badge>
                 </div>
                 <p className="text-[12px] text-[var(--sv-text-muted)] tabular-nums">
@@ -684,16 +789,61 @@ const VoterManagement = ({ user }) => {
                   {activeJob.errorCount > 0
                     ? ` · ${Number(activeJob.errorCount).toLocaleString()} errors`
                     : ""}
-                  {isJobActive(activeJob)
+                  {activeJob.cancelledBatches > 0
+                    ? ` · ${Number(activeJob.cancelledBatches).toLocaleString()} batches cancelled`
+                    : ""}
+                  {isJobActive(activeJob) || activeJob.status === "stopped"
                     ? ` · Batch ${Number(activeJob.processedBatches || 0)}/${Number(
                         activeJob.totalBatches || activeJob.receivedBatches || 0
                       )}`
+                    : ""}
+                  {activeJob.status === "stopped" && activeJob.stoppedBy
+                    ? ` · Stopped by ${activeJob.stoppedBy}`
+                    : ""}
+                  {activeJob.status === "cancelled" && activeJob.cancelledBy
+                    ? ` · Cancelled by ${activeJob.cancelledBy}`
                     : ""}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canImport && activeJob.canStop && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={stoppingJob}
+                  disabled={cancellingJob}
+                  onClick={handleStopBannerJob}
+                >
+                  <PauseCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                  Stop Import
+                </Button>
+              )}
+              {canImport && activeJob.canResume && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={resumingJob}
+                  disabled={cancellingJob}
+                  onClick={handleResumeBannerJob}
+                >
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  Resume
+                </Button>
+              )}
+              {canImport && activeJob.canCancel && (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  loading={cancellingJob}
+                  disabled={stoppingJob || resumingJob}
+                  onClick={handleCancelBannerJob}
+                >
+                  <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                  Cancel Import
+                </Button>
+              )}
               {canImport && activeJob.canRetry && (
                 <Button
                   variant="secondary"
@@ -715,7 +865,7 @@ const VoterManagement = ({ user }) => {
               >
                 View details
               </Button>
-              {isJobDone(activeJob) && (
+              {(isJobDone(activeJob) || (activeJob.status === "stopped" && !activeJob.isStopping)) && (
                 <button
                   type="button"
                   onClick={handleDismissBanner}
@@ -728,12 +878,18 @@ const VoterManagement = ({ user }) => {
             </div>
           </div>
 
-          {isJobActive(activeJob) && (
+          {(isJobActive(activeJob) || activeJob.status === "stopped") && (
             <progress
               max={100}
               value={Number(activeJob.progressPct || 0)}
               aria-label="Voter import job progress"
-              className="w-full h-2 overflow-hidden rounded-full appearance-none [&::-webkit-progress-bar]:bg-[var(--sv-surface)] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:bg-indigo-600 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:transition-all [&::-moz-progress-bar]:bg-indigo-600 [&::-moz-progress-bar]:rounded-full"
+              className={`w-full h-2 overflow-hidden rounded-full appearance-none [&::-webkit-progress-bar]:bg-[var(--sv-surface)] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:transition-all [&::-moz-progress-bar]:rounded-full ${
+                activeJob.status === "stopped"
+                  ? "[&::-webkit-progress-value]:bg-amber-500 [&::-moz-progress-bar]:bg-amber-500"
+                  : activeJob.status === "cancelled"
+                    ? "[&::-webkit-progress-value]:bg-red-500 [&::-moz-progress-bar]:bg-red-500"
+                    : "[&::-webkit-progress-value]:bg-indigo-600 [&::-moz-progress-bar]:bg-indigo-600"
+              }`}
             />
           )}
         </div>
