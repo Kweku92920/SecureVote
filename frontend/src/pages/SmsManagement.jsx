@@ -184,6 +184,10 @@ const SmsManagement = ({ user }) => {
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [includeAccessCode, setIncludeAccessCode] = useState(false);
+  const [includePortalUrl, setIncludePortalUrl] = useState(false);
+  const [portalUrl, setPortalUrl] = useState(() =>
+    typeof window !== "undefined" ? `${window.location.origin}/login/voter` : ""
+  );
   const [sending, setSending] = useState(false);
 
   // Activity tabs
@@ -451,17 +455,30 @@ const SmsManagement = ({ user }) => {
   }, [audience, audienceCounts, selectedVoterIds, selectedHasCodeMap]);
 
   const previewText = useMemo(() => {
-    const base = (message.trim() || "Your message to voters will appear here.")
+    let text = (message.trim() || "Your message to voters will appear here.")
       .replace(/\{\{\s*name\s*\}\}/gi, "Ama")
       .replace(/\{\{\s*fullName\s*\}\}/gi, "Ama Mensah");
     if (includeAccessCode) {
-      if (/\{\{\s*code\s*\}\}/i.test(base)) {
-        return base.replace(/\{\{\s*code\s*\}\}/gi, "[Existing secret code]");
+      if (/\{\{\s*code\s*\}\}/i.test(text)) {
+        text = text.replace(/\{\{\s*code\s*\}\}/gi, "[Existing secret code]");
+      } else {
+        text = `${text}\nAccess code: [Existing secret code]`;
       }
-      return `${base}\nAccess code: [Existing secret code]`;
+    } else {
+      text = text.replace(/\{\{\s*code\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ");
     }
-    return base.replace(/\{\{\s*code\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ").trim();
-  }, [message, includeAccessCode]);
+    const cleanUrl = portalUrl.trim();
+    if (includePortalUrl && cleanUrl) {
+      if (/\{\{\s*portalUrl\s*\}\}/i.test(text)) {
+        text = text.replace(/\{\{\s*portalUrl\s*\}\}/gi, cleanUrl);
+      } else {
+        text = `${text}\nVote here: ${cleanUrl}`;
+      }
+    } else {
+      text = text.replace(/\{\{\s*portalUrl\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ");
+    }
+    return text.trim();
+  }, [message, includeAccessCode, includePortalUrl, portalUrl]);
 
   const segmentCount = Math.max(Math.ceil(previewText.length / 160), 1);
 
@@ -576,6 +593,12 @@ const SmsManagement = ({ user }) => {
       return;
     }
 
+    const cleanPortalUrl = portalUrl.trim();
+    if (includePortalUrl && !/^https?:\/\/\S+/i.test(cleanPortalUrl)) {
+      toast.error("Enter a valid Voter Portal URL starting with http:// or https://.");
+      return;
+    }
+
     const isScheduled = sendMode === "schedule";
     const confirmed = await confirm({
       title: isScheduled
@@ -597,6 +620,8 @@ const SmsManagement = ({ user }) => {
         audience,
         voterIds: audience === "selected" ? selectedVoterIds : [],
         includeAccessCode,
+        includePortalUrl,
+        portalUrl: includePortalUrl ? cleanPortalUrl : "",
         scheduleAt: isScheduled ? scheduleAt : null,
       });
 
@@ -632,6 +657,7 @@ const SmsManagement = ({ user }) => {
       setTitle("");
       setMessage("");
       setIncludeAccessCode(false);
+      setIncludePortalUrl(false);
       if (audience === "selected") setSelectedVoterIds([]);
       await loadOverview({ silent: true });
       if (smsConfigured && smsProvider === "arkesel") {
@@ -647,14 +673,14 @@ const SmsManagement = ({ user }) => {
   if (loading) {
     return (
       <div className="space-y-5 text-left">
-        <div className="flex justify-end gap-2">
-          <Skeleton className="h-9 w-32 rounded-[10px]" />
-          <Skeleton className="h-9 w-24 rounded-[10px]" />
-        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-32 rounded-[18px]" />
           ))}
+        </div>
+        <div className="flex justify-end gap-2">
+          <Skeleton className="h-9 w-32 rounded-[10px]" />
+          <Skeleton className="h-9 w-24 rounded-[10px]" />
         </div>
         <Skeleton className="h-96 rounded-[18px]" />
       </div>
@@ -663,44 +689,6 @@ const SmsManagement = ({ user }) => {
 
   return (
     <div className="space-y-5 text-left">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={balanceInfo.loading}
-          onClick={() => loadBalance()}
-        >
-          <Wallet className="w-4 h-4" aria-hidden="true" />
-          Check balance
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={refreshing}
-          onClick={() => loadOverview({ silent: true })}
-        >
-          <RefreshCw className="w-4 h-4" aria-hidden="true" />
-          Refresh
-        </Button>
-      </div>
-
-      {!smsConfigured && (
-        <div className="rounded-[16px] border-[1.5px] border-[#D95D14]/75 dark:border-orange-400/45 bg-[#FFF5EB] dark:bg-orange-500/[0.11] p-4 flex items-start gap-3">
-          <span className="w-9 h-9 rounded-[10px] bg-[#E25E10] dark:bg-orange-500 text-white flex items-center justify-center shrink-0">
-            <AlertCircle className="w-4.5 h-4.5" aria-hidden="true" />
-          </span>
-          <div className="text-[13.5px] text-[#7A3006] dark:text-orange-200 space-y-1">
-            <p className="font-bold">Arkesel API key not configured yet</p>
-            <p className="text-[#80553B] dark:text-orange-300/85">
-              Add <span className="font-mono font-semibold">ARKESEL_API_KEY</span> and{" "}
-              <span className="font-mono font-semibold">ARKESEL_WEBHOOK_SECRET</span> in server
-              Secrets to enable live SMS delivery, balance checks, contact sync, and signed delivery
-              callbacks. Messages are still logged here safely while setup is pending.
-            </p>
-          </div>
-        </div>
-      )}
-
       {/* KPI cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
@@ -751,6 +739,44 @@ const SmsManagement = ({ user }) => {
         />
       </div>
 
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={balanceInfo.loading}
+          onClick={() => loadBalance()}
+        >
+          <Wallet className="w-4 h-4" aria-hidden="true" />
+          Check balance
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={refreshing}
+          onClick={() => loadOverview({ silent: true })}
+        >
+          <RefreshCw className="w-4 h-4" aria-hidden="true" />
+          Refresh
+        </Button>
+      </div>
+
+      {!smsConfigured && (
+        <div className="rounded-[16px] border-[1.5px] border-[#D95D14]/75 dark:border-orange-400/45 bg-[#FFF5EB] dark:bg-orange-500/[0.11] p-4 flex items-start gap-3">
+          <span className="w-9 h-9 rounded-[10px] bg-[#E25E10] dark:bg-orange-500 text-white flex items-center justify-center shrink-0">
+            <AlertCircle className="w-4.5 h-4.5" aria-hidden="true" />
+          </span>
+          <div className="text-[13.5px] text-[#7A3006] dark:text-orange-200 space-y-1">
+            <p className="font-bold">Arkesel API key not configured yet</p>
+            <p className="text-[#80553B] dark:text-orange-300/85">
+              Add <span className="font-mono font-semibold">ARKESEL_API_KEY</span> and{" "}
+              <span className="font-mono font-semibold">ARKESEL_WEBHOOK_SECRET</span> in server
+              Secrets to enable live SMS delivery, balance checks, contact sync, and signed delivery
+              callbacks. Messages are still logged here safely while setup is pending.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Main workspace grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Compose & Schedule SMS */}
@@ -761,14 +787,14 @@ const SmsManagement = ({ user }) => {
             title="Compose SMS"
             description="Send immediately or schedule an SMS directly to voters from SecureVote."
             action={
-              <div className="inline-flex rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] p-1">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)] p-1 shadow-xs">
                 <button
                   type="button"
                   onClick={() => setSendMode("now")}
-                  className={`px-3 py-1.5 rounded-[9px] text-[12.5px] font-bold transition-colors ${
+                  className={`inline-flex items-center justify-center h-8.5 px-3.5 rounded-[9px] text-[13px] font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                     sendMode === "now"
-                      ? "bg-[var(--sv-surface)] text-[var(--sv-text)] shadow-sm"
-                      : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                      : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
                   }`}
                 >
                   Send now
@@ -776,10 +802,10 @@ const SmsManagement = ({ user }) => {
                 <button
                   type="button"
                   onClick={() => setSendMode("schedule")}
-                  className={`px-3 py-1.5 rounded-[9px] text-[12.5px] font-bold transition-colors flex items-center gap-1.5 ${
+                  className={`inline-flex items-center justify-center gap-1.5 h-8.5 px-3.5 rounded-[9px] text-[13px] font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                     sendMode === "schedule"
-                      ? "bg-[var(--sv-surface)] text-[var(--sv-text)] shadow-sm"
-                      : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                      : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
                   }`}
                 >
                   <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -858,7 +884,7 @@ const SmsManagement = ({ user }) => {
                       <button
                         type="button"
                         onClick={selectAllOnPage}
-                        className="text-[12px] font-bold text-[var(--sv-accent)] hover:underline"
+                        className="text-[12px] font-semibold text-[var(--sv-accent)] hover:underline cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                       >
                         Select page
                       </button>
@@ -866,7 +892,7 @@ const SmsManagement = ({ user }) => {
                         <button
                           type="button"
                           onClick={clearSelection}
-                          className="text-[12px] font-semibold text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                          className="text-[12px] font-semibold text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                         >
                           Clear ({selectedCount})
                         </button>
@@ -947,7 +973,7 @@ const SmsManagement = ({ user }) => {
                           disabled={votersPagination.page <= 1}
                           onClick={() => setVoterPage((p) => Math.max(p - 1, 1))}
                           aria-label="Previous voters page"
-                          className="inline-flex items-center gap-0.5 h-7 px-2 rounded-lg border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] font-semibold hover:bg-[var(--sv-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          className="inline-flex items-center gap-0.5 h-7.5 px-2.5 rounded-[8px] border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] font-semibold enabled:hover:bg-[var(--sv-surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                         >
                           <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                           Prev
@@ -959,7 +985,7 @@ const SmsManagement = ({ user }) => {
                             setVoterPage((p) => Math.min(p + 1, Math.max(votersPagination.totalPages, 1)))
                           }
                           aria-label="Next voters page"
-                          className="inline-flex items-center gap-0.5 h-7 px-2 rounded-lg border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] font-semibold hover:bg-[var(--sv-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          className="inline-flex items-center gap-0.5 h-7.5 px-2.5 rounded-[8px] border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] font-semibold enabled:hover:bg-[var(--sv-surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                         >
                           Next
                           <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -984,7 +1010,7 @@ const SmsManagement = ({ user }) => {
                           setTitle(tpl.title);
                           setMessage(tpl.message);
                         }}
-                        className="px-2.5 py-1 rounded-[8px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] text-[11.5px] font-semibold text-[var(--sv-text-secondary)] hover:border-[var(--sv-accent-border)] hover:text-[var(--sv-accent)] transition-colors"
+                        className="h-7 px-2.5 rounded-[8px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] text-[11.5px] font-semibold text-[var(--sv-text-secondary)] hover:border-[var(--sv-accent-border)] hover:text-[var(--sv-accent)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                       >
                         {tpl.label}
                       </button>
@@ -1009,6 +1035,11 @@ const SmsManagement = ({ user }) => {
                         , <code className="font-mono">{"{{code}}"}</code>
                       </>
                     )}
+                    {includePortalUrl && (
+                      <>
+                        , <code className="font-mono">{"{{portalUrl}}"}</code>
+                      </>
+                    )}
                   </span>
                   <span className="tabular-nums font-medium">
                     {previewText.length} chars · {segmentCount} SMS segment
@@ -1017,27 +1048,64 @@ const SmsManagement = ({ user }) => {
                 </div>
               </div>
 
-              <label className="flex items-start gap-2.5 cursor-pointer rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] p-3">
-                <input
-                  type="checkbox"
-                  checked={includeAccessCode}
-                  onChange={(e) => setIncludeAccessCode(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded border-[var(--sv-border)] accent-indigo-600 shrink-0"
-                />
-                <span className="text-[13px] text-[var(--sv-text-secondary)]">
-                  <strong className="font-semibold text-[var(--sv-text)]">
-                    Include voter&apos;s active access code
-                  </strong>
-                  <span className="block text-[12px] text-[var(--sv-text-muted)]">
-                    Uses each verified voter&apos;s existing secret code without generating a new one. Unverified or revoked voters are excluded.
-                    {targetCount > 0 && (
-                      <span className="block mt-1 font-medium text-[var(--sv-text-secondary)] tabular-nums">
-                        {eligibleCodeCount} of {targetCount} selected recipient{targetCount === 1 ? "" : "s"} ha{eligibleCodeCount === 1 ? "s" : "ve"} an active secret code.
-                      </span>
-                    )}
+              <div className="space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] p-3">
+                  <input
+                    type="checkbox"
+                    checked={includeAccessCode}
+                    onChange={(e) => setIncludeAccessCode(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-[var(--sv-border)] accent-indigo-600 shrink-0"
+                  />
+                  <span className="text-[13px] text-[var(--sv-text-secondary)]">
+                    <strong className="font-semibold text-[var(--sv-text)]">
+                      Include voter&apos;s active access code
+                    </strong>
+                    <span className="block text-[12px] text-[var(--sv-text-muted)]">
+                      Uses each verified voter&apos;s existing secret code without generating a new one. Unverified or revoked voters are excluded.
+                      {targetCount > 0 && (
+                        <span className="block mt-1 font-medium text-[var(--sv-text-secondary)] tabular-nums">
+                          {eligibleCodeCount} of {targetCount} selected recipient{targetCount === 1 ? "" : "s"} ha{eligibleCodeCount === 1 ? "s" : "ve"} an active secret code.
+                        </span>
+                      )}
+                    </span>
                   </span>
-                </span>
-              </label>
+                </label>
+
+                <div className="rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] p-3 space-y-2.5">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includePortalUrl}
+                      onChange={(e) => setIncludePortalUrl(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded border-[var(--sv-border)] accent-indigo-600 shrink-0"
+                    />
+                    <span className="text-[13px] text-[var(--sv-text-secondary)]">
+                      <strong className="font-semibold text-[var(--sv-text)]">
+                        Include Voter Portal URL
+                      </strong>
+                      <span className="block text-[12px] text-[var(--sv-text-muted)]">
+                        Appends a direct link to the voting portal (or replaces <code className="font-mono">{"{{portalUrl}}"}</code> in your message).
+                      </span>
+                    </span>
+                  </label>
+                  {includePortalUrl && (
+                    <div className="pl-6.5">
+                      <Label htmlFor="sms-portal-url" className="text-[12px] mb-1">
+                        Voter Portal URL
+                      </Label>
+                      <Input
+                        id="sms-portal-url"
+                        type="url"
+                        value={portalUrl}
+                        onChange={(e) => setPortalUrl(e.target.value)}
+                        placeholder="https://vote.example.org/login/voter"
+                        className="h-9 text-[13px] font-mono"
+                        required={includePortalUrl}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
 
               {/* Preview */}
               <div className="rounded-[14px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] p-3.5 space-y-1">
@@ -1197,14 +1265,14 @@ const SmsManagement = ({ user }) => {
           title="Messaging Activity"
           description="Track broadcasts, scheduled SMS campaigns, and automatic post-vote confirmations."
           action={
-            <div className="inline-flex rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] p-1">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)] p-1 shadow-xs">
               <button
                 type="button"
                 onClick={() => setActivityTab("broadcasts")}
-                className={`px-3 py-1.5 rounded-[9px] text-[12.5px] font-bold transition-colors ${
+                className={`inline-flex items-center justify-center h-8.5 px-3.5 rounded-[9px] text-[13px] font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                   activityTab === "broadcasts"
-                    ? "bg-[var(--sv-surface)] text-[var(--sv-text)] shadow-sm"
-                    : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                    : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
                 }`}
               >
                 Broadcasts ({broadcasts.length})
@@ -1212,10 +1280,10 @@ const SmsManagement = ({ user }) => {
               <button
                 type="button"
                 onClick={() => setActivityTab("logs")}
-                className={`px-3 py-1.5 rounded-[9px] text-[12.5px] font-bold transition-colors ${
+                className={`inline-flex items-center justify-center h-8.5 px-3.5 rounded-[9px] text-[13px] font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                   activityTab === "logs"
-                    ? "bg-[var(--sv-surface)] text-[var(--sv-text)] shadow-sm"
-                    : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                    : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
                 }`}
               >
                 Delivery log ({deliveryLogs.length})
@@ -1278,7 +1346,7 @@ const SmsManagement = ({ user }) => {
                               <button
                                 type="button"
                                 onClick={() => openEditBroadcast(item)}
-                                className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                                className="h-8 w-8 inline-flex items-center justify-center rounded-[9px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                                 aria-label={`Edit ${item.title || "broadcast"}`}
                                 title="Edit record"
                               >
@@ -1289,7 +1357,7 @@ const SmsManagement = ({ user }) => {
                               <button
                                 type="button"
                                 onClick={() => handleDeleteBroadcast(item)}
-                                className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
+                                className="h-8 w-8 inline-flex items-center justify-center rounded-[9px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50"
                                 aria-label={`Delete ${item.title || "broadcast"}`}
                                 title="Delete record"
                               >
@@ -1372,7 +1440,7 @@ const SmsManagement = ({ user }) => {
                                 <button
                                   type="button"
                                   onClick={() => openEditLog(log)}
-                                  className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+                                  className="h-8 w-8 inline-flex items-center justify-center rounded-[9px] text-[var(--sv-text-muted)] hover:text-[var(--sv-accent)] hover:bg-[var(--sv-surface-subtle)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                                   aria-label={`Edit SMS record for ${log.recipientName || log.phone}`}
                                   title="Edit record"
                                 >
@@ -1383,7 +1451,7 @@ const SmsManagement = ({ user }) => {
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteLog(log)}
-                                  className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
+                                  className="h-8 w-8 inline-flex items-center justify-center rounded-[9px] text-[var(--sv-text-muted)] hover:text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50"
                                   aria-label={`Delete SMS record for ${log.recipientName || log.phone}`}
                                   title="Delete record"
                                 >

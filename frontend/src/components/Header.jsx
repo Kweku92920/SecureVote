@@ -48,7 +48,7 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
         <button
           type="button"
           onClick={onMenuToggle}
-          className="lg:hidden p-1.5 -ml-1 rounded-[10px] text-[var(--sv-text-secondary)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors shrink-0"
+          className="lg:hidden h-9 w-9 -ml-1 inline-flex items-center justify-center rounded-[10px] text-[var(--sv-text-secondary)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] shrink-0"
           aria-label="Open navigation menu"
         >
           <Menu className="w-5 h-5" />
@@ -80,7 +80,7 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
           type="button"
           onClick={toggleTheme}
           aria-label={isDark ? t("lightMode") : t("darkMode")}
-          className="h-9 w-9 rounded-[10px] flex items-center justify-center text-[var(--sv-text-muted)] hover:text-[var(--sv-indigo)] hover:bg-[var(--sv-surface-subtle)] transition-colors"
+          className="h-9 w-9 rounded-[10px] inline-flex items-center justify-center text-[var(--sv-text-muted)] hover:text-[var(--sv-indigo)] hover:bg-[var(--sv-surface-subtle)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] shrink-0"
         >
           {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
@@ -93,7 +93,7 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
             onClick={() => setProfileOpen((open) => !open)}
             aria-expanded={profileOpen}
             aria-haspopup="menu"
-            className="flex items-center gap-2.5 h-10 px-2 rounded-full hover:bg-[var(--sv-surface-subtle)] transition-colors"
+            className="flex items-center gap-2.5 h-10 px-2 rounded-full hover:bg-[var(--sv-surface-subtle)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
           >
             <span className="w-7.5 h-7.5 rounded-full bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center text-[11px] font-bold shrink-0 shadow-sm">
               {initials}
@@ -133,7 +133,7 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
                   setProfileOpen(false);
                   onLogout?.();
                 }}
-                className="w-full flex items-center gap-2 px-4 py-3 text-[13px] font-semibold text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors"
+                className="w-full flex items-center gap-2 px-4 py-3 text-[13px] font-semibold text-[var(--sv-danger-text)] hover:bg-[var(--sv-danger-soft)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:bg-[var(--sv-danger-soft)]"
               >
                 <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
                 {t("signOut")}

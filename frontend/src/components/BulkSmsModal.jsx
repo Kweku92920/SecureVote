@@ -69,6 +69,10 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
   const [message, setMessage] = useState("");
   const [audience, setAudience] = useState("verified");
   const [includeAccessCode, setIncludeAccessCode] = useState(false);
+  const [includePortalUrl, setIncludePortalUrl] = useState(false);
+  const [portalUrl, setPortalUrl] = useState(() =>
+    typeof window !== "undefined" ? `${window.location.origin}/login/voter` : ""
+  );
 
   const loadHistory = useCallback(async () => {
     try {
@@ -107,17 +111,30 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
       : Number(audienceCounts.verifiedWithActiveCode || 0);
 
   const previewText = useMemo(() => {
-    const base = (message.trim() || "Your pre-election announcement will appear here.")
+    let text = (message.trim() || "Your pre-election announcement will appear here.")
       .replace(/\{\{\s*name\s*\}\}/gi, "Ama")
       .replace(/\{\{\s*fullName\s*\}\}/gi, "Ama Mensah");
     if (includeAccessCode) {
-      if (/\{\{\s*code\s*\}\}/i.test(base)) {
-        return base.replace(/\{\{\s*code\s*\}\}/gi, "[Existing secret code]");
+      if (/\{\{\s*code\s*\}\}/i.test(text)) {
+        text = text.replace(/\{\{\s*code\s*\}\}/gi, "[Existing secret code]");
+      } else {
+        text = `${text}\nAccess code: [Existing secret code]`;
       }
-      return `${base}\nAccess code: [Existing secret code]`;
+    } else {
+      text = text.replace(/\{\{\s*code\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ");
     }
-    return base.replace(/\{\{\s*code\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ").trim();
-  }, [message, includeAccessCode]);
+    const cleanUrl = portalUrl.trim();
+    if (includePortalUrl && cleanUrl) {
+      if (/\{\{\s*portalUrl\s*\}\}/i.test(text)) {
+        text = text.replace(/\{\{\s*portalUrl\s*\}\}/gi, cleanUrl);
+      } else {
+        text = `${text}\nVote here: ${cleanUrl}`;
+      }
+    } else {
+      text = text.replace(/\{\{\s*portalUrl\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ");
+    }
+    return text.trim();
+  }, [message, includeAccessCode, includePortalUrl, portalUrl]);
 
   const segmentCount = Math.max(Math.ceil(previewText.length / 160), 1);
 
@@ -135,6 +152,12 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
     }
     if (targetCount === 0) {
       toast.error("There are no verified voters in the selected audience.");
+      return;
+    }
+
+    const cleanPortalUrl = portalUrl.trim();
+    if (includePortalUrl && !/^https?:\/\/\S+/i.test(cleanPortalUrl)) {
+      toast.error("Enter a valid Voter Portal URL starting with http:// or https://.");
       return;
     }
 
@@ -159,6 +182,8 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
         message: cleaned,
         audience,
         includeAccessCode,
+        includePortalUrl,
+        portalUrl: includePortalUrl ? cleanPortalUrl : "",
       });
 
       setSmsConfigured(Boolean(result.smsConfigured));
@@ -188,6 +213,7 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
       setTitle("");
       setMessage("");
       setIncludeAccessCode(false);
+      setIncludePortalUrl(false);
       await loadHistory();
       setTab("history");
       onSent?.(result);
@@ -233,17 +259,17 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
         <div
           role="tablist"
           aria-label="Bulk SMS sections"
-          className="inline-flex items-center gap-1 p-1 rounded-[10px] bg-[var(--sv-surface-subtle)] border border-[var(--sv-border)]"
+          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-[12px] bg-[var(--sv-surface)] border border-[var(--sv-border)] shadow-xs"
         >
           <button
             type="button"
             role="tab"
             aria-selected={tab === "compose"}
             onClick={() => setTab("compose")}
-            className={`px-3 py-1.5 text-[12.5px] font-semibold rounded-[8px] transition-colors ${
+            className={`inline-flex items-center justify-center h-8.5 px-3.5 text-[13px] font-semibold rounded-[9px] transition-all duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
               tab === "compose"
-                ? "bg-[var(--sv-surface)] text-[var(--sv-text)] shadow-sm"
-                : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
             }`}
           >
             Compose message
@@ -253,10 +279,10 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
             role="tab"
             aria-selected={tab === "history"}
             onClick={() => setTab("history")}
-            className={`px-3 py-1.5 text-[12.5px] font-semibold rounded-[8px] transition-colors tabular-nums ${
+            className={`inline-flex items-center justify-center h-8.5 px-3.5 text-[13px] font-semibold rounded-[9px] transition-all duration-150 whitespace-nowrap tabular-nums cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
               tab === "history"
-                ? "bg-[var(--sv-surface)] text-[var(--sv-text)] shadow-sm"
-                : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
             }`}
           >
             History ({broadcasts.length})
@@ -309,7 +335,7 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
                     key={tpl.id}
                     type="button"
                     onClick={() => applyTemplate(tpl)}
-                    className="px-2.5 py-1 text-[12px] font-medium rounded-[8px] border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] hover:bg-[var(--sv-surface-hover)] hover:text-[var(--sv-text)] transition-colors"
+                    className="h-7 px-2.5 text-[12px] font-semibold rounded-[8px] border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] hover:bg-[var(--sv-surface-hover)] hover:border-[var(--sv-accent-border)] hover:text-[var(--sv-text)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                   >
                     {tpl.label}
                   </button>
@@ -343,30 +369,72 @@ const BulkSmsModal = ({ isOpen, onClose, onSent }) => {
                     , <span className="font-mono">{"{{code}}"}</span>
                   </>
                 ) : null}
+                {includePortalUrl ? (
+                  <>
+                    , <span className="font-mono">{"{{portalUrl}}"}</span>
+                  </>
+                ) : null}
               </p>
             </div>
 
-            <label className="flex items-start gap-2.5 p-3 rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface-hover)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includeAccessCode}
-                onChange={(e) => setIncludeAccessCode(e.target.checked)}
-                className="w-4 h-4 mt-0.5 rounded-[4px] border-[var(--sv-border-strong)] accent-indigo-600 cursor-pointer"
-              />
-              <span className="text-[12.5px] text-[var(--sv-text-secondary)] leading-snug">
-                <strong className="text-[var(--sv-text)] font-semibold">
-                  Include each voter&apos;s active access code
-                </strong>{" "}
-                <span className="block text-[12px] text-[var(--sv-text-muted)]">
-                  Uses each verified voter&apos;s existing secret code without generating a new one. Unverified or revoked voters are excluded.
-                  {targetCount > 0 && (
-                    <span className="block mt-1 font-medium text-[var(--sv-text-secondary)] tabular-nums">
-                      {eligibleCodeCount} of {targetCount} verified recipient{targetCount === 1 ? "" : "s"} ha{eligibleCodeCount === 1 ? "s" : "ve"} an active secret code.
-                    </span>
-                  )}
+            <div className="space-y-2.5">
+              <label className="flex items-start gap-2.5 p-3 rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface-hover)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeAccessCode}
+                  onChange={(e) => setIncludeAccessCode(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 rounded-[4px] border-[var(--sv-border-strong)] accent-indigo-600 cursor-pointer"
+                />
+                <span className="text-[12.5px] text-[var(--sv-text-secondary)] leading-snug">
+                  <strong className="text-[var(--sv-text)] font-semibold">
+                    Include each voter&apos;s active access code
+                  </strong>{" "}
+                  <span className="block text-[12px] text-[var(--sv-text-muted)]">
+                    Uses each verified voter&apos;s existing secret code without generating a new one. Unverified or revoked voters are excluded.
+                    {targetCount > 0 && (
+                      <span className="block mt-1 font-medium text-[var(--sv-text-secondary)] tabular-nums">
+                        {eligibleCodeCount} of {targetCount} verified recipient{targetCount === 1 ? "" : "s"} ha{eligibleCodeCount === 1 ? "s" : "ve"} an active secret code.
+                      </span>
+                    )}
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+
+              <div className="p-3 rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface-hover)] space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includePortalUrl}
+                    onChange={(e) => setIncludePortalUrl(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 rounded-[4px] border-[var(--sv-border-strong)] accent-indigo-600 cursor-pointer"
+                  />
+                  <span className="text-[12.5px] text-[var(--sv-text-secondary)] leading-snug">
+                    <strong className="text-[var(--sv-text)] font-semibold">
+                      Include Voter Portal URL
+                    </strong>
+                    <span className="block text-[12px] text-[var(--sv-text-muted)]">
+                      Appends a direct link to the voting portal (or replaces <span className="font-mono">{"{{portalUrl}}"}</span> in your message).
+                    </span>
+                  </span>
+                </label>
+                {includePortalUrl && (
+                  <div className="pl-6.5">
+                    <Label htmlFor="broadcast-portal-url" className="text-[12px] mb-1">
+                      Voter Portal URL
+                    </Label>
+                    <Input
+                      id="broadcast-portal-url"
+                      type="url"
+                      value={portalUrl}
+                      onChange={(e) => setPortalUrl(e.target.value)}
+                      placeholder="https://vote.example.org/login/voter"
+                      className="h-9 text-[12.5px] font-mono"
+                      required={includePortalUrl}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
 
             {/* Sample Preview */}
             <div className="p-3.5 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-bg)] space-y-1.5">

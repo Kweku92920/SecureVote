@@ -466,7 +466,7 @@ const CandidatesManagement = ({ user }) => {
                   setDrawerOpen(false);
                   navigate("/admin/positions");
                 }}
-                className="text-[12px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                className="text-[12px] font-semibold text-[var(--sv-accent)] hover:underline cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
               >
                 Manage positions
               </button>
@@ -557,7 +557,7 @@ const CandidatesManagement = ({ user }) => {
                       type="button"
                       disabled={saving}
                       onClick={() => setForm((c) => ({ ...c, photoUrl: "" }))}
-                      className="inline-flex items-center h-8 px-2.5 rounded-[var(--sv-radius-md)] text-[12.5px] font-medium text-[var(--sv-text-muted)] hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                      className="inline-flex items-center h-8 px-2.5 rounded-[9px] text-[12.5px] font-semibold text-[var(--sv-text-muted)] enabled:hover:text-[var(--sv-danger-text)] enabled:hover:bg-[var(--sv-danger-soft)] transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50"
                     >
                       Remove photo
                     </button>

@@ -3085,6 +3085,15 @@ app.post("/api/sms/broadcast", requirePermission("sms:broadcast"), asyncHandler(
   const rawMessage = typeof req.body?.message === "string" ? req.body.message : "";
   const audience = typeof req.body?.audience === "string" ? req.body.audience.trim() : "verified";
   const includeAccessCode = Boolean(req.body?.includeAccessCode);
+  const includePortalUrl = Boolean(req.body?.includePortalUrl);
+  const rawPortalUrl = typeof req.body?.portalUrl === "string" ? req.body.portalUrl.trim() : "";
+  const fallbackBaseUrl = String(
+    process.env.APP_URL ||
+      `${req.get("x-forwarded-proto") || req.protocol || "https"}://${req.get("host") || ""}`
+  ).replace(/\/+$/, "");
+  const portalUrl = includePortalUrl
+    ? rawPortalUrl || (fallbackBaseUrl ? `${fallbackBaseUrl}/login/voter` : "")
+    : "";
   const scheduleAt = typeof req.body?.scheduleAt === "string" && req.body.scheduleAt.trim() ? req.body.scheduleAt.trim() : null;
   const voterIds = Array.isArray(req.body?.voterIds)
     ? req.body.voterIds.map((id) => String(id || "").trim()).filter(Boolean)
@@ -3108,6 +3117,8 @@ app.post("/api/sms/broadcast", requirePermission("sms:broadcast"), asyncHandler(
     audience,
     voterIds,
     includeAccessCode,
+    includePortalUrl,
+    portalUrl,
     senderId: smsSenderId,
     scheduleAt,
     sentBy: req.adminUser?.name || req.adminUser?.username || "Super Admin",

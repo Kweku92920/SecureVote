@@ -249,10 +249,10 @@ const LiveBroadcastDashboard = ({ user }) => {
                     onClick={() => handleModeChange("live_results")}
                     title="Live Election Results Mode"
                     aria-pressed={!isConfidential}
-                    className={`inline-flex items-center gap-1 h-7 px-2 sm:px-2.5 rounded-[10px] text-[11.5px] font-semibold transition-all whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1 h-7.5 px-2.5 rounded-[9px] text-[11.5px] font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
                       !isConfidential
                         ? "bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-sm"
-                        : "text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
+                        : "text-slate-600 dark:text-slate-300 enabled:hover:text-slate-950 dark:enabled:hover:text-white"
                     }`}
                   >
                     <BarChart3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -264,10 +264,10 @@ const LiveBroadcastDashboard = ({ user }) => {
                     onClick={() => handleModeChange("confidential")}
                     title="Confidential Voting Mode"
                     aria-pressed={isConfidential}
-                    className={`inline-flex items-center gap-1 h-7 px-2 sm:px-2.5 rounded-[10px] text-[11.5px] font-semibold transition-all whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1 h-7.5 px-2.5 rounded-[9px] text-[11.5px] font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${
                       isConfidential
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
+                        ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                        : "text-slate-600 dark:text-slate-300 enabled:hover:text-slate-950 dark:enabled:hover:text-white"
                     }`}
                   >
                     <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -320,7 +320,7 @@ const LiveBroadcastDashboard = ({ user }) => {
                 onClick={() => navigate("/admin/results")}
                 title="Exit broadcast mode"
                 aria-label="Exit broadcast mode"
-                className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl bg-slate-900/5 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 dark:bg-white/[0.08] dark:hover:bg-rose-500/25 dark:hover:text-rose-200 dark:hover:border-rose-400/45 border border-slate-200/90 dark:border-white/15 text-slate-700 dark:text-slate-200 flex items-center justify-center transition-colors duration-150 shrink-0"
+                className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl bg-slate-900/5 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 dark:bg-white/[0.08] dark:hover:bg-rose-500/25 dark:hover:text-rose-200 dark:hover:border-rose-400/45 border border-slate-200/90 dark:border-white/15 text-slate-700 dark:text-slate-200 flex items-center justify-center transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -382,7 +382,7 @@ const LiveBroadcastDashboard = ({ user }) => {
               <button
                 type="button"
                 onClick={() => navigate("/admin/results")}
-                className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-[13.5px] font-semibold transition-all"
+                className="inline-flex items-center gap-2 h-10 px-5 rounded-[12px] bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-[13.5px] font-semibold shadow-[0_8px_20px_-8px_rgba(79,70,229,0.55)] transition-all duration-150 active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
               >
                 <ArrowLeft className="w-4 h-4" aria-hidden="true" />
                 Back to results

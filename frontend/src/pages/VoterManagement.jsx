@@ -678,6 +678,18 @@ const VoterManagement = ({ user }) => {
 
   return (
     <div className="space-y-5 text-left">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard label="Total registered voters" value={metrics.total.toLocaleString()} tone="indigo" icon={Users} />
+        <StatCard label="Voters who voted" value={metrics.voted.toLocaleString()} tone="success" icon={Vote} />
+        <StatCard
+          label="Not voted yet"
+          value={metrics.notVoted.toLocaleString()}
+          tone={metrics.notVoted > 0 ? "orange" : "neutral"}
+          icon={Clock}
+        />
+        <StatCard label="Voter turnout" value={`${metrics.turnoutPct}%`} tone="cyan" icon={TrendingUp} />
+      </div>
+
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="relative w-full xl:max-w-xs">
           <Search
@@ -886,7 +898,7 @@ const VoterManagement = ({ user }) => {
                   type="button"
                   onClick={handleDismissBanner}
                   aria-label="Dismiss import status"
-                  className="p-1.5 rounded-[8px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface)] transition-colors cursor-pointer"
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-[9px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -917,24 +929,12 @@ const VoterManagement = ({ user }) => {
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Total registered voters" value={metrics.total.toLocaleString()} tone="indigo" icon={Users} />
-        <StatCard label="Voters who voted" value={metrics.voted.toLocaleString()} tone="success" icon={Vote} />
-        <StatCard
-          label="Not voted yet"
-          value={metrics.notVoted.toLocaleString()}
-          tone={metrics.notVoted > 0 ? "orange" : "neutral"}
-          icon={Clock}
-        />
-        <StatCard label="Voter turnout" value={`${metrics.turnoutPct}%`} tone="cyan" icon={TrendingUp} />
-      </div>
-
       {/* Status & participation filter tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="Filter voters by participation or status"
-          className="inline-flex flex-wrap items-center gap-1.5 max-w-full"
+          className="inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)] p-1 shadow-xs max-w-full"
         >
           {filterTabs.map((tab) => (
             <button
@@ -946,10 +946,10 @@ const VoterManagement = ({ user }) => {
                 setFilterType(tab.key);
                 setPage(1);
               }}
-              className={`px-3 py-1.5 text-[12.5px] font-semibold rounded-[10px] transition-all border tabular-nums ${
+              className={`inline-flex items-center justify-center h-8.5 px-3.5 text-[13px] font-semibold rounded-[9px] transition-all duration-150 whitespace-nowrap tabular-nums cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                 filterType === tab.key
-                  ? "bg-indigo-600 text-white border-transparent shadow-sm"
-                  : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border)] hover:border-indigo-300"
+                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                  : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
               }`}
             >
               {tab.label}
@@ -968,7 +968,7 @@ const VoterManagement = ({ user }) => {
               <button
                 type="button"
                 onClick={selectAllMatching}
-                className="font-semibold text-[var(--sv-accent)] hover:underline cursor-pointer tabular-nums"
+                className="font-semibold text-[var(--sv-accent)] hover:underline cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] tabular-nums"
               >
                 Select all {paginatedVoters.length} on page
               </button>
@@ -976,7 +976,7 @@ const VoterManagement = ({ user }) => {
             <button
               type="button"
               onClick={() => setSelectedVoters([])}
-              className="font-medium text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] cursor-pointer"
+              className="font-medium text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
             >
               Clear
             </button>
@@ -1080,7 +1080,7 @@ const VoterManagement = ({ user }) => {
                     <button
                       type="button"
                       onClick={() => toggleSort("name")}
-                      className="inline-flex items-center gap-1 hover:text-[var(--sv-text)] transition-colors"
+                      className="inline-flex items-center gap-1 hover:text-[var(--sv-text)] transition-colors duration-150 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                     >
                       {t("name")}
                       <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
@@ -1090,7 +1090,7 @@ const VoterManagement = ({ user }) => {
                     <button
                       type="button"
                       onClick={() => toggleSort("phone")}
-                      className="inline-flex items-center gap-1 hover:text-[var(--sv-text)] transition-colors"
+                      className="inline-flex items-center gap-1 hover:text-[var(--sv-text)] transition-colors duration-150 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                     >
                       {t("phone")}
                       <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
@@ -1101,7 +1101,7 @@ const VoterManagement = ({ user }) => {
                     <button
                       type="button"
                       onClick={() => toggleSort("status")}
-                      className="inline-flex items-center gap-1 hover:text-[var(--sv-text)] transition-colors"
+                      className="inline-flex items-center gap-1 hover:text-[var(--sv-text)] transition-colors duration-150 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                     >
                       {t("status")}
                       <ArrowUpDown className="w-3 h-3" aria-hidden="true" />

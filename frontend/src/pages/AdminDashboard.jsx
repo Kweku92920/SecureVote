@@ -143,31 +143,6 @@ const AdminDashboard = ({ user }) => {
 
   return (
     <div className="space-y-5 text-left">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <LiveStatusPill
-          isLive={isLive}
-          isReconnecting={isReconnecting}
-          onToggle={toggleLive}
-          lastUpdated={lastUpdated}
-        />
-        {(canBroadcastResults || canCreateElection) && (
-          <div className="flex flex-wrap items-center gap-2">
-            {canBroadcastResults && (
-              <Button variant="accent" size="sm" onClick={() => navigate("/admin/results/live")}>
-                <Tv className="w-4 h-4" aria-hidden="true" />
-                Broadcast mode
-              </Button>
-            )}
-            {canCreateElection && (
-              <Button size="sm" onClick={() => navigate("/admin/elections")}>
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                New election
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[0, 1, 2, 3].map((i) => (
@@ -210,6 +185,31 @@ const AdminDashboard = ({ user }) => {
           />
         </div>
       )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <LiveStatusPill
+          isLive={isLive}
+          isReconnecting={isReconnecting}
+          onToggle={toggleLive}
+          lastUpdated={lastUpdated}
+        />
+        {(canBroadcastResults || canCreateElection) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {canBroadcastResults && (
+              <Button variant="secondary" size="sm" onClick={() => navigate("/admin/results/live")}>
+                <Tv className="w-4 h-4" aria-hidden="true" />
+                Broadcast mode
+              </Button>
+            )}
+            {canCreateElection && (
+              <Button size="sm" onClick={() => navigate("/admin/elections")}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                New election
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Embedded Live-Counting Preview + Turnout Gauge */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -365,7 +365,7 @@ const AdminDashboard = ({ user }) => {
                     key={item.label}
                     type="button"
                     onClick={() => navigate(item.path)}
-                    className="w-full px-5 py-3 flex items-center gap-3 text-left hover:bg-[var(--sv-surface-hover)] transition-colors"
+                    className="w-full px-5 py-3 flex items-center gap-3 text-left hover:bg-[var(--sv-surface-hover)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--sv-accent)]"
                   >
                     <span className={`w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0 ${item.color}`}>
                       <Icon className="w-4 h-4" aria-hidden="true" />

@@ -711,21 +711,21 @@ const UserPermissionsModal = ({
                   className="pl-9"
                 />
               </div>
-              <div className="inline-flex rounded-[10px] border border-[var(--sv-border)] bg-[var(--sv-surface-subtle)] p-0.5 shrink-0">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)] p-1 shadow-xs shrink-0">
                 {[
                   { id: "all", label: "All" },
                   { id: "granted", label: "Active" },
                   { id: "revoked", label: "Denied" },
-                  { id: "overrides", label: `Overrides (${overrideCount})` },
+                  { id: "overrides", label: `Custom (${overrideCount})` },
                 ].map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => setFilterMode(opt.id)}
-                    className={`px-2.5 py-1.5 rounded-[8px] text-[12px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`inline-flex items-center justify-center h-8 px-3 rounded-[9px] text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                       filterMode === opt.id
-                        ? "bg-[var(--sv-surface)] text-[var(--sv-text)] shadow-xs"
-                        : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                        ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                        : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
                     }`}
                   >
                     {opt.label}
@@ -1301,43 +1301,6 @@ const RolesPermissions = ({ user, onRefreshUser }) => {
 
   return (
     <div className="space-y-5 text-left">
-      {/* Unified tabs & primary action toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)] p-1 shadow-xs">
-          <button
-            type="button"
-            onClick={() => setActiveTab("roles")}
-            className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-[9px] text-[13px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === "roles"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)]"
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-            Roles & Matrix
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("users")}
-            className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-[9px] text-[13px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === "users"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)]"
-            }`}
-          >
-            <UserCog className="w-4 h-4" aria-hidden="true" />
-            Users & Overrides
-          </button>
-        </div>
-
-        {canManageRoles && (
-          <Button size="sm" onClick={() => setRoleModal({ mode: "create", role: null })}>
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            New role
-          </Button>
-        )}
-      </div>
-
       {/* Executive KPI summary */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
@@ -1368,6 +1331,43 @@ const RolesPermissions = ({ user, onRefreshUser }) => {
           icon={KeyRound}
           hint="Granular access controls"
         />
+      </div>
+
+      {/* Unified tabs & primary action toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)] p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setActiveTab("roles")}
+            className={`inline-flex items-center gap-2 h-8.5 px-4 rounded-[9px] text-[13px] font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
+              activeTab === "roles"
+                ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+            Roles
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("users")}
+            className={`inline-flex items-center gap-2 h-8.5 px-4 rounded-[9px] text-[13px] font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
+              activeTab === "users"
+                ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
+            }`}
+          >
+            <UserCog className="w-4 h-4" aria-hidden="true" />
+            Users
+          </button>
+        </div>
+
+        {canManageRoles && (
+          <Button size="sm" onClick={() => setRoleModal({ mode: "create", role: null })}>
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            New role
+          </Button>
+        )}
       </div>
 
       {loading ? (

@@ -340,19 +340,9 @@ export default function Results({ user }) {
     URL.revokeObjectURL(url);
   };
 
-  return (
-    <div id="results-print-root" className="space-y-5 text-left">
-      <div className="hidden print:block pb-2 border-b border-slate-300">
-        <h2 className="text-[20px] font-bold text-slate-900">
-          {isConfidential
-            ? participation?.election?.title || "Election Participation"
-            : position
-              ? `${position.title} — ${position.electionTitle}`
-              : selectedElectionTitle || "Live Election Tally"}
-        </h2>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+  const liveAndControlsBar = (
+    <div className="space-y-4 no-print">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <LiveStatusPill
           isLive={isLive}
           isReconnecting={isReconnecting}
@@ -362,7 +352,7 @@ export default function Results({ user }) {
         <div className="flex flex-wrap items-center gap-2">
           {canBroadcast && (
             <Button
-              variant="accent"
+              variant="secondary"
               size="sm"
               onClick={() => navigate("/admin/results/live")}
             >
@@ -410,7 +400,7 @@ export default function Results({ user }) {
       </div>
 
       {/* Controls Bar */}
-      <Card className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print">
+      <Card className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
         {isConfidential ? (
           <div className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--sv-text-secondary)]">
             <Lock className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
@@ -475,46 +465,67 @@ export default function Results({ user }) {
           </Select>
         </div>
       </Card>
+    </div>
+  );
+
+  return (
+    <div id="results-print-root" className="space-y-5 text-left">
+      <div className="hidden print:block pb-2 border-b border-slate-300">
+        <h2 className="text-[20px] font-bold text-slate-900">
+          {isConfidential
+            ? participation?.election?.title || "Election Participation"
+            : position
+              ? `${position.title} — ${position.electionTitle}`
+              : selectedElectionTitle || "Live Election Tally"}
+        </h2>
+      </div>
 
       {loading ? (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {[0, 1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-28 w-full" />
             ))}
           </div>
+          {liveAndControlsBar}
           <Skeleton className="h-72 w-full" />
         </div>
       ) : isConfidential ? (
-        <div className="space-y-5">
-          {participation?.election && (
-            <div className="max-w-md">
-              <ElectionCountdownCard
-                endTime={participation.election.endTime || null}
-                status={participation.election.status || "draft"}
-                serverTime={participation.serverTime || null}
-                electionTitle={participation.election.title || null}
-                onExpired={refresh}
-              />
+        <ConfidentialBroadcastView
+          participation={participation}
+          variant="console"
+          query={participationQuery}
+          onQueryChange={handleParticipationQueryChange}
+          toolbarSlot={
+            <div className="space-y-4">
+              {liveAndControlsBar}
+              {participation?.election && (
+                <div className="max-w-md">
+                  <ElectionCountdownCard
+                    endTime={participation.election.endTime || null}
+                    status={participation.election.status || "draft"}
+                    serverTime={participation.serverTime || null}
+                    electionTitle={participation.election.title || null}
+                    onExpired={refresh}
+                  />
+                </div>
+              )}
             </div>
-          )}
-          <ConfidentialBroadcastView
-            participation={participation}
-            variant="console"
-            query={participationQuery}
-            onQueryChange={handleParticipationQueryChange}
+          }
+        />
+      ) : filteredResults.length === 0 ? (
+        <div className="space-y-5">
+          {liveAndControlsBar}
+          <EmptyState
+            icon={BarChart3}
+            tone="cyan"
+            title="No live races to show yet"
+            description="Once elections and candidates are added, live vote counts and animated race bars will appear here."
           />
         </div>
-      ) : filteredResults.length === 0 ? (
-        <EmptyState
-          icon={BarChart3}
-          tone="cyan"
-          title="No live races to show yet"
-          description="Once elections and candidates are added, live vote counts and animated race bars will appear here."
-        />
       ) : !position ? (
         /* Vibrant Overview Grid + Turnout Gauge */
-        <div className="space-y-6">
+        <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-4">
               <StatCard
@@ -550,6 +561,8 @@ export default function Results({ user }) {
               <TurnoutRing percentage={aggregateStats.overallTurnout} size={92} strokeWidth={9} />
             </Card>
           </div>
+
+          {liveAndControlsBar}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {filteredResults.map((row, idx) => {
@@ -683,6 +696,8 @@ export default function Results({ user }) {
               <TurnoutRing percentage={position.turnoutPct ?? 0} size={92} strokeWidth={9} />
             </Card>
           </div>
+
+          {liveAndControlsBar}
 
           <Card className="p-5 sm:p-6 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--sv-border)]">

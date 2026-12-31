@@ -24,7 +24,7 @@ const ToggleRow = ({ id, label, description, checked, onToggle }) => (
       role="switch"
       aria-checked={checked}
       onClick={onToggle}
-      className={`relative w-10 h-5.5 rounded-full shrink-0 transition-colors duration-150 ${
+      className={`relative w-10 h-5.5 rounded-full shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--sv-surface)] ${
         checked ? "bg-[var(--sv-success)]" : "bg-[var(--sv-border-strong)]"
       }`}
     >

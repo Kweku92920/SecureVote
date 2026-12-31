@@ -24,7 +24,7 @@ const fieldClasses = (invalid = false) =>
   }`;
 
 const primaryBtnClass =
-  "w-full h-[50px] rounded-[12px] bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-semibold text-[15px] tracking-[-0.005em] shadow-[0_8px_20px_-8px_rgba(79,70,229,0.5)] transition-all duration-150 active:scale-[0.985] disabled:opacity-55 disabled:pointer-events-none inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer";
+  "w-full h-[50px] rounded-[12px] bg-gradient-to-r from-indigo-600 to-violet-600 enabled:hover:from-indigo-500 enabled:hover:to-violet-500 text-white font-semibold text-[15px] tracking-[-0.005em] shadow-[0_10px_22px_-8px_rgba(79,70,229,0.52)] transition-all duration-150 enabled:active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--sv-surface)] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer";
 
 /**
  * Dedicated Voter-only sign-in page (/login, /login/voter).

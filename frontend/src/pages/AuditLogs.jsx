@@ -89,7 +89,7 @@ const AuditLogs = () => {
         <div
           role="tablist"
           aria-label="Audit log category"
-          className="inline-flex flex-wrap items-center gap-1.5 self-start max-w-full"
+          className="inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)] p-1 shadow-xs self-start max-w-full"
         >
           {tabs.map((tab) => (
             <button
@@ -98,10 +98,10 @@ const AuditLogs = () => {
               role="tab"
               aria-selected={activeTab === tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-1.5 text-[12.5px] font-bold rounded-full transition-all border ${
+              className={`inline-flex items-center justify-center h-8.5 px-3.5 text-[13px] font-semibold rounded-[9px] whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                 activeTab === tab.id
-                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-transparent shadow-sm"
-                  : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border)] hover:border-indigo-300"
+                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                  : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
               }`}
             >
               {tab.label}

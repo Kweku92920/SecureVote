@@ -23,10 +23,10 @@ const fieldClasses = (invalid = false) =>
   }`;
 
 const primaryBtnClass =
-  "w-full h-[50px] rounded-[12px] bg-[#2563eb] hover:bg-[#1d4ed8] dark:bg-[#2563eb] dark:hover:bg-[#3b82f6] text-white font-semibold text-[15px] tracking-[-0.005em] shadow-[0_10px_22px_-8px_rgba(37,99,235,0.48)] transition-all duration-150 active:scale-[0.985] disabled:opacity-55 disabled:pointer-events-none inline-flex items-center justify-center gap-1.5 whitespace-nowrap";
+  "w-full h-[50px] rounded-[12px] bg-gradient-to-r from-indigo-600 to-violet-600 enabled:hover:from-indigo-500 enabled:hover:to-violet-500 text-white font-semibold text-[15px] tracking-[-0.005em] shadow-[0_10px_22px_-8px_rgba(79,70,229,0.52)] transition-all duration-150 enabled:active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--sv-surface)] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer";
 
 const secondaryBtnClass =
-  "w-full h-[50px] rounded-[12px] bg-[#eff4ff] hover:bg-[#e1ebff] dark:bg-blue-500/12 dark:hover:bg-blue-500/20 text-[#2563eb] dark:text-[#60a5fa] font-semibold text-[14.5px] tracking-[-0.005em] transition-all duration-150 active:scale-[0.985] inline-flex items-center justify-center whitespace-nowrap";
+  "w-full h-[50px] rounded-[12px] bg-[var(--sv-accent-soft)] enabled:hover:bg-indigo-100 dark:enabled:hover:bg-indigo-500/25 border border-[var(--sv-accent-border)] text-[var(--sv-accent)] dark:text-indigo-300 font-semibold text-[14.5px] tracking-[-0.005em] transition-all duration-150 enabled:active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--sv-surface)] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer";
 
 /**
  * Dedicated Administrator-only sign-in & first-run setup page (/login/admin).

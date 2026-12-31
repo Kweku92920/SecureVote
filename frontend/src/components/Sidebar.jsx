@@ -77,7 +77,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
         <button
           type="button"
           onClick={() => handleNavigate(getRoleHomePath(user || roleType))}
-          className="flex items-center gap-2.5 min-w-0 focus-visible:outline-offset-4 rounded-lg"
+          className="flex items-center gap-2.5 min-w-0 rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--sv-surface)]"
           title="SecureVote Admin"
         >
           <BrandLogo size="sm" />
@@ -93,7 +93,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
         <button
           type="button"
           onClick={onClose}
-          className="lg:hidden p-1.5 rounded-[10px] text-[var(--sv-text-muted)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors"
+          className="lg:hidden h-8 w-8 inline-flex items-center justify-center rounded-[10px] text-[var(--sv-text-muted)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] shrink-0"
           aria-label="Close navigation menu"
         >
           <X className="w-4 h-4" />
@@ -122,7 +122,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
                     title={collapsed ? item.label : undefined}
                     onClick={() => handleNavigate(item.path)}
                     aria-current={isActive ? "page" : undefined}
-                    className={`w-full flex items-center rounded-[12px] text-[13.5px] transition-all duration-150 whitespace-nowrap ${
+                    className={`w-full flex items-center rounded-[12px] text-[13.5px] transition-all duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--sv-surface)] ${
                       collapsed
                         ? "lg:justify-center lg:px-0 px-3 h-10 gap-2.5"
                         : "px-3 h-10 gap-2.5"
@@ -155,7 +155,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
             onClick={onToggleCollapse}
             title={collapsed ? t("expandSidebar") : t("collapseSidebar")}
             aria-label={collapsed ? t("expandSidebar") : t("collapseSidebar")}
-            className={`hidden lg:flex w-full items-center h-9.5 rounded-[12px] text-[13px] font-semibold text-[var(--sv-text-muted)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors ${
+            className={`hidden lg:flex w-full items-center h-9.5 rounded-[12px] text-[13px] font-semibold text-[var(--sv-text-muted)] hover:bg-[var(--sv-surface-subtle)] hover:text-[var(--sv-text)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
               collapsed ? "justify-center px-0" : "px-3 gap-2.5"
             }`}
           >
@@ -174,7 +174,7 @@ const Sidebar = ({ isOpen, onClose, collapsed = false, onToggleCollapse, onLogou
           type="button"
           onClick={onLogout}
           title={collapsed ? t("signOut") : undefined}
-          className={`w-full flex items-center h-9.5 rounded-[12px] text-[13.5px] font-semibold text-[var(--sv-text-secondary)] hover:bg-[var(--sv-danger-soft)] hover:text-[var(--sv-danger-text)] transition-colors ${
+          className={`w-full flex items-center h-9.5 rounded-[12px] text-[13.5px] font-semibold text-[var(--sv-text-secondary)] hover:bg-[var(--sv-danger-soft)] hover:text-[var(--sv-danger-text)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50 ${
             collapsed ? "lg:justify-center lg:px-0 px-3 gap-2.5" : "px-3 gap-2.5"
           }`}
         >

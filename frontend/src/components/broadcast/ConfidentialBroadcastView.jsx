@@ -44,6 +44,7 @@ const ConfidentialBroadcastView = ({
   variant = "broadcast",
   query,
   onQueryChange,
+  toolbarSlot = null,
 }) => {
   const isControlled = Boolean(query && typeof onQueryChange === "function");
   const [localQuery, setLocalQuery] = useState({
@@ -302,6 +303,8 @@ const ConfidentialBroadcastView = ({
         </div>
       </div>
 
+      {toolbarSlot}
+
       {/* Live Verified Voters Participation Table (Server-Side Paginated) */}
       <section className={`rounded-[22px] overflow-hidden ${surfaceClass}`}>
         <div className="px-4 sm:px-6 py-4 border-b border-slate-200/80 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -340,7 +343,7 @@ const ConfidentialBroadcastView = ({
                     updateQuery({ search: "", page: 1 });
                   }}
                   aria-label="Clear search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -351,7 +354,7 @@ const ConfidentialBroadcastView = ({
             <div
               role="tablist"
               aria-label="Filter voters by status"
-              className="inline-flex items-center p-1 rounded-xl bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/10 w-full sm:w-auto"
+              className="inline-flex flex-wrap items-center gap-1 p-1 rounded-[12px] bg-[var(--sv-surface)] border border-[var(--sv-border)] shadow-xs w-full sm:w-auto"
             >
               {FILTER_OPTIONS.map((opt) => {
                 const active = statusFilter === opt.key;
@@ -362,14 +365,14 @@ const ConfidentialBroadcastView = ({
                     role="tab"
                     aria-selected={active}
                     onClick={() => updateQuery({ filter: opt.key, page: 1 })}
-                    className={`flex-1 sm:flex-initial px-2.5 sm:px-3 py-1 rounded-lg text-[12px] font-semibold transition-all duration-150 whitespace-nowrap tabular-nums ${
+                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8.5 px-3 rounded-[9px] text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap tabular-nums cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                       active
-                        ? "bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-sm"
-                        : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                        ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                        : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
                     }`}
                   >
                     {opt.label}{" "}
-                    <span className="opacity-70">{filterCounts[opt.key].toLocaleString()}</span>
+                    <span className={active ? "opacity-85" : "opacity-65"}>{filterCounts[opt.key].toLocaleString()}</span>
                   </button>
                 );
               })}
@@ -535,7 +538,7 @@ const ConfidentialBroadcastView = ({
               disabled={currentPage <= 1}
               onClick={() => updateQuery({ page: Math.max(currentPage - 1, 1) })}
               aria-label="Previous page"
-              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 font-semibold text-[12px] hover:bg-slate-50 dark:hover:bg-white/12 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 font-semibold text-[12px] enabled:hover:bg-slate-50 dark:enabled:hover:bg-white/12 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50"
             >
               <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
               Prev
@@ -545,7 +548,7 @@ const ConfidentialBroadcastView = ({
               disabled={currentPage >= totalPages}
               onClick={() => updateQuery({ page: Math.min(currentPage + 1, totalPages) })}
               aria-label="Next page"
-              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 font-semibold text-[12px] hover:bg-slate-50 dark:hover:bg-white/12 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 font-semibold text-[12px] enabled:hover:bg-slate-50 dark:enabled:hover:bg-white/12 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50"
             >
               Next
               <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />

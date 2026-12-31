@@ -530,7 +530,26 @@ export const getVerifiedVoterActiveCode = (voter) => {
   return existingCode;
 };
 
-export const renderBroadcastMessage = (template, voter, { includeAccessCode = false } = {}) => {
+export const sanitizePortalUrl = (raw) => {
+  const value = String(raw || "")
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .trim()
+    .slice(0, 240);
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.toString().replace(/\/+$/, parsed.pathname === "/" ? "" : "/");
+  } catch {
+    return null;
+  }
+};
+
+export const renderBroadcastMessage = (
+  template,
+  voter,
+  { includeAccessCode = false, includePortalUrl = false, portalUrl = "" } = {}
+) => {
   const fullName = String(voter?.name || "Voter").trim() || "Voter";
   const firstName = fullName.split(/\s+/)[0] || "Voter";
   let text = String(template || "")
@@ -549,7 +568,18 @@ export const renderBroadcastMessage = (template, voter, { includeAccessCode = fa
     text = text.replace(/\{\{\s*code\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ");
   }
 
-  return sanitizeSmsBody(text, 640);
+  const safePortalUrl = includePortalUrl ? sanitizePortalUrl(portalUrl) : null;
+  if (safePortalUrl) {
+    if (/\{\{\s*portalUrl\s*\}\}/i.test(text)) {
+      text = text.replace(/\{\{\s*portalUrl\s*\}\}/gi, safePortalUrl);
+    } else {
+      text = `${text}\nVote here: ${safePortalUrl}`;
+    }
+  } else {
+    text = text.replace(/\{\{\s*portalUrl\s*\}\}/gi, "").replace(/[ \t]{2,}/g, " ");
+  }
+
+  return sanitizeSmsBody(text, 760);
 };
 
 const safeRecordDeliveryLog = async (prisma, entry) => {
@@ -673,6 +703,8 @@ export const dispatchBulkBroadcastSms = async (
     audience = "verified",
     voterIds = [],
     includeAccessCode = false,
+    includePortalUrl = false,
+    portalUrl = "",
     senderId = null,
     scheduleAt = null,
     sentBy = "Super Admin",
@@ -740,6 +772,14 @@ export const dispatchBulkBroadcastSms = async (
   }
 
   const includeCode = Boolean(includeAccessCode);
+  const safePortalUrl = includePortalUrl ? sanitizePortalUrl(portalUrl) : null;
+  if (includePortalUrl && !safePortalUrl) {
+    return {
+      ok: false,
+      status: 400,
+      message: "Enter a valid Voter Portal URL starting with http:// or https://.",
+    };
+  }
   const requiresCodeToken = includeCode && /\{\{\s*code\s*\}\}/i.test(safeMessage);
 
   if (requiresCodeToken && !targets.some((v) => Boolean(getVerifiedVoterActiveCode(v)))) {
@@ -766,6 +806,8 @@ export const dispatchBulkBroadcastSms = async (
       message: safeMessage,
       audience: normalizedAudience,
       includeAccessCode: includeCode,
+      includePortalUrl: Boolean(safePortalUrl),
+      portalUrl: safePortalUrl || null,
       senderId: sanitizeSenderId(senderId),
       scheduledFor: scheduledForIso,
       totalTargeted: targets.length,
@@ -812,6 +854,8 @@ export const dispatchBulkBroadcastSms = async (
 
         const rendered = renderBroadcastMessage(safeMessage, voter, {
           includeAccessCode: includeCode && Boolean(activeCode),
+          includePortalUrl: Boolean(safePortalUrl),
+          portalUrl: safePortalUrl || "",
         });
         const delivery = await sendCustomSms({
           phone: voter.phone,

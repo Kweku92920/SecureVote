@@ -68,7 +68,7 @@ export const Modal = ({
                 type="button"
                 onClick={onClose}
                 aria-label={closeLabel}
-                className="p-1.5 -mr-1.5 -mt-0.5 rounded-[10px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors shrink-0"
+                className="h-8 w-8 -mr-1.5 -mt-0.5 inline-flex items-center justify-center rounded-[10px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -137,7 +137,7 @@ export const Drawer = ({
             type="button"
             onClick={onClose}
             aria-label="Close panel"
-            className="p-1.5 -mr-1.5 rounded-[10px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors shrink-0"
+            className="h-8 w-8 -mr-1.5 inline-flex items-center justify-center rounded-[10px] text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] shrink-0"
           >
             <X className="w-4 h-4" />
           </button>

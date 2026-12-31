@@ -275,7 +275,7 @@ const ElectionsManagement = ({ user }) => {
           <div
             role="tablist"
             aria-label="Filter elections by status"
-            className="inline-flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5 sm:pb-0"
+            className="inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-[var(--sv-border)] bg-[var(--sv-surface)] p-1 shadow-xs max-w-full"
           >
             {filterTabs.map((tab) => (
               <button
@@ -284,10 +284,10 @@ const ElectionsManagement = ({ user }) => {
                 role="tab"
                 aria-selected={currentFilter === tab}
                 onClick={() => setCurrentFilter(tab)}
-                className={`px-3.5 py-1.5 text-[12.5px] font-bold rounded-full whitespace-nowrap transition-all border ${
+                className={`inline-flex items-center justify-center h-8.5 px-3.5 text-[13px] font-semibold rounded-[9px] whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                   currentFilter === tab
-                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-transparent shadow-sm"
-                    : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border)] hover:border-indigo-300"
+                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                    : "text-[var(--sv-text-secondary)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
                 }`}
               >
                 {statusLabels[tab]}
@@ -303,10 +303,10 @@ const ElectionsManagement = ({ user }) => {
               onClick={() => setViewMode("table")}
               aria-label="Table view"
               aria-pressed={viewMode === "table"}
-              className={`p-1.5 rounded-[8px] transition-colors ${
+              className={`h-8 w-8 inline-flex items-center justify-center rounded-[8px] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                 viewMode === "table"
                   ? "bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300"
-                  : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                  : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
               }`}
             >
               <List className="w-4 h-4" />
@@ -316,10 +316,10 @@ const ElectionsManagement = ({ user }) => {
               onClick={() => setViewMode("grid")}
               aria-label="Grid view"
               aria-pressed={viewMode === "grid"}
-              className={`p-1.5 rounded-[8px] transition-colors ${
+              className={`h-8 w-8 inline-flex items-center justify-center rounded-[8px] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)] ${
                 viewMode === "grid"
                   ? "bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300"
-                  : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+                  : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)] hover:bg-[var(--sv-surface-subtle)]"
               }`}
             >
               <LayoutGrid className="w-4 h-4" />
@@ -414,7 +414,7 @@ const ElectionsManagement = ({ user }) => {
                         <button
                           type="button"
                           onClick={() => setDetailElection(election)}
-                          className="text-left group"
+                          className="text-left group cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sv-accent)]"
                         >
                           <p className="text-[14px] font-medium text-[var(--sv-text)] group-hover:text-[var(--sv-accent)] transition-colors">
                             {election.title}
