@@ -25,7 +25,6 @@ import {
   Card,
   EmptyState,
   LiveStatusPill,
-  PageHeader,
   Skeleton,
   TurnoutRing,
   getAccentPalette,
@@ -143,35 +142,31 @@ const AdminDashboard = ({ user }) => {
   ];
 
   return (
-    <div className="space-y-6 text-left">
-      <PageHeader
-        badge={
-          <LiveStatusPill
-            isLive={isLive}
-            isReconnecting={isReconnecting}
-            onToggle={toggleLive}
-            lastUpdated={lastUpdated}
-          />
-        }
-        title="Command Center"
-        description="Live overview of active polls, voter turnout, and election momentum."
-        actions={
-          <div className="flex flex-wrap items-center gap-2.5">
+    <div className="space-y-5 text-left">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <LiveStatusPill
+          isLive={isLive}
+          isReconnecting={isReconnecting}
+          onToggle={toggleLive}
+          lastUpdated={lastUpdated}
+        />
+        {(canBroadcastResults || canCreateElection) && (
+          <div className="flex flex-wrap items-center gap-2">
             {canBroadcastResults && (
-              <Button variant="accent" onClick={() => navigate("/admin/results/live")}>
+              <Button variant="accent" size="sm" onClick={() => navigate("/admin/results/live")}>
                 <Tv className="w-4 h-4" aria-hidden="true" />
                 Broadcast mode
               </Button>
             )}
             {canCreateElection && (
-              <Button onClick={() => navigate("/admin/elections")}>
+              <Button size="sm" onClick={() => navigate("/admin/elections")}>
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 New election
               </Button>
             )}
           </div>
-        }
-      />
+        )}
+      </div>
 
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

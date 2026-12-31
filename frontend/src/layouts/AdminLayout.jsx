@@ -66,7 +66,7 @@ const AdminLayout = ({ children, onLogout, user }) => {
           onMenuToggle={() => setIsSidebarOpen((open) => !open)}
         />
 
-        <main className="px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8 space-y-5 sm:space-y-6 max-w-[1380px] w-full mx-auto flex-1 min-w-0 print:p-0 print:max-w-none">
+        <main className="px-4 py-4 sm:px-6 sm:py-5 lg:px-7 space-y-4 sm:space-y-5 max-w-[1380px] w-full mx-auto flex-1 min-w-0 print:p-0 print:max-w-none">
           {children}
         </main>
       </div>

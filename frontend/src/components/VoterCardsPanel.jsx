@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Printer, IdCard } from "lucide-react";
 import VoterCardBadge from "./VoterCardBadge";
-import { Button, Card, EmptyState, PageHeader, Select, Skeleton } from "./ui";
+import { Button, Card, EmptyState, Select, Skeleton } from "./ui";
 
 const CARD_PAGE_SIZES = [24, 48, 96];
 
@@ -47,36 +47,19 @@ const VoterCardsPanel = ({
   const rangeEnd = totalMatching === 0 ? 0 : Math.min(rangeStart + printableCards.length - 1, totalMatching);
 
   return (
-    <div className="space-y-6 text-left">
-      <div className="no-print">
-        <PageHeader
-          title="Voter cards"
-          description="Generate printable credential cards with voter names and one-time secret codes."
-          actions={
-            <>
-              <Button variant="secondary" onClick={onBackToVoters}>
-                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                Back to voters
-              </Button>
-              <Button
-                onClick={() => window.print()}
-                disabled={printableCards.length === 0}
-              >
-                <Printer className="w-4 h-4" aria-hidden="true" />
-                Print {printableCards.length} {printableCards.length === 1 ? "card" : "cards"}
-              </Button>
-            </>
-          }
-        />
-      </div>
-
-      <Card className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="w-full sm:w-60">
+    <div className="space-y-5 text-left">
+      <Card className="p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 no-print">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="secondary" size="sm" onClick={onBackToVoters}>
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            Back to voters
+          </Button>
+          <div className="w-full sm:w-56">
             <Select
               aria-label="Filter by election"
               value={selectedElection}
               onChange={(e) => setSelectedElection(e.target.value)}
+              className="h-9"
             >
               <option value="all">All elections</option>
               {elections.map((election) => (
@@ -86,21 +69,21 @@ const VoterCardsPanel = ({
               ))}
             </Select>
           </div>
-          <label className="flex items-center gap-2 cursor-pointer select-none">
+          <label className="flex items-center gap-2 cursor-pointer select-none whitespace-nowrap">
             <input
               type="checkbox"
               checked={onlyVerified}
               onChange={(e) => handleOnlyVerifiedChange(e.target.checked)}
               className="w-4 h-4 rounded-[4px] border-[var(--sv-border-strong)] accent-[var(--sv-primary)]"
             />
-            <span className="text-[13.5px] font-medium text-[var(--sv-text-secondary)]">
+            <span className="text-[13px] font-medium text-[var(--sv-text-secondary)]">
               Verified voters only
             </span>
           </label>
 
           {isServerPaginated && typeof onPageSizeChange === "function" && (
-            <label className="flex items-center gap-2 text-[13px] text-[var(--sv-text-muted)]">
-              <span>Batch size:</span>
+            <label className="flex items-center gap-2 text-[13px] text-[var(--sv-text-muted)] whitespace-nowrap">
+              <span>Batch:</span>
               <Select
                 aria-label="Cards per batch"
                 value={pageSize}
@@ -117,18 +100,28 @@ const VoterCardsPanel = ({
           )}
         </div>
 
-        <p className="text-[13px] text-[var(--sv-text-muted)] tabular-nums">
-          {isServerPaginated ? (
-            <>
-              Batch <strong className="font-semibold text-[var(--sv-text)]">{rangeStart.toLocaleString()}–{rangeEnd.toLocaleString()}</strong> of{" "}
-              <strong className="font-semibold text-[var(--sv-text)]">{totalMatching.toLocaleString()}</strong>
-            </>
-          ) : (
-            <>
-              <strong className="font-semibold text-[var(--sv-text)]">{printableCards.length}</strong> ready to print
-            </>
-          )}
-        </p>
+        <div className="flex flex-wrap items-center justify-between xl:justify-end gap-3 shrink-0">
+          <p className="text-[13px] text-[var(--sv-text-muted)] tabular-nums whitespace-nowrap">
+            {isServerPaginated ? (
+              <>
+                <strong className="font-semibold text-[var(--sv-text)]">{rangeStart.toLocaleString()}–{rangeEnd.toLocaleString()}</strong> of{" "}
+                <strong className="font-semibold text-[var(--sv-text)]">{totalMatching.toLocaleString()}</strong>
+              </>
+            ) : (
+              <>
+                <strong className="font-semibold text-[var(--sv-text)]">{printableCards.length}</strong> ready
+              </>
+            )}
+          </p>
+          <Button
+            size="sm"
+            onClick={() => window.print()}
+            disabled={printableCards.length === 0}
+          >
+            <Printer className="w-4 h-4" aria-hidden="true" />
+            Print {printableCards.length} {printableCards.length === 1 ? "card" : "cards"}
+          </Button>
+        </div>
       </Card>
 
       {loading ? (

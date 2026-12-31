@@ -34,7 +34,7 @@ import { api } from "../lib/api";
 import { hasPermission } from "../lib/permissions";
 import { useConfirm } from "../context/ConfirmContext";
 import { useLanguage } from "../context/LanguageContext";
-import { Badge, Button, Card, EmptyState, Input, Label, Modal, PageHeader, Select, Skeleton } from "../components/ui";
+import { Badge, Button, Card, EmptyState, Input, Label, Modal, Select, Skeleton } from "../components/ui";
 
 const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 const DEFAULT_STATS = { total: 0, voted: 0, notVoted: 0, turnoutPct: 0, verified: 0, pending: 0 };
@@ -677,14 +677,28 @@ const VoterManagement = ({ user }) => {
   ];
 
   return (
-    <div className="space-y-6 text-left">
-      <PageHeader
-        title={t("voterManagement")}
-        description={t("manageVoterCredentials")}
-        actions={
-          <>
+    <div className="space-y-5 text-left">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="relative w-full xl:max-w-xs">
+          <Search
+            className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <Input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPage(1);
+            }}
+            placeholder={t("searchVoters")}
+            className="pl-9 h-9.5"
+          />
+        </div>
+        {(canBroadcastSms || canVerifySms || canImport || canCreate) && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {canBroadcastSms && (
-              <Button variant="secondary" onClick={() => navigate("/admin/sms")}>
+              <Button variant="secondary" size="sm" onClick={() => navigate("/admin/sms")}>
                 <Megaphone className="w-4 h-4" aria-hidden="true" />
                 Broadcast SMS
               </Button>
@@ -692,6 +706,7 @@ const VoterManagement = ({ user }) => {
             {canVerifySms && (
               <Button
                 variant="secondary"
+                size="sm"
                 loading={bulkSendingSms}
                 disabled={bulkSendingSms || metrics.voted === 0}
                 onClick={() => handleBulkSendSms("all_voted_signed_off")}
@@ -703,6 +718,7 @@ const VoterManagement = ({ user }) => {
             {canImport && (
               <Button
                 variant="secondary"
+                size="sm"
                 onClick={() => {
                   setImportModalJob(null);
                   setIsImportCsvOpen(true);
@@ -713,14 +729,14 @@ const VoterManagement = ({ user }) => {
               </Button>
             )}
             {canCreate && (
-              <Button onClick={() => setIsAddVoterOpen(true)}>
+              <Button size="sm" onClick={() => setIsAddVoterOpen(true)}>
                 <UserPlus className="w-4 h-4" aria-hidden="true" />
                 {t("addVoter")}
               </Button>
             )}
-          </>
-        }
-      />
+          </div>
+        )}
+      </div>
 
       {activeJob && (
         <div
@@ -913,29 +929,12 @@ const VoterManagement = ({ user }) => {
         <StatCard label="Voter turnout" value={`${metrics.turnoutPct}%`} tone="cyan" icon={TrendingUp} />
       </div>
 
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative w-full sm:flex-1 sm:max-w-xs">
-          <Search
-            className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <Input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(1);
-            }}
-            placeholder={t("searchVoters")}
-            className="pl-9 h-9"
-          />
-        </div>
-
+      {/* Status & participation filter tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="Filter voters by participation or status"
-          className="inline-flex flex-wrap items-center gap-1.5 self-start sm:self-auto max-w-full"
+          className="inline-flex flex-wrap items-center gap-1.5 max-w-full"
         >
           {filterTabs.map((tab) => (
             <button

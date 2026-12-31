@@ -32,7 +32,6 @@ import {
   EmptyState,
   LiveStatusPill,
   Modal,
-  PageHeader,
   Select,
   Skeleton,
   TurnoutRing,
@@ -342,81 +341,73 @@ export default function Results({ user }) {
   };
 
   return (
-    <div id="results-print-root" className="space-y-6 text-left">
-      <PageHeader
-        badge={
-          <LiveStatusPill
-            isLive={isLive}
-            isReconnecting={isReconnecting}
-            onToggle={toggleLive}
-            lastUpdated={lastUpdated}
-          />
-        }
-        title={
-          isConfidential
+    <div id="results-print-root" className="space-y-5 text-left">
+      <div className="hidden print:block pb-2 border-b border-slate-300">
+        <h2 className="text-[20px] font-bold text-slate-900">
+          {isConfidential
             ? participation?.election?.title || "Election Participation"
             : position
-              ? position.title
-              : "Live Election Tally"
-        }
-        description={
-          isConfidential
-            ? "Verified voter participation and ballot submission progress."
-            : position
-              ? `${position.electionTitle} — real-time rankings and turnout momentum.`
-              : "Auto-updating vote counts, leader highlights, and turnout rings across every active race."
-        }
-        actions={
-          <div className="flex flex-wrap items-center gap-2 no-print">
-            {canBroadcast && (
-              <Button
-                variant="accent"
-                size="sm"
-                onClick={() => navigate("/admin/results/live")}
-              >
-                <Tv className="w-3.5 h-3.5" aria-hidden="true" />
-                Broadcast mode
-              </Button>
-            )}
-            {!isConfidential && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={openVerificationReceipt}
-                disabled={loading}
-              >
-                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                Verify tally
-              </Button>
-            )}
+              ? `${position.title} — ${position.electionTitle}`
+              : selectedElectionTitle || "Live Election Tally"}
+        </h2>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+        <LiveStatusPill
+          isLive={isLive}
+          isReconnecting={isReconnecting}
+          onToggle={toggleLive}
+          lastUpdated={lastUpdated}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          {canBroadcast && (
+            <Button
+              variant="accent"
+              size="sm"
+              onClick={() => navigate("/admin/results/live")}
+            >
+              <Tv className="w-3.5 h-3.5" aria-hidden="true" />
+              Broadcast mode
+            </Button>
+          )}
+          {!isConfidential && (
             <Button
               variant="secondary"
               size="sm"
-              onClick={refresh}
+              onClick={openVerificationReceipt}
               disabled={loading}
-              aria-label="Refresh counts now"
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`}
-                aria-hidden="true"
-              />
-              Refresh
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              Verify tally
             </Button>
-            {canExport && !isConfidential && (
-              <>
-                <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!filteredResults.length}>
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  Export CSV
-                </Button>
-                <Button size="sm" onClick={() => window.print()} disabled={!filteredResults.length}>
-                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                  Print report
-                </Button>
-              </>
-            )}
-          </div>
-        }
-      />
+          )}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={refresh}
+            disabled={loading}
+            aria-label="Refresh counts now"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            Refresh
+          </Button>
+          {canExport && !isConfidential && (
+            <>
+              <Button variant="secondary" size="sm" onClick={exportCsv} disabled={!filteredResults.length}>
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Export CSV
+              </Button>
+              <Button size="sm" onClick={() => window.print()} disabled={!filteredResults.length}>
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Print report
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
 
       {/* Controls Bar */}
       <Card className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print">

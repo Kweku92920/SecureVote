@@ -13,7 +13,6 @@ import {
   EmptyState,
   Input,
   Label,
-  PageHeader,
   Select,
   Skeleton,
 } from "../components/ui";
@@ -215,37 +214,16 @@ const CandidatesManagement = ({ user }) => {
   };
 
   return (
-    <div className="space-y-6 text-left">
-      <PageHeader
-        title="Candidates"
-        description="Manage nominees, positions, and portraits associated with each election."
-        actions={
-          <>
-            {canImport && (
-              <Button variant="secondary" onClick={() => setImportOpen(true)} disabled={!elections.length}>
-                <Upload className="w-4 h-4" aria-hidden="true" />
-                Import CSV
-              </Button>
-            )}
-            {canCreate && (
-              <Button onClick={openCreateDrawer} disabled={!elections.length}>
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                Add candidate
-              </Button>
-            )}
-          </>
-        }
-      />
-
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="space-y-5 text-left">
+      {/* Unified filter, search & actions toolbar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
           <div className="w-full sm:w-72">
             <Select
               aria-label="Filter by election"
               value={selectedElectionId}
               onChange={(e) => setSelectedElectionId(e.target.value)}
-              className="h-9"
+              className="h-9.5"
             >
               {elections.map((election) => (
                 <option key={election.id} value={election.id}>
@@ -264,13 +242,26 @@ const CandidatesManagement = ({ user }) => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search candidates..."
-              className="pl-9 h-9"
+              className="pl-9 h-9.5"
             />
           </div>
         </div>
-        <span className="text-[12.5px] text-[var(--sv-text-muted)] tabular-nums">
-          Page {page} of {totalPages}
-        </span>
+        {(canImport || canCreate) && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {canImport && (
+              <Button variant="secondary" size="sm" onClick={() => setImportOpen(true)} disabled={!elections.length}>
+                <Upload className="w-4 h-4" aria-hidden="true" />
+                Import CSV
+              </Button>
+            )}
+            {canCreate && (
+              <Button size="sm" onClick={openCreateDrawer} disabled={!elections.length}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Add candidate
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Directory table */}

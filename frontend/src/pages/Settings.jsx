@@ -8,7 +8,7 @@ import { useConfirm } from "../context/ConfirmContext";
 import { useTheme } from "../context/ThemeContext";
 import AddAdminModal from "../components/AddAdminModal";
 import DeviceRestrictionPanel from "../components/DeviceRestrictionPanel";
-import { Badge, Button, Card, PageHeader, Skeleton, getAccentPalette } from "../components/ui";
+import { Badge, Button, Card, Skeleton, getAccentPalette } from "../components/ui";
 
 const ToggleRow = ({ id, label, description, checked, onToggle }) => (
   <div className="py-4 flex items-center justify-between gap-4 sm:gap-6">
@@ -332,11 +332,7 @@ const SettingsContent = ({ user, onRefreshUser }) => {
   };
 
   return (
-    <div className="space-y-6 text-left max-w-4xl">
-      <PageHeader
-        title="Settings"
-        description="Manage administrator access, roles, console preferences, security rules, and data retention."
-      />
+    <div className="space-y-5 text-left max-w-4xl">
 
       {/* Roles & Permissions entry */}
       {canViewRoles && (

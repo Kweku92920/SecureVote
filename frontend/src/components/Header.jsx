@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Menu, ChevronRight, ChevronDown, LogOut, Sun, Moon, Globe } from "lucide-react";
+import { Menu, ChevronDown, LogOut, Sun, Moon, Globe } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 import { useTheme } from "../context/ThemeContext";
 import { Badge } from "./ui";
@@ -40,11 +40,11 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
 
   return (
     <header
-      className={`h-15 bg-[var(--sv-surface)]/90 backdrop-blur-md border-b border-[var(--sv-border)] fixed top-0 right-0 left-0 z-40 flex items-center justify-between gap-2 px-3 sm:px-6 transition-[left] duration-200 ease-out no-print ${
+      className={`h-15 bg-[var(--sv-surface)]/90 backdrop-blur-md border-b border-[var(--sv-border)] fixed top-0 right-0 left-0 z-40 flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-7 transition-[left] duration-200 ease-out no-print ${
         collapsed ? "lg:left-[72px]" : "lg:left-64"
       }`}
     >
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2.5 min-w-0">
         <button
           type="button"
           onClick={onMenuToggle}
@@ -54,13 +54,9 @@ const Header = ({ title = "Dashboard", user, onLogout, onMenuToggle, collapsed =
           <Menu className="w-5 h-5" />
         </button>
 
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13.5px] min-w-0">
-          <span className="text-[var(--sv-text-muted)] font-semibold hidden sm:inline whitespace-nowrap">
-            {t("admin")}
-          </span>
-          <ChevronRight className="w-3.5 h-3.5 text-[var(--sv-text-muted)] hidden sm:inline shrink-0" aria-hidden="true" />
-          <span className="font-bold text-[var(--sv-text)] truncate">{title}</span>
-        </nav>
+        <h1 className="text-[15.5px] sm:text-[16.5px] font-bold tracking-[-0.02em] text-[var(--sv-text)] truncate">
+          {title}
+        </h1>
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2 shrink-0">

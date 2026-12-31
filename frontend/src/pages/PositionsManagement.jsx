@@ -24,7 +24,6 @@ import {
   Input,
   Label,
   Modal,
-  PageHeader,
   Select,
   Skeleton,
   Textarea,
@@ -261,19 +260,36 @@ const PositionsManagement = ({ user }) => {
   };
 
   return (
-    <div className="space-y-6 text-left">
-      <PageHeader
-        title="Positions"
-        description="Define multiple positions per election, set candidate limits, and assign nominees."
-        actions={
-          canCreate && (
-            <Button onClick={openCreateModal} disabled={!elections.length}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              New position
-            </Button>
-          )
-        }
-      />
+    <div className="space-y-5 text-left">
+      {/* Unified filter & actions toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <div className="w-full sm:w-80">
+            <Select
+              aria-label="Filter positions by election"
+              value={selectedElectionId}
+              onChange={(e) => setSelectedElectionId(e.target.value)}
+              className="h-9.5"
+            >
+              <option value="">All elections</option>
+              {elections.map((election) => (
+                <option key={election.id} value={election.id}>
+                  {election.title}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <span className="text-[12.5px] font-medium text-[var(--sv-text-muted)] tabular-nums whitespace-nowrap">
+            {positions.length} {positions.length === 1 ? "position" : "positions"}
+          </span>
+        </div>
+        {canCreate && (
+          <Button size="sm" onClick={openCreateModal} disabled={!elections.length} className="self-start sm:self-auto shrink-0">
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            New position
+          </Button>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
@@ -304,28 +320,6 @@ const PositionsManagement = ({ user }) => {
           icon={CheckCircle2}
           hint="Positions with max cap"
         />
-      </div>
-
-      {/* Filter toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="w-full sm:w-80">
-          <Select
-            aria-label="Filter positions by election"
-            value={selectedElectionId}
-            onChange={(e) => setSelectedElectionId(e.target.value)}
-            className="h-9.5"
-          >
-            <option value="">All elections</option>
-            {elections.map((election) => (
-              <option key={election.id} value={election.id}>
-                {election.title}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <span className="text-[12.5px] font-medium text-[var(--sv-text-muted)] tabular-nums">
-          {positions.length} {positions.length === 1 ? "position" : "positions"}
-        </span>
       </div>
 
       {loading ? (

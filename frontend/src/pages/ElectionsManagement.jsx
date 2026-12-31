@@ -14,7 +14,6 @@ import {
   EmptyState,
   Input,
   Modal,
-  PageHeader,
   Skeleton,
   statusToTone,
 } from "../components/ui";
@@ -254,22 +253,9 @@ const ElectionsManagement = ({ user }) => {
   };
 
   return (
-    <div className="space-y-6 text-left">
-      <PageHeader
-        title="Elections"
-        description="Create, schedule, and control the lifecycle of every election."
-        actions={
-          canCreate && (
-            <Button onClick={() => setIsModalOpen(true)}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              New election
-            </Button>
-          )
-        }
-      />
-
-      {/* Filter & search toolbar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <div className="space-y-5 text-left">
+      {/* Filter, search & actions toolbar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
           <div className="relative w-full sm:flex-1 sm:max-w-xs">
             <Search
@@ -289,7 +275,7 @@ const ElectionsManagement = ({ user }) => {
           <div
             role="tablist"
             aria-label="Filter elections by status"
-            className="inline-flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5"
+            className="inline-flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5 sm:pb-0"
           >
             {filterTabs.map((tab) => (
               <button
@@ -310,33 +296,41 @@ const ElectionsManagement = ({ user }) => {
           </div>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[12px] self-start md:self-auto shadow-sm">
-          <button
-            type="button"
-            onClick={() => setViewMode("table")}
-            aria-label="Table view"
-            aria-pressed={viewMode === "table"}
-            className={`p-1.5 rounded-[8px] transition-colors ${
-              viewMode === "table"
-                ? "bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300"
-                : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
-            }`}
-          >
-            <List className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("grid")}
-            aria-label="Grid view"
-            aria-pressed={viewMode === "grid"}
-            className={`p-1.5 rounded-[8px] transition-colors ${
-              viewMode === "grid"
-                ? "bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300"
-                : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
-            }`}
-          >
-            <LayoutGrid className="w-4 h-4" />
-          </button>
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 shrink-0">
+          <div className="inline-flex items-center gap-1 p-1 bg-[var(--sv-surface)] border border-[var(--sv-border)] rounded-[12px] shadow-sm">
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              aria-label="Table view"
+              aria-pressed={viewMode === "table"}
+              className={`p-1.5 rounded-[8px] transition-colors ${
+                viewMode === "table"
+                  ? "bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300"
+                  : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+              }`}
+            >
+              <List className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              aria-label="Grid view"
+              aria-pressed={viewMode === "grid"}
+              className={`p-1.5 rounded-[8px] transition-colors ${
+                viewMode === "grid"
+                  ? "bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300"
+                  : "text-[var(--sv-text-muted)] hover:text-[var(--sv-text)]"
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+          </div>
+          {canCreate && (
+            <Button size="sm" onClick={() => setIsModalOpen(true)}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              New election
+            </Button>
+          )}
         </div>
       </div>
 

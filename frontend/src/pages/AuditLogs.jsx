@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
 import { ChevronLeft, ChevronRight, FileText, Search, ShieldCheck, ShieldAlert } from "lucide-react";
 import { api } from "../lib/api";
-import { Button, Card, EmptyState, Input, PageHeader, Skeleton } from "../components/ui";
+import { Button, Card, EmptyState, Input, Skeleton } from "../components/ui";
 
 const tabs = [
   { id: "login", label: "Login history" },
@@ -84,17 +84,57 @@ const AuditLogs = () => {
   };
 
   return (
-    <div className="space-y-6 text-left">
-      <PageHeader
-        title="Audit logs"
-        description="Inspect authentication records, administrative changes, and tamper-evident trail verification."
-        actions={
-          <Button variant="secondary" size="sm" onClick={handleVerifyIntegrity} loading={verifying}>
+    <div className="space-y-5 text-left">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Audit log category"
+          className="inline-flex flex-wrap items-center gap-1.5 self-start max-w-full"
+        >
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-4 py-1.5 text-[12.5px] font-bold rounded-full transition-all border ${
+                activeTab === tab.id
+                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-transparent shadow-sm"
+                  : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border)] hover:border-indigo-300"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full lg:w-auto">
+          <div className="relative w-full sm:w-64">
+            <Search
+              className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter visible events..."
+              className="pl-9 h-9.5"
+            />
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleVerifyIntegrity}
+            loading={verifying}
+            className="self-start sm:self-auto shrink-0"
+          >
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             Verify integrity
           </Button>
-        }
-      />
+        </div>
+      </div>
 
       {verifyReport && (
         <div
@@ -131,45 +171,6 @@ const AuditLogs = () => {
           </Button>
         </div>
       )}
-
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Audit log category"
-          className="inline-flex flex-wrap items-center gap-1.5 self-start max-w-full"
-        >
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-1.5 text-[12.5px] font-bold rounded-full transition-all border ${
-                activeTab === tab.id
-                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-transparent shadow-sm"
-                  : "bg-[var(--sv-surface)] text-[var(--sv-text-secondary)] border-[var(--sv-border)] hover:border-indigo-300"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="relative w-full sm:flex-1 sm:max-w-xs">
-          <Search
-            className="w-4 h-4 text-[var(--sv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <Input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter visible events..."
-            className="pl-9 h-9"
-          />
-        </div>
-      </div>
 
       {loading ? (
         <div className="space-y-2.5">

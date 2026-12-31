@@ -35,7 +35,6 @@ import {
   Input,
   Label,
   Modal,
-  PageHeader,
   Select,
   Skeleton,
   Textarea,
@@ -647,11 +646,11 @@ const SmsManagement = ({ user }) => {
 
   if (loading) {
     return (
-      <div className="space-y-6 text-left">
-        <PageHeader
-          title="SMS Messaging"
-          description="Send vote confirmations, pre-election updates, and scheduled reminders through Arkesel."
-        />
+      <div className="space-y-5 text-left">
+        <div className="flex justify-end gap-2">
+          <Skeleton className="h-9 w-32 rounded-[10px]" />
+          <Skeleton className="h-9 w-24 rounded-[10px]" />
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-32 rounded-[18px]" />
@@ -663,31 +662,27 @@ const SmsManagement = ({ user }) => {
   }
 
   return (
-    <div className="space-y-6 text-left">
-      <PageHeader
-        title="SMS Messaging"
-        description="Send and schedule voter SMS messages, check Arkesel balance, sync contacts, and review delivery status."
-        actions={
-          <>
-            <Button
-              variant="secondary"
-              loading={balanceInfo.loading}
-              onClick={() => loadBalance()}
-            >
-              <Wallet className="w-4 h-4" aria-hidden="true" />
-              Check balance
-            </Button>
-            <Button
-              variant="secondary"
-              loading={refreshing}
-              onClick={() => loadOverview({ silent: true })}
-            >
-              <RefreshCw className="w-4 h-4" aria-hidden="true" />
-              Refresh
-            </Button>
-          </>
-        }
-      />
+    <div className="space-y-5 text-left">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={balanceInfo.loading}
+          onClick={() => loadBalance()}
+        >
+          <Wallet className="w-4 h-4" aria-hidden="true" />
+          Check balance
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={refreshing}
+          onClick={() => loadOverview({ silent: true })}
+        >
+          <RefreshCw className="w-4 h-4" aria-hidden="true" />
+          Refresh
+        </Button>
+      </div>
 
       {!smsConfigured && (
         <div className="rounded-[16px] border-[1.5px] border-[#D95D14]/75 dark:border-orange-400/45 bg-[#FFF5EB] dark:bg-orange-500/[0.11] p-4 flex items-start gap-3">
